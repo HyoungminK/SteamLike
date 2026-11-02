@@ -1,0 +1,146 @@
+-- 스팀조아 맞춤 추천: 매칭 포인트(100점), 추천 이유, 사용자가 고른 우선순위 · 03_recommend.sql
+-- 입력
+--   @uid          사용자번호
+--   @cc           국가
+--   @min_score    검증 기준: Steam 긍정 비율 최소값 (예: 80)
+--   @min_reviews  검증 기준: Steam 리뷰 수 최소값 (예: 500)
+--   @min_match    추천으로 보여 줄 최소 매칭 포인트 (예: 50)
+--   @priority     우선순위: 'MATCH' 취향(기본) | 'RATING' 평가 | 'DISCOUNT' 할인율 | 'PRICE' 낮은 가격 | 'ENDING' 마감 임박
+-- 매칭 포인트 (100점) = 취향 태그 점수 (최대 80) + 좋아하는 회사 점수 (최대 20)
+-- 우선순위는 순서만 바꾼다. 후보 조건과 매칭 포인트는 어떤 우선순위에서도 같다.
+-- 실행: 아래 SET 줄의 값만 바꿔서 파일 전체를 실행
+SET @uid = 1, @cc = 'KR', @min_score = 80, @min_reviews = 500, @min_match = 50, @priority = 'MATCH';
+
+WITH
+-- ① 내 게임마다 무게: 총 플레이시간과 최근 2주 플레이시간을 로그로 완만하게 더함
+mine AS (
+  SELECT steam_app_id,
+         LN(1 + playtime_minutes / 60) + LN(1 + playtime_2weeks_minutes / 60) AS w
+  FROM owned_game
+  WHERE user_id = @uid AND playtime_minutes > 0
+),
+-- ② 태그 희소도: 붙은 게임이 많은 흔한 태그일수록 작음
+rarity AS (
+  SELECT tag_id, LN((SELECT COUNT(DISTINCT steam_app_id) FROM game_tag) / COUNT(*)) AS r
+  FROM game_tag
+  GROUP BY tag_id
+),
+-- ③ 내 취향 태그 Top 5: 태그 점수 = (그 태그가 붙은 내 게임 무게의 합) × 희소도
+tag_rank AS (
+  SELECT gt.tag_id, SUM(m.w) * MAX(r.r) AS s,
+         ROW_NUMBER() OVER (ORDER BY SUM(m.w) * MAX(r.r) DESC, gt.tag_id) AS rk
+  FROM mine m
+  JOIN game_tag gt ON gt.steam_app_id = m.steam_app_id
+  JOIN rarity r    ON r.tag_id = gt.tag_id
+  GROUP BY gt.tag_id
+),
+taste AS (SELECT tag_id, s, rk FROM tag_rank WHERE rk <= 5),
+-- ④ 좋아하는 회사 Top 3: 회사별 내 게임 무게의 합 (개발과 배급을 함께 한 게임은 한 번만 셈)
+company_rank AS (
+  SELECT company_id, SUM(w) AS c,
+         ROW_NUMBER() OVER (ORDER BY SUM(w) DESC, company_id) AS rk
+  FROM (SELECT DISTINCT gc.company_id, m.steam_app_id, m.w
+          FROM mine m
+          JOIN game_company gc ON gc.steam_app_id = m.steam_app_id) x
+  GROUP BY company_id
+),
+fav AS (SELECT company_id, rk FROM company_rank WHERE rk <= 3),
+-- ⑤ 후보: 지금 할인 중 + 검증 기준 통과 + 아직 안 가진 게임
+cand AS (
+  SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate, d.store_low_price, d.expires_at,
+         g.steam_review_score, g.steam_review_count
+  FROM discounted_game d
+  JOIN game g ON g.itad_game_id = d.itad_game_id
+  WHERE d.country_code = @cc
+    AND g.steam_review_score >= @min_score AND g.steam_review_count >= @min_reviews
+    AND NOT EXISTS (SELECT 1 FROM owned_game o
+                    WHERE o.user_id = @uid AND o.steam_app_id = g.steam_app_id)
+),
+-- ⑥ 취향 태그 점수 (최대 80): 후보가 가진 내 취향 태그 점수의 합 / Top 5 점수의 합
+tag_pt AS (
+  SELECT c.steam_app_id, 80 * SUM(t.s) / (SELECT SUM(s) FROM taste) AS pt, COUNT(*) AS hits
+  FROM cand c
+  JOIN game_tag gt ON gt.steam_app_id = c.steam_app_id
+  JOIN taste t     ON t.tag_id = gt.tag_id
+  GROUP BY c.steam_app_id
+),
+-- ⑦ 좋아하는 회사 점수 (최대 20): 개발사가 겹치면 20, 배급사만 겹치면 10
+company_pt AS (
+  SELECT c.steam_app_id, MAX(IF(gc.role = 'DEVELOPER', 20, 10)) AS pt
+  FROM cand c
+  JOIN game_company gc ON gc.steam_app_id = c.steam_app_id
+  JOIN fav f           ON f.company_id = gc.company_id
+  GROUP BY c.steam_app_id
+),
+-- ⑧ 후보마다 매칭 포인트, 보정 평점, 섞기 값
+scored AS (
+  SELECT c.*,
+         ROUND(COALESCE(tp.pt, 0) + COALESCE(cp.pt, 0)) AS match_point,
+         ROUND(COALESCE(tp.pt, 0)) AS tag_pt, COALESCE(cp.pt, 0) AS company_pt,
+         COALESCE(tp.hits, 0) AS tag_hits,
+         -- 보정 평점: 리뷰가 적을수록 50% 쪽으로 당김 (SteamDB 방식)
+         c.steam_review_score
+           - (c.steam_review_score - 50) * POW(2, -LOG10(c.steam_review_count + 1)) AS adj_rating,
+         -- 순위가 같은 게임끼리 섞는 값: 같은 날에는 같고, 날이 바뀌면 달라짐
+         CRC32(CONCAT(@uid, '-', c.steam_app_id, '-', CURDATE())) AS rot
+  FROM cand c
+  LEFT JOIN tag_pt tp     ON tp.steam_app_id = c.steam_app_id
+  LEFT JOIN company_pt cp ON cp.steam_app_id = c.steam_app_id
+),
+-- ⑨ 최소 매칭 이상만 남기고, 고른 우선순위 순으로 20개 (같으면 매칭 포인트, 그다음 섞기)
+rec AS (
+  SELECT s.*,
+         CASE @priority
+           WHEN 'RATING'   THEN s.adj_rating
+           WHEN 'DISCOUNT' THEN s.discount_rate
+           WHEN 'PRICE'    THEN -s.sale_price
+           WHEN 'ENDING'   THEN -TIMESTAMPDIFF(MINUTE, NOW(), s.expires_at)  -- 종료일 모르면 맨 뒤
+           ELSE s.match_point
+         END AS sort_key
+  FROM scored s
+  WHERE s.match_point >= @min_match
+  ORDER BY sort_key DESC, s.match_point DESC, s.rot
+  LIMIT 20
+)
+-- ⑩ 추천 이유의 값: 화면에서 정해진 문장 틀에 넣음
+SELECT r.title, r.match_point, r.tag_pt, r.company_pt, r.tag_hits,
+  -- 겹치는 취향 태그와 순위
+  (SELECT GROUP_CONCAT(CONCAT(tg.tag_name, '(', t.rk, '위)') ORDER BY t.rk SEPARATOR ' · ')
+     FROM game_tag gt
+     JOIN taste t ON t.tag_id = gt.tag_id
+     JOIN tag tg  ON tg.tag_id = gt.tag_id
+    WHERE gt.steam_app_id = r.steam_app_id) AS matched_tags,
+  -- 취향 태그가 가장 많이 겹치는 내 게임 (1시간 이상 한 게임)
+  (SELECT CONCAT(g2.title, ' · ', ROUND(o.playtime_minutes / 60), '시간 · 겹치는 취향 태그 ', COUNT(*), '개')
+     FROM owned_game o
+     JOIN game g2    ON g2.steam_app_id = o.steam_app_id
+     JOIN game_tag a ON a.steam_app_id = o.steam_app_id
+     JOIN game_tag b ON b.tag_id = a.tag_id AND b.steam_app_id = r.steam_app_id
+     JOIN taste t    ON t.tag_id = a.tag_id
+    WHERE o.user_id = @uid AND o.playtime_minutes >= 60
+    GROUP BY o.steam_app_id, g2.title, o.playtime_minutes
+    ORDER BY COUNT(*) DESC, o.playtime_minutes DESC
+    LIMIT 1) AS similar_owned,
+  -- 최근 2주에 가장 많이 한 게임 중 취향 태그가 겹치는 게임
+  (SELECT CONCAT(g3.title, ' · 최근 2주 ', ROUND(o.playtime_2weeks_minutes / 60), '시간')
+     FROM owned_game o
+     JOIN game g3    ON g3.steam_app_id = o.steam_app_id
+     JOIN game_tag a ON a.steam_app_id = o.steam_app_id
+     JOIN game_tag b ON b.tag_id = a.tag_id AND b.steam_app_id = r.steam_app_id
+     JOIN taste t    ON t.tag_id = a.tag_id
+    WHERE o.user_id = @uid AND o.playtime_2weeks_minutes >= 60
+    ORDER BY o.playtime_2weeks_minutes DESC
+    LIMIT 1) AS recent_owned,
+  -- 겹치는 좋아하는 회사 (개발사 우선)
+  (SELECT CONCAT(cm.company_name, ' · ', IF(gc.role = 'DEVELOPER', '개발사', '배급사'),
+                 ' · 내 플레이 ', f.rk, '위 회사')
+     FROM game_company gc
+     JOIN fav f      ON f.company_id = gc.company_id
+     JOIN company cm ON cm.company_id = gc.company_id
+    WHERE gc.steam_app_id = r.steam_app_id
+    ORDER BY gc.role = 'DEVELOPER' DESC, f.rk
+    LIMIT 1) AS fav_company,
+  r.steam_review_score AS review, r.steam_review_count AS reviews, ROUND(r.adj_rating, 1) AS adj_rating,
+  r.discount_rate AS cut, r.sale_price, r.sale_price <= r.store_low_price AS lowest, r.expires_at
+FROM rec r
+ORDER BY r.sort_key DESC, r.match_point DESC, r.rot;

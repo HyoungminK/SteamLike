@@ -1,0 +1,29 @@
+# 스팀조아 DB 테스트 패키지
+
+MySQL 8.0.19 이상. 이 폴더에서 순서대로 실행한다. 자세한 설명은 「스팀조아 DB 테스트 설명서」 문서에 있다.
+
+```bash
+mysql -u root -p -e "CREATE DATABASE IF NOT EXISTS steamjoa CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
+mysql -u root -p --default-character-set=utf8mb4 steamjoa < 01_schema.sql
+mysql -u root -p --default-character-set=utf8mb4 steamjoa < 02_dummy_data.sql      # 실제 데이터면 02_real_data.sql
+mysql -u root -p --default-character-set=utf8mb4 steamjoa < 04_nl2sql_setup.sql    # generated password를 복사
+mysql -u root -p -t --default-character-set=utf8mb4 steamjoa < 05_tests.sql        # 더미 데이터: PASS 56 / 56
+mysql -u nl2sql -p --force -t --default-character-set=utf8mb4 steamjoa < 06_nl2sql_account_check.sql
+```
+
+Windows PowerShell에서는 `<`가 안 되므로 명령 전체를 `cmd /c "…"`로 감싼다.
+
+| 파일 | 하는 일 |
+| --- | --- |
+| 01_schema.sql | 테이블 9개 만들기 |
+| 02_dummy_data.sql | 더미 데이터 (지어낸 값, 실제 API 형식) |
+| 03_recommend.sql | 맞춤 추천 쿼리 (맨 위 SET 줄만 바꿔 실행) |
+| 04_nl2sql_setup.sql | LLM용 읽기 전용 계정·뷰·함수 |
+| 05_tests.sql | 테스트 56개 → PASS/FAIL 표 |
+| 06_nl2sql_account_check.sql | LLM 계정으로 접속해 막히는지 확인 |
+| collect.mjs | 실제 API 데이터 수집 → 02_real_data.sql (Node.js 18+) |
+| mock-api.mjs | 키 없이 수집기 시험: `node mock-api.mjs --collect` → 02_mock_data.sql |
+| .env.example | 키 넣는 틀. `.env`로 복사해서 채움 |
+
+실제 데이터: `.env.example`을 `.env`로 복사해 키와 SteamID를 채운 뒤 `node collect.mjs`.
+`.env`, `02_real_data.sql`, `raw/`는 실제 키와 사용자 데이터라서 저장소에 올리지 않는다 (`.gitignore`).
