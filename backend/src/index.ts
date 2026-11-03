@@ -2,6 +2,9 @@ import cors from 'cors';
 import express from 'express';
 import { dealsRouter } from './deals';
 import { errorHandler, notFound } from './errors';
+import { gamesRouter } from './games';
+import { usersRouter } from './users';
+import { wishlistRouter } from './wishlist';
 
 const app = express();
 
@@ -13,7 +16,10 @@ app.get('/health', (_req, res) => {
   res.json({ ok: true });
 });
 
-app.use(dealsRouter);
+app.use(usersRouter); // ②
+app.use(wishlistRouter); // ④
+app.use(dealsRouter); // ⑤
+app.use(gamesRouter); // ⑥
 
 // 맨 끝: 없는 주소 → 404 NOT_FOUND, 모든 오류 → {error, message}
 app.use(notFound);

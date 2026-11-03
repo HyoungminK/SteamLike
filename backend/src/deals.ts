@@ -2,14 +2,10 @@ import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
+import { COUNTRY, DEAL_COLUMNS, MIN_REVIEWS, MIN_SCORE, parseUserId, toDeal, toReview } from './shapes';
 
 // ⑤ 할인 게임 목록: GET /deals (docs/api.md ⑤)
 export const dealsRouter = Router();
-
-// 검증된 게임 기준 (명세서 '검증된 게임')
-const MIN_SCORE = 80;
-const MIN_REVIEWS = 500;
-const COUNTRY = 'KR';
 
 // 순서마다 ORDER BY. 같은 값끼리의 순서와 마지막 ITAD 번호 순은 명세서대로
 const ORDER_BY = {
@@ -77,12 +73,10 @@ dealsRouter.get('/deals', async (req, res) => {
   }
 
   if (q.excludeOwnedBy !== undefined) {
-    if (typeof q.excludeOwnedBy !== 'string' || !INTEGER.test(q.excludeOwnedBy)) {
-      throw new ApiError(400, 'BAD_USER_ID', 'excludeOwnedBy는 사용자 번호(숫자)여야 합니다.');
-    }
+    const ownerId = parseUserId(q.excludeOwnedBy);
     where.push(`NOT EXISTS (SELECT 1 FROM owned_game o
                              WHERE o.user_id = ? AND o.steam_app_id = g.steam_app_id)`);
-    params.push(Number(q.excludeOwnedBy));
+    params.push(ownerId);
   }
 
   // ---- DB 읽기. 할인 중인지는 discounted_game의 KR 줄로만, game과는 itad_game_id로 잇는다
@@ -98,9 +92,7 @@ dealsRouter.get('/deals', async (req, res) => {
               COALESCE(g.title, d.title) AS title, COALESCE(g.type, d.type) AS type,
               COALESCE(g.banner_url, d.image_url) AS banner_url,
               g.steam_review_score, g.steam_review_count,
-              d.regular_price, d.sale_price, d.discount_rate,
-              d.sale_price <= d.store_low_price AS is_lowest,
-              d.expires_at, d.deal_url
+              ${DEAL_COLUMNS}
          ${from}
         ORDER BY ${ORDER_BY[sort]}
         LIMIT ? OFFSET ?`,
@@ -138,19 +130,9 @@ dealsRouter.get('/deals', async (req, res) => {
       title: r.title,
       type: r.type,
       bannerUrl: r.banner_url,
-      review:
-        r.steam_review_score === null || r.steam_review_count === null
-          ? null
-          : { score: r.steam_review_score, count: r.steam_review_count },
+      review: toReview(r),
       tags: (r.steam_app_id !== null && tagsByApp.get(r.steam_app_id)) || [],
-      deal: {
-        regularPrice: r.regular_price,
-        salePrice: r.sale_price,
-        discountRate: r.discount_rate,
-        isLowest: r.is_lowest === 1, // 최저가를 모르면(NULL) false
-        expiresAt: r.expires_at,
-        dealUrl: r.deal_url,
-      },
+      deal: toDeal(r), // 이 목록에서는 항상 있다
     })),
   });
 });
