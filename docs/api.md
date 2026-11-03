@@ -1,0 +1,618 @@
+# 스팀조아 API 명세서
+
+> 원본은 Claude 문서 「스팀조아 API 명세서」이고, 이 파일은 2026-11-03 기준 사본이다. 고칠 때는 원본 문서를 고친다.
+
+2026-11-03 · 김영진
+
+## 이 문서는 무엇인가
+
+이 문서는 화면(프론트엔드)과 서버(백엔드)가 주고받을 데이터를 정한 약속이다. 프론트는 이 문서대로 서버를 부르고, 백엔드는 이 문서대로 대답하게 만든다. 둘 다 이 문서에 맞추면 서로의 코드를 몰라도 화면이 돌아간다.
+
+- **API**: 화면이 서버에게 "이 데이터 주세요"라고 부탁하는 창구. 창구마다 주소가 있다. 예를 들어 할인 목록 창구의 주소는 `/deals`다.
+- **명세서**: 창구마다 어디로, 무엇을 보내면, 무엇이 돌아오는지 적은 문서. 이 문서가 그것이다.
+- **프론트가 쓰는 법**: 서버가 아직 없어도 이 문서의 응답 예시를 가짜 데이터로 써서 화면부터 만든다.
+- **백엔드가 쓰는 법**: 응답 예시와 똑같은 모양이 나오게 서버를 만든다.
+- **응답 예시**: 더미 DB로 시험 서버를 실제로 돌려서 받은 값이다. 게임 이름과 숫자는 가짜라서 실제 데이터에서는 달라진다.
+
+**읽는 순서**: 낱말 → 공통 약속 → 한눈에 보기 → 필요한 API. API 절은 모두 같은 순서로 쓴다. 하는 일 → 보낼 것 → 받는 것 → 안 될 때 → 직접 해보기.
+
+**약속을 바꿀 때**: 코드보다 이 문서를 먼저 고치고 팀에 알린다. 문서와 코드가 다르면 문서를 기준으로 코드를 고친다.
+
+## 꼭 알아야 할 낱말
+
+아래 표의 낱말 8개만 알면 이 문서를 끝까지 읽을 수 있다.
+
+| 낱말 | 뜻 | 이 문서에서의 예 |
+| --- | --- | --- |
+| 서버 주소 | 서버가 있는 곳. 모든 API 주소 앞에 붙는다 | `http://localhost:3000` (개발 중에는 내 컴퓨터) |
+| GET | "가져오기". 데이터를 읽기만 한다. 브라우저 주소창에 넣어도 된다 | `GET /deals` |
+| POST | "보내서 처리하기". 보낼 내용을 요청 본문에 JSON으로 담는다 | `POST /enter` |
+| 경로 변수 | 주소 안의 빈칸. `{ }` 자리에 실제 값을 넣는다 | `/users/{userId}` → `/users/1` |
+| 쿼리 | 주소 끝 `?` 뒤에 붙이는 조건. `이름=값`을 `&`로 잇는다 | `/deals?sort=price&limit=10` |
+| JSON | 주고받는 데이터의 모양. `{ }`는 묶음, `[ ]`는 목록 | `{"userId": 1, "tags": ["4X", "Strategy"]}` |
+| 상태 코드 | 응답에 붙는 세 자리 숫자. 성공했는지 알려준다 | 200 성공, 201 새로 만듦, 400 요청이 잘못됨, 404 없음, 500 서버 고장 |
+| null | "값이 없음". 0이나 빈 글자("")와 다르다 | 할인을 안 하면 `"deal": null` |
+
+낱말을 한데 모으면 이렇게 된다. 화면이 `GET http://localhost:3000/users/1`을 보내면 "1번 사용자 정보를 주세요"라는 뜻이다. 서버는 상태 코드 200과 함께 아래 JSON을 돌려준다.
+
+```json
+{"userId": 1, "steamId": "76561198000000001", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-02T05:54:34.000Z"}
+```
+
+## 모든 API에 공통인 약속
+
+아래 약속은 모든 API에 똑같이 적용되고, API 절마다 다시 적지 않는다.
+
+| 약속 | 내용 |
+| --- | --- |
+| 서버 주소 | 개발 중에는 `http://localhost:3000`. 프론트는 이 주소를 설정 한 곳에만 적고 가져다 쓴다 |
+| 다른 주소에서 부르기 | 프론트 개발 서버(예: `http://localhost:5173`)에서 불러도 막히지 않게 서버가 CORS를 허용한다 |
+| 응답 모양 | 항상 JSON. 칸 이름은 소문자로 시작해 단어마다 대문자(camelCase): `ownedCount`, `discountRate` |
+| 로그인 | 없다. 입장(`POST /enter`)에서 받은 `userId`를 화면이 기억했다가 다음 주소에 넣는다 |
+| `steamId` | 17자리 숫자지만 항상 글자(`"76561198000000001"`)로 주고받는다. 자바스크립트 숫자는 16자리를 넘으면 끝자리가 바뀐다 |
+| `userId`, `appId` | 숫자. `userId`는 우리 DB의 사용자 번호, `appId`는 Steam 게임 번호 |
+| 시각 | 세계 표준시(UTC) 글자: `"2026-11-08T02:06:34.000Z"`. 끝의 Z가 UTC 표시다. `new Date(값)`에 넣으면 브라우저가 한국 시간으로 바꿔 보여준다 |
+| 날짜 | 출시일만 날짜 글자: `"2025-11-19"` |
+| 가격 | 원 단위 정수. `19000`은 19,000원. 쉼표와 ₩ 표시는 화면이 붙인다 |
+| 할인율·평점 | 0~100 정수. 할인율 `50`은 50%, 평점 `92`는 Steam 긍정 리뷰 92%. 추천의 보정 평점(adjusted)만 소수 한 자리 |
+| 이름·태그·회사 | DB에 있는 그대로 보낸다. 실제 데이터는 대부분 영어(`Strategy`)이고 번역하지 않는다 |
+| 값이 없을 때 | 값 하나는 `null`, 목록은 빈 목록 `[]`. 목록 자리에는 null을 쓰지 않는다 |
+| 오류 | 상태 코드와 `{"error": 코드, "message": 설명}`. 화면은 `error` 코드로 판단하고, `message`는 사람에게 그대로 보여줘도 된다 |
+
+**검증된 게임**: Steam 긍정 비율 80% 이상이고 리뷰가 500개 이상인 게임이다. 추천과 할인 목록은 기본으로 검증된 게임만 보여준다. 할인은 한국(KR) Steam 할인만 다룬다.
+
+**쓰지 않는 조건**: 쿼리에 넣지 않을 조건은 주소에서 아예 뺀다. `?sort=`처럼 값을 비워 보내면 잘못된 값으로 보고 400이 온다.
+
+### 자주 나오는 묶음 2가지
+
+여러 API가 같은 모양의 묶음을 쓴다. 여기서 한 번만 설명한다.
+
+**`review`****: Steam 평가.** 평가 정보를 아직 못 받은 게임이면 `review` 자체가 `null`이다.
+
+| 칸 | 뜻 | 예 |
+| --- | --- | --- |
+| `score` | 긍정 리뷰 비율 (%) | `92` |
+| `count` | 리뷰 수 (개) | `12800` |
+
+**`deal`****: 지금 할인 정보.** 할인 중이 아니면 `deal` 자체가 `null`이다. 화면은 `deal`이 있을 때만 할인 표시를 한다.
+
+| 칸 | 뜻 | 예 |
+| --- | --- | --- |
+| `regularPrice` | 정가 (원) | `38000` |
+| `salePrice` | 할인가 (원) | `19000` |
+| `discountRate` | 할인율 (%) | `50` |
+| `isLowest` | 지금 할인가가 Steam 역대 최저가면 `true`. 최저가를 모르면 `false` | `false` |
+| `expiresAt` | 할인이 끝나는 시각 (UTC). 모르면 `null` | `"2026-11-08T02:06:34.000Z"` |
+| `dealUrl` | 할인 페이지 주소. "사러 가기" 버튼에 쓴다 | `"https://..."` |
+
+할인 정보는 DB 담당이 수집기를 돌린 때 기준이다. 그래서 끝난 할인이 다음 수집 전까지 남아 있을 수 있고, 화면은 `expiresAt`이 지났으면 "할인 종료"로 표시한다.
+
+**오류 응답 예시** (없는 사용자 번호로 불렀을 때, 상태 코드 404):
+
+```json
+{"error": "USER_NOT_FOUND", "message": "그런 사용자가 없습니다. /enter로 먼저 입장하세요."}
+```
+
+## 한눈에 보기
+
+API는 모두 8개이고, 그중 화면이 지금 쓰는 것은 ①~⑥ 6개다.
+
+| 번호 | 하는 일 | 방식 | 주소 | 쓰는 화면 |
+| --- | --- | --- | --- | --- |
+| ⓪ | 서버가 켜져 있는지 확인 | GET | `/health` | 개발 중 확인용 |
+| ① | 입장하기: Steam 계정 등록·불러오기 | POST | `/enter` | 첫 화면 |
+| ② | 내 정보 | GET | `/users/{userId}` | 위쪽 내 정보 |
+| ③ | 맞춤 추천 | GET | `/users/{userId}/recommendations` | 추천 화면 |
+| ④ | 위시리스트 | GET | `/users/{userId}/wishlist` | 위시리스트 화면 |
+| ⑤ | 할인 게임 목록 | GET | `/deals` | 할인 화면 |
+| ⑥ | 게임 상세 | GET | `/games/{appId}` | 게임을 눌렀을 때 |
+| ⑦ | 질문하기 (나중에) | POST | `/users/{userId}/ask` | 아직 없음 |
+
+⓪은 응답이 `{"ok": true}` 하나뿐이라 따로 절을 두지 않는다. 서버를 켜면 브라우저에서 `http://localhost:3000/health`를 열어 이 글자가 나오는지부터 본다.
+
+(그림: 스팀조아 화면 흐름 · 입장 후 화면 5개 — 원본 문서에서 볼 수 있음)
+
+입장(①)에서 받은 `userId`를 브라우저에 저장해 두고, ②~⑤ 화면을 부를 때 주소에 넣는다. 추천·위시리스트·할인 목록에서 게임을 누르면 ⑥ 상세로 간다.
+
+## ① 입장하기: `POST /enter`
+
+Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 게임과 위시리스트를 Steam에서 불러온다. 첫 화면의 "시작" 버튼이 부른다. 이미 등록된 계정이면 새로 만들지 않고 같은 `userId`를 돌려준다.
+
+**보낼 것** (요청 본문, JSON)
+
+| 칸 | 꼭? | 뜻 | 예 |
+| --- | --- | --- | --- |
+| `steamId` | 꼭 | 17자리 SteamID, 프로필 주소, 사용자 지정 이름 중 하나 (글자) | `"76561198000000001"` |
+
+받는 형식은 3가지다. 17자리 숫자(`76561198000000001`), 프로필 주소(`https://steamcommunity.com/profiles/76561198000000001` 또는 `https://steamcommunity.com/id/my-name/`), 이름만(`my-name`).
+
+요청 머리말에 `Content-Type: application/json`이 꼭 있어야 한다. 머리말이 없거나 `steamId`를 숫자로 보내면 `STEAM_ID_REQUIRED`가 온다.
+
+**받는 것**: 처음 등록이면 상태 코드 201, 이미 있던 계정이면 200. 모양은 같다.
+
+```json
+{"userId": 6, "steamId": "76561198000000101", "isNew": true, "synced": true, "isPrivate": false, "ownedCount": 11, "wishlistCount": 0, "lastSyncedAt": "2026-11-02T06:06:36.000Z"}
+```
+
+| 칸 | 뜻 |
+| --- | --- |
+| `userId` | 우리 사용자 번호. 화면은 이 값을 기억했다가 다른 API 주소에 넣는다 |
+| `steamId` | 찾아낸 17자리 SteamID (글자) |
+| `isNew` | 이번에 처음 등록했으면 `true` |
+| `synced` | 이번에 Steam에서 보유 게임·위시리스트를 새로 불러왔으면 `true` |
+| `isPrivate` | Steam 프로필의 게임 정보가 비공개라서 못 불러왔으면 `true` |
+| `ownedCount` | DB에 있는 보유 게임 수 |
+| `wishlistCount` | DB에 있는 위시리스트 게임 수 |
+| `lastSyncedAt` | 마지막으로 불러온 시각 (UTC). 한 번도 못 불러왔으면 `null` |
+
+**서버가 하는 일** (백엔드용)
+
+1. `steamId`를 17자리로 바꾼다. 17자리 숫자나 `/profiles/` 주소는 그대로 쓰고, 이름이나 `/id/` 주소면 Steam의 `ResolveVanityURL`로 찾는다.
+2. `steam_user`에서 찾고, 없으면 새로 만든다.
+3. 새 사용자이거나 마지막 불러오기가 5분 넘게 지났으면 Steam에서 다시 불러온다. 5분 안이면 DB에 있는 것을 그대로 쓴다 (`synced: false`).
+4. 불러올 때는 보유 게임(`GetOwnedGames`)과 위시리스트(`GetWishlist`)를 받아 그 사용자의 `owned_game`, `wishlist`를 통째로 바꾼다. 중간에 실패하면 전부 되돌린다 (트랜잭션).
+5. `game` 테이블에 없는 보유 게임은 번호와 이름만 넣어 둔다. 위시리스트는 `game`에 있는 게임만 넣는다.
+6. Steam이 게임 목록을 주지 않으면(프로필 비공개) 있던 보유 게임·위시리스트를 지우지 않는다 (`isPrivate: true`, `synced: false`).
+
+17자리 번호는 Steam에 계정이 있는지 따로 확인하지 않는다. 번호를 잘못 넣으면 Steam이 게임 목록을 주지 않아서, 비공개 프로필과 똑같이 `isPrivate: true`가 나온다.
+
+서버에 `STEAM_API_KEY`가 없으면 Steam에 묻는 일을 모두 건너뛴다. 이름·`/id/` 주소는 404가 되고, 17자리 번호는 불러오기 없이(`synced: false`) 입장한다. 더미 DB로 연습할 때는 키 없이 써도 된다.
+
+**안 될 때**
+
+| 상태 | error | 언제 |
+| --- | --- | --- |
+| 400 | `STEAM_ID_REQUIRED` | `steamId`를 안 보냈거나 빈 글자 |
+| 400 | `BAD_JSON` | 본문이 올바른 JSON이 아님 |
+| 404 | `STEAM_ID_NOT_FOUND` | 이름이나 /id/ 주소로 계정을 못 찾았거나, 알아볼 수 없는 입력 |
+| 502 | `STEAM_ERROR` | Steam이 대답하지 않거나 Steam API 키가 틀림 |
+
+**화면 팁**: `isPrivate`가 `true`면 "Steam 프로필 → 개인 정보 설정에서 게임 세부 정보를 공개로 바꿔 주세요"라고 안내한다. 공개로 바꾼 뒤 다시 입장하면 불러온다. SteamID를 잘못 넣어도 똑같이 나오므로 "SteamID가 맞는지도 확인해 주세요"를 함께 적는다.
+
+**직접 해보기**: POST는 브라우저 주소창으로 못 보낸다. cmd 창에서 아래 줄을 실행한다. 더미 DB라면 1번 사용자가 이미 있어서 `"isNew":false`가 나온다.
+
+```
+curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d "{\"steamId\":\"76561198000000001\"}"
+```
+
+## ② 내 정보: `GET /users/{userId}`
+
+입장한 사용자의 요약(보유 게임 수, 위시리스트 수, 마지막으로 불러온 시각)을 준다. 화면 위쪽 내 정보와, 새로고침 때 기억해 둔 `userId`가 아직 맞는지 확인할 때 쓴다.
+
+**보낼 것**
+
+| 자리 | 꼭? | 뜻 | 예 |
+| --- | --- | --- | --- |
+| `{userId}` (주소 안) | 꼭 | 입장할 때 받은 사용자 번호 | `1` |
+
+**받는 것** (200). 칸 뜻은 ① 입장하기의 같은 이름 칸과 같다.
+
+```json
+{"userId": 1, "steamId": "76561198000000001", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-02T05:54:34.000Z"}
+```
+
+이 API는 Steam에서 다시 불러오지 않는다. 다시 불러오려면 ①을 부른다.
+
+**안 될 때**
+
+| 상태 | error | 언제 |
+| --- | --- | --- |
+| 400 | `BAD_USER_ID` | `userId`가 숫자가 아님 |
+| 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 |
+
+**화면 팁**: 기억해 둔 `userId`로 불렀는데 404가 오면, 기억한 값을 지우고 입장 화면으로 보낸다. DB를 새로 만들면 번호가 사라질 수 있다.
+
+**직접 해보기**: 브라우저 주소창에 `http://localhost:3000/users/1`을 넣는다.
+
+## ③ 맞춤 추천: `GET /users/{userId}/recommendations`
+
+사용자가 플레이한 게임으로 취향을 계산해서, 아직 안 가진 게임 중 잘 맞는 게임을 최대 20개 준다. 할인 중이 아니어도 추천하고, 할인 중이면 점수를 조금 더 준다(할인 가산점).
+
+**보낼 것**
+
+| 자리 | 꼭? | 뜻 | 예 |
+| --- | --- | --- | --- |
+| `{userId}` (주소 안) | 꼭 | 사용자 번호 | `1` |
+| `priority` (쿼리) | 아니요 | 정렬 기준(대문자). 안 보내면 `MATCH` | `DISCOUNT` |
+
+정렬 기준대로 줄 세워 앞의 20개를 준다. 50점을 넘은 후보가 20개보다 많으면 기준에 따라 나오는 게임도 달라진다.
+
+| priority | 화면 버튼 예 | 순서 |
+| --- | --- | --- |
+| `MATCH` (기본) | 취향 맞춤 | 추천 점수(`recPoint`) 높은 순 |
+| `RATING` | 평가 좋은 순 | 보정 평점(`review.adjusted`) 높은 순 |
+| `DISCOUNT` | 할인 큰 순 | 할인율 높은 순. 할인 안 하는 게임은 맨 뒤 |
+| `PRICE` | 싼 순 | 할인가 낮은 순. 할인 안 하는 게임은 맨 뒤 |
+| `ENDING` | 마감 임박 | 할인이 빨리 끝나는 순. 할인 안 하거나, 끝나는 날을 모르거나, 이미 끝났으면 맨 뒤 |
+
+**받는 것** (200). `items`는 이미 정렬되어 있다. 아래는 1번 사용자 결과 10개 중 첫 번째만 적은 것이다.
+
+```json
+{
+  "userId": 1,
+  "priority": "MATCH",
+  "count": 10,
+  "items": [
+    {
+      "appId": 9000110,
+      "title": "Frostline Dominion",
+      "bannerUrl": null,
+      "recPoint": 105,
+      "matchPoint": 100,
+      "discountBonus": 5,
+      "tagPoint": 80,
+      "companyPoint": 20,
+      "reasons": {
+        "matchedTags": ["Strategy(1위)", "Resource Management(2위)", "4X(3위)", "Turn-Based(4위)", "Survival(5위)"],
+        "similarOwned": "Iron Crown: Dominion · 148시간 · 겹치는 취향 태그 4개",
+        "recentOwned": "콜드 하버 생존기 · 최근 2주 6시간",
+        "favoriteCompany": "Ironleaf Studio · 개발사 · 내 플레이 2위 회사"
+      },
+      "review": {"score": 92, "count": 12800, "adjusted": 89.6},
+      "deal": {"regularPrice": 38000, "salePrice": 19000, "discountRate": 50, "isLowest": false, "expiresAt": "2026-11-08T02:06:34.000Z", "dealUrl": "https://example.com/deals/kr/01909551-5102-754f-b3f7-0000cc623a9b"}
+    }
+  ]
+}
+```
+
+| 칸 | 뜻 |
+| --- | --- |
+| `count` | 추천 개수. 0이면 `items`는 `[]` |
+| `appId`, `title`, `bannerUrl` | Steam 게임 번호, 이름, 배너 그림 주소(없으면 `null`) |
+| `recPoint` | 추천 점수 = `matchPoint` + `discountBonus` (0~110) |
+| `matchPoint` | 일치 점수 = `tagPoint` + `companyPoint` (0~100) |
+| `tagPoint` | 내 취향 태그와 겹치는 정도 (0~80) |
+| `companyPoint` | 내가 좋아하는 회사가 개발사면 20, 배급사면 10, 아니면 0 |
+| `discountBonus` | 할인 가산점. 할인율 10%마다 1점 (0~10). 할인 중이 아니면 0 |
+| `reasons.matchedTags` | 겹치는 내 취향 태그와 그 순위 (목록) |
+| `reasons.similarOwned` | 취향 태그가 가장 많이 겹치는 내 게임(1시간 이상 한 게임). 없으면 `null` |
+| `reasons.recentOwned` | 최근 2주에 1시간 이상 한 게임 중 취향 태그가 겹치는 게임. 없으면 `null` |
+| `reasons.favoriteCompany` | 겹치는 좋아하는 회사. 없으면 `null` |
+| `review` | 공통 `review`에 `adjusted`(보정 평점)가 더 붙는다. 리뷰가 적을수록 50 쪽으로 당긴 점수이고, 소수 첫째 자리까지 있다 |
+| `deal` | 공통 `deal`. 할인 중이 아니면 `null` |
+
+**점수는 이렇게 계산한다.** 계산은 DB의 `03_recommend.sql`이 다 하고, 서버는 결과를 위 모양으로 옮기기만 한다.
+
+1. 내 게임마다 무게를 매긴다. 오래 한 게임, 최근 2주에 한 게임일수록 무겁다.
+2. 무거운 게임에 붙은 태그 중 흔하지 않은 태그 5개가 내 취향 태그(1~5위)다.
+3. 후보는 검증된 게임 중 내가 아직 안 가진 게임이다. 할인 여부와 상관없고, DLC 같은 추가 상품은 뺀다(`type`이 `game`이거나 모르는 것만).
+4. 후보가 가진 취향 태그만큼 `tagPoint`(최대 80)를, 좋아하는 회사(상위 3곳)의 게임이면 `companyPoint`(최대 20)를 준다.
+5. `matchPoint`가 50점 미만인 게임은 뺀다. 가산점은 그 뒤에 더하므로, 할인을 많이 해도 취향이 안 맞으면 추천하지 않는다.
+6. 가산점을 더해 `recPoint`를 만들고, 고른 정렬 기준으로 줄 세워 앞의 20개를 준다. 기준 값이 같으면 `recPoint` 높은 순, 그것도 같으면 날마다 바뀌는 순서다.
+
+예: Frostline Dominion은 취향 태그 5개가 다 겹쳐 80점, 좋아하는 회사의 개발작이라 20점으로 일치 점수 100점이다. 50% 할인 중이라 가산점 5점이 붙어 추천 점수는 105점이다.
+
+**안 될 때**
+
+| 상태 | error | 언제 |
+| --- | --- | --- |
+| 400 | `BAD_USER_ID` | `userId`가 숫자가 아님 |
+| 400 | `BAD_PRIORITY` | `priority`가 다섯 가지 중 하나가 아님 |
+| 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 |
+
+**화면 팁**
+
+- `count`가 0이면 "아직 추천할 게임이 없어요"를 보여준다. 보유 게임의 태그 정보가 DB에 아직 없으면 0개일 수 있다.
+- 추천 이유는 문장으로 풀어 쓴다. 예: "Iron Crown: Dominion(148시간)과 취향 태그 4개가 겹쳐요".
+- 할인 중이 아니면 가격 정보가 없다. "Steam에서 보기" 버튼은 `https://store.steampowered.com/app/{appId}/`로 연결한다.
+
+**직접 해보기**: 브라우저 주소창에 `http://localhost:3000/users/1/recommendations?priority=DISCOUNT`를 넣는다.
+
+## ④ 위시리스트: `GET /users/{userId}/wishlist`
+
+사용자가 Steam 위시리스트에 담은 게임과 그 게임의 지금 할인을 준다. 할인 중인 게임이 위에 오고(할인율 높은 순), 그다음 할인 안 하는 게임이 이름 순으로 온다.
+
+**보낼 것**
+
+| 자리 | 꼭? | 뜻 | 예 |
+| --- | --- | --- | --- |
+| `{userId}` (주소 안) | 꼭 | 사용자 번호 | `1` |
+
+**받는 것** (200). 아래는 7개 중 맨 앞과 맨 뒤만 적은 것이다.
+
+```json
+{
+  "userId": 1,
+  "count": 7,
+  "onSaleCount": 6,
+  "items": [
+    {
+      "appId": 9000430,
+      "title": "Moonlit Oath",
+      "bannerUrl": null,
+      "review": {"score": 86, "count": 2587},
+      "deal": {"regularPrice": 16500, "salePrice": 3300, "discountRate": 80, "isLowest": true, "expiresAt": "2026-11-07T08:06:34.000Z", "dealUrl": "https://example.com/deals/kr/01907987-b1e7-7c9b-ae0a-0000935170bb"}
+    },
+    {
+      "appId": 9000530,
+      "title": "Tram City Builder",
+      "bannerUrl": null,
+      "review": {"score": 85, "count": 2795},
+      "deal": null
+    }
+  ]
+}
+```
+
+| 칸 | 뜻 |
+| --- | --- |
+| `count` | 위시리스트 게임 수 |
+| `onSaleCount` | 그중 지금 할인 중인 게임 수. "위시리스트 6개 할인 중" 같은 알림에 쓴다 |
+| `appId`, `title`, `bannerUrl` | Steam 게임 번호, 이름, 배너 그림 주소(없으면 `null`) |
+| `review`, `deal` | 공통 묶음. 없으면 `null` |
+
+위시리스트는 ① 입장할 때 Steam에서 불러온 것이다. Steam에서 바뀐 내용은 다시 입장해야 반영된다. DB의 게임 목록(`game` 테이블)에 없는 게임은 빠진다.
+
+**안 될 때**
+
+| 상태 | error | 언제 |
+| --- | --- | --- |
+| 400 | `BAD_USER_ID` | `userId`가 숫자가 아님 |
+| 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 |
+
+**직접 해보기**: 브라우저 주소창에 `http://localhost:3000/users/1/wishlist`를 넣는다.
+
+## ⑤ 할인 게임 목록: `GET /deals`
+
+지금 한국 Steam에서 할인 중인 게임을 준다. 기본은 검증된 게임만, 할인율 높은 순으로 20개씩이다. 로그인 없이도 부를 수 있다.
+
+**보낼 것** (모두 쿼리, 모두 안 보내도 됨)
+
+| 쿼리 | 뜻 | 기본값 | 예 |
+| --- | --- | --- | --- |
+| `sort` | 순서. `discount` 할인율 높은 순, `price` 할인가 낮은 순, `ending` 마감 임박 순(끝나는 날을 모르거나 이미 끝났으면 맨 뒤), `rating` 평점 높은 순 | `discount` | `price` |
+| `limit` | 한 번에 받을 개수, 1~100 | `20` | `10` |
+| `offset` | 앞에서 건너뛸 개수 | `0` | `20` |
+| `tag` | 이 태그가 붙은 게임만 | 없음 | `Strategy` |
+| `maxPrice` | 할인가가 이 값(원) 이하인 게임만 | 없음 | `20000` |
+| `minDiscount` | 할인율이 이 값(%) 이상인 게임만, 0~100 | 없음 | `50` |
+| `excludeOwnedBy` | 이 사용자(`userId`)가 가진 게임은 뺀다 | 없음 | `1` |
+| `all` | `true`면 검증 기준을 거치지 않고, DB 게임 목록에 없는 할인 상품(DLC·묶음 등)까지 전부 | `false` | `true` |
+
+`sort` 값은 표에 적힌 소문자 그대로 보낸다. 순서가 같은 게임끼리는 `discount`는 싼 순, `price`는 할인율 높은 순, `rating`은 리뷰 많은 순으로 놓고, 마지막으로 ITAD 번호 순으로 놓는다. 그래서 페이지를 넘겨도 순서가 흔들리지 않는다.
+
+페이지는 `limit`과 `offset`으로 나눈다. 한 쪽에 20개라면 1쪽은 `offset=0`, 2쪽은 `offset=20`, 3쪽은 `offset=40`이다. `offset + limit`이 `total` 이상이면 마지막 쪽이다.
+
+**받는 것** (200). 아래는 `/deals?limit=2`의 결과 2개 중 첫 번째만 적은 것이다.
+
+```json
+{
+  "total": 53,
+  "limit": 2,
+  "offset": 0,
+  "sort": "discount",
+  "items": [
+    {
+      "appId": 9000400,
+      "itadId": "0190f59e-cda8-7bc0-a056-0000b8ab03a8",
+      "title": "Lucky Hex",
+      "type": "game",
+      "bannerUrl": null,
+      "review": {"score": 88, "count": 653},
+      "tags": ["Action", "Card Game", "Casual", "Deckbuilding", "Difficult", "Indie", "Pixel Graphics", "Replay Value", "Roguelike", "Singleplayer"],
+      "deal": {"regularPrice": 16500, "salePrice": 1650, "discountRate": 90, "isLowest": false, "expiresAt": "2026-11-05T17:06:34.000Z", "dealUrl": "https://example.com/deals/kr/0190f59e-cda8-7bc0-a056-0000b8ab03a8"}
+    }
+  ]
+}
+```
+
+| 칸 | 뜻 |
+| --- | --- |
+| `total` | 조건에 맞는 전체 개수. 페이지 수를 계산할 때 쓴다 |
+| `limit`, `offset`, `sort` | 서버가 실제로 쓴 값. limit이 100을 넘으면 100, 0이거나 숫자가 아니면 20, offset이 숫자가 아니면 0으로 바뀌어 있다 |
+| `appId` | Steam 게임 번호. `all=true`일 때는 DB 게임 목록에 없는 상품이면 `null` |
+| `itadId` | 할인 정보를 준 사이트(ITAD)의 게임 번호. 화면에서는 안 써도 된다 |
+| `title`, `bannerUrl` | 이름, 배너 그림 주소(DB에 없으면 할인 정보의 그림, 그것도 없으면 `null`) |
+| `type` | 상품 종류(`game`, `dlc` 등). 모르면 `null` |
+| `review` | 공통 `review`. 없으면 `null` |
+| `tags` | 태그 이름 목록(가나다 순). 없으면 `[]` |
+| `deal` | 공통 `deal`. 이 목록에서는 항상 있다 |
+
+**안 될 때**
+
+| 상태 | error | 언제 |
+| --- | --- | --- |
+| 400 | `BAD_SORT` | `sort`가 네 가지 중 하나가 아님 |
+| 400 | `BAD_MAX_PRICE` | `maxPrice`가 숫자가 아님 |
+| 400 | `BAD_MIN_DISCOUNT` | `minDiscount`가 0~100 숫자가 아님 |
+| 400 | `BAD_USER_ID` | `excludeOwnedBy`가 숫자가 아님 |
+
+**직접 해보기**: 브라우저 주소창에 아래를 넣는다. 더미 DB에서는 Strategy 태그, 2만 원 이하, 50% 이상 할인, 1번 사용자가 안 가진 게임이 싼 순으로 나오고 `total`은 6이다.
+
+```
+http://localhost:3000/deals?tag=Strategy&maxPrice=20000&minDiscount=50&excludeOwnedBy=1&sort=price
+```
+
+## ⑥ 게임 상세: `GET /games/{appId}`
+
+게임 하나의 자세한 정보(출시일, 태그, 개발사, 할인)를 준다. 추천·할인·위시리스트에서 게임을 누르면 부른다. `userId`를 같이 보내면 그 사용자가 이 게임을 가졌는지, 위시리스트에 담았는지도 알려준다.
+
+**보낼 것**
+
+| 자리 | 꼭? | 뜻 | 예 |
+| --- | --- | --- | --- |
+| `{appId}` (주소 안) | 꼭 | Steam 게임 번호 | `9000110` |
+| `userId` (쿼리) | 아니요 | 사용자 번호. 보내면 `owned`, `wishlisted`가 채워진다. 없는 번호면 둘 다 false | `1` |
+
+**받는 것** (200). `GET /games/9000110?userId=1`의 결과다.
+
+```json
+{
+  "appId": 9000110,
+  "title": "Frostline Dominion",
+  "type": "game",
+  "releaseDate": "2025-11-19",
+  "bannerUrl": null,
+  "storeUrl": "https://store.steampowered.com/app/9000110/",
+  "review": {"score": 92, "count": 12800},
+  "verified": true,
+  "tags": ["4X", "Base Building", "Resource Management", "Singleplayer", "Strategy", "Survival", "Turn-Based"],
+  "developers": ["Ironleaf Studio"],
+  "publishers": ["Ironleaf Studio"],
+  "deal": {"regularPrice": 38000, "salePrice": 19000, "discountRate": 50, "isLowest": false, "expiresAt": "2026-11-08T02:06:34.000Z", "dealUrl": "https://example.com/deals/kr/01909551-5102-754f-b3f7-0000cc623a9b"},
+  "owned": false,
+  "wishlisted": false
+}
+```
+
+| 칸 | 뜻 |
+| --- | --- |
+| `type` | 상품 종류. 보통 `game`. 모르면 `null` |
+| `releaseDate` | 출시일(날짜). 모르면 `null` |
+| `bannerUrl` | 배너 그림 주소. 없으면 `null` |
+| `storeUrl` | Steam 상점 페이지 주소. 항상 있다 |
+| `review` | 공통 `review`. 없으면 `null` |
+| `verified` | 검증된 게임(긍정 80% 이상, 리뷰 500개 이상)이면 `true` |
+| `tags` | 태그 이름 목록(가나다 순). 없으면 `[]` |
+| `developers`, `publishers` | 개발사, 배급사 이름 목록. 없으면 `[]` |
+| `deal` | 공통 `deal`. 할인 중이 아니면 `null` |
+| `owned` | 이 사용자가 가진 게임이면 `true`. `userId`를 안 보냈으면 `null` |
+| `wishlisted` | 위시리스트에 있으면 `true`. `userId`를 안 보냈으면 `null` |
+
+**안 될 때**
+
+| 상태 | error | 언제 |
+| --- | --- | --- |
+| 400 | `BAD_APP_ID` | `appId`가 숫자가 아님 |
+| 400 | `BAD_USER_ID` | `userId`가 숫자가 아님 |
+| 404 | `GAME_NOT_FOUND` | DB 게임 목록에 없는 게임 |
+
+**화면 팁**: `owned`가 `true`면 "이미 가진 게임" 표시를 하고 사러 가기 버튼을 숨긴다. 할인 중이면 `deal.dealUrl`, 아니면 `storeUrl`로 보낸다.
+
+**직접 해보기**: 브라우저 주소창에 `http://localhost:3000/games/9000110?userId=1`을 넣는다.
+
+## ⑦ 질문하기: `POST /users/{userId}/ask` (나중에)
+
+지금은 만들지 않았고, 부르면 상태 코드 501과 `NOT_IMPLEMENTED`가 온다. 화면은 이 응답을 받으면 "준비 중"을 보여준다.
+
+만들기로 정하면, 사용자가 우리말로 물은 질문을 AI(LLM)가 SQL로 바꾸고 서버가 읽기 전용 계정으로 실행해 표로 돌려준다. DB 쪽 준비(읽기 전용 계정 `nl2sql`, 내 데이터만 보이는 뷰)는 `04_nl2sql_setup.sql`에 이미 있다. 아래는 그때 쓸 모양의 초안이고, 만들면서 바뀔 수 있다.
+
+**보낼 것 (초안)**: 요청 본문 JSON의 `question`에 질문 글자를 넣는다.
+
+**받는 것 (초안)**
+
+```json
+{
+  "question": "2만 원 이하로 할인 중인 전략 게임 알려줘",
+  "sql": "SELECT g.title, d.sale_price FROM ...",
+  "columns": ["title", "sale_price"],
+  "rows": [["Tidecaller Empires", 4400]]
+}
+```
+
+| 칸 | 뜻 |
+| --- | --- |
+| `question` | 받은 질문 그대로 |
+| `sql` | AI가 만든 SQL. 발표에서 보여줄 수 있다 |
+| `columns` | 결과 표의 칸 이름 목록 |
+| `rows` | 결과 표의 줄 목록. 줄 하나는 `columns` 순서대로 값이 든 목록이고, 최대 100줄 |
+
+**안 될 때 (초안)**
+
+| 상태 | error | 언제 |
+| --- | --- | --- |
+| 501 | `NOT_IMPLEMENTED` | 지금 (아직 안 만듦) |
+| 400 | `QUESTION_REQUIRED` | `question`이 비었음 |
+| 422 | `UNSAFE_SQL` | AI가 만든 SQL이 검사를 통과하지 못함 (SELECT 한 문장이 아님 등) |
+| 504 | `QUERY_TIMEOUT` | 실행이 3초를 넘김 |
+| 502 | `LLM_ERROR` | AI 서비스가 대답하지 않음 |
+
+## 오류 코드 전체
+
+오류 코드는 아래 15개가 전부다(⑦의 초안 제외). 화면은 상태 코드보다 `error` 코드를 보고 판단한다.
+
+| 상태 | error | 뜻 | 나오는 API | 화면에서 할 일 |
+| --- | --- | --- | --- | --- |
+| 400 | `BAD_JSON` | 요청 본문이 올바른 JSON이 아님 | ①⑦ | 화면 코드를 고친다 |
+| 400 | `STEAM_ID_REQUIRED` | `steamId`가 비었음 | ① | "Steam 주소를 넣어 주세요" |
+| 400 | `BAD_USER_ID` | 사용자 번호가 숫자가 아님 | ②③④⑤⑥ | 기억한 번호를 지우고 입장 화면으로 |
+| 400 | `BAD_PRIORITY` | 추천 정렬 기준이 정해진 값이 아님 | ③ | 화면 코드를 고친다 |
+| 400 | `BAD_SORT` | 할인 목록 순서가 정해진 값이 아님 | ⑤ | 화면 코드를 고친다 |
+| 400 | `BAD_MAX_PRICE` | `maxPrice`가 숫자가 아님 | ⑤ | 가격 입력 칸을 확인한다 |
+| 400 | `BAD_MIN_DISCOUNT` | `minDiscount`가 0~100 숫자가 아님 | ⑤ | 할인율 입력 칸을 확인한다 |
+| 400 | `BAD_APP_ID` | 게임 번호가 숫자가 아님 | ⑥ | 화면 코드를 고친다 |
+| 404 | `STEAM_ID_NOT_FOUND` | Steam 계정을 못 찾음 | ① | "Steam 계정을 찾지 못했어요" |
+| 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 | ②③④ | 기억한 번호를 지우고 입장 화면으로 |
+| 404 | `GAME_NOT_FOUND` | 그런 게임이 없음 | ⑥ | "게임 정보를 찾을 수 없어요" |
+| 404 | `NOT_FOUND` | 그런 주소가 없음 | 모두 | 주소 오타를 고친다 |
+| 500 | `SERVER_ERROR` | 서버 안에서 오류가 남 | 모두 | "잠시 후 다시 시도해 주세요". 백엔드에 알린다 |
+| 501 | `NOT_IMPLEMENTED` | 아직 안 만든 기능 | ⑦ | "준비 중" |
+| 502 | `STEAM_ERROR` | Steam이 대답하지 않거나 Steam API 키가 틀림 | ① | "Steam 연결에 실패했어요. 잠시 후 다시" |
+
+서버가 아예 꺼져 있으면 응답 자체가 오지 않는다. 이때는 화면이 "서버에 연결할 수 없어요"를 보여준다.
+
+## 프론트엔드: 이 문서를 AI에게 줄 때
+
+AI에게는 이 문서를 Markdown 파일로 통째로 주고, 아래 지시문을 같이 준다. 파일은 문서 이름을 누르고 Export → Markdown을 고르면 받는다.
+
+```
+너는 스팀조아 웹의 프론트엔드를 만든다. 함께 준 'API 명세서'가 서버와의 약속이다.
+- 명세서에 없는 주소나 칸을 지어내지 마라. 모르는 것은 나에게 물어라.
+- 서버 주소는 한 곳에만 적어라 (예: API_BASE = 'http://localhost:3000').
+- 서버를 부르는 코드는 api.js 한 파일에 모아라.
+- 서버가 아직 없으면 명세서의 응답 예시를 가짜 데이터로 써서 화면부터 만들어라.
+- 화면마다 불러오는 중, 빈 목록, 오류(error 코드별 문구)를 모두 처리해라.
+- steamId는 글자로 다뤄라. 가격은 원 단위 정수, 시각은 UTC이니 한국 시간으로 바꿔 보여줘라.
+```
+
+**서버를 부르는 코드 예시** (자바스크립트)
+
+```js
+const API_BASE = 'http://localhost:3000';
+
+// GET: 맞춤 추천
+const res = await fetch(`${API_BASE}/users/${userId}/recommendations?priority=MATCH`);
+const data = await res.json();
+if (!res.ok) {
+  // data.error 코드로 오류 문구를 고른다 (오류 코드 전체 표)
+}
+
+// POST: 입장하기
+const res2 = await fetch(`${API_BASE}/enter`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ steamId: input }),
+});
+```
+
+**화면마다 확인할 것**
+
+- [ ] 불러오는 동안 "불러오는 중" 표시
+- [ ] 빈 목록(`count: 0`, `items: []`)일 때 안내 문구
+- [ ] 오류일 때 `error` 코드별 문구
+- [ ] 할인 안 하는 게임(`deal: null`)과 그림 없는 게임(`bannerUrl: null`)도 깨지지 않게 표시
+- [ ] `userId`를 기억해 새로고침해도 유지 (예: 브라우저 localStorage)
+
+## 백엔드: 지금 백엔드에서 더 만들 것
+
+지금 집 백엔드에는 ⓪ `/health`와 간단한 `/deals`만 있다. `/health`는 명세와 같고, 나머지는 아래 순서로 맞춘다. 프론트 첫 연결(2026-11-08) 전에 위에서부터 차례로 끝낸다.
+
+- [ ] CORS 허용과 JSON 본문 읽기를 켜고, 오류를 `{error, message}` 모양으로 돌려주는 공통 처리를 만든다
+- [ ] ⑤ `/deals`를 명세 모양으로 바꾼다. 지금은 DB 칸 이름(`sale_price`) 목록을 그대로 돌려준다
+- [ ] ① `/enter`와 ② `/users/{userId}`
+- [ ] ⑥ `/games/{appId}`와 ④ `/users/{userId}/wishlist`
+- [ ] ③ 추천. 아래 추천 SQL 새 버전이 먼저 있어야 한다
+- [ ] ⑦ `/ask`는 501만 돌려준다
+
+**추천 SQL 새 버전이 필요하다.** 저장소의 `db/03_recommend.sql`은 아직 예전 버전(할인 중인 게임만 추천)이다. 이 명세의 추천(할인 안 해도 추천, `recPoint` · `matchPoint` · `discountBonus`)은 새 `03_recommend.sql`과 그것을 검사하는 새 `05_tests.sql`이 있어야 나온다. 두 파일을 저장소와 DB 담당에게 먼저 넘긴 다음 ③을 만든다.
+
+**백엔드가 꼭 지킬 것**
+
+- 키와 비밀번호(`STEAM_API_KEY`, DB 비밀번호, 나중의 LLM 키)는 `.env`에만 두고 코드와 GitHub에는 넣지 않는다.
+- 추천은 `03_recommend.sql`의 쿼리를 그대로 실행한다. `SET @uid, @cc='KR', @min_score=80, @min_reviews=500, @min_match=50, @priority`와 쿼리를 같은 DB 연결에서 실행해야 한다. @변수는 연결마다 따로다.
+- mysql2 연결 설정에 `charset: 'UTF8MB4_0900_AI_CI'`를 넣는다. 없으면 @변수 비교에서 'Illegal mix of collations' 오류가 난다.
+- 같은 설정에 `decimalNumbers: true`(가격을 숫자로)와 `dateStrings: ['DATE']`(출시일을 날짜 글자로)를 넣는다. 시간대(`timezone`)는 기본값 그대로 둔다.
+- 추천 쿼리 결과에 없는 `bannerUrl`, `regularPrice`, `dealUrl`은 `game`과 `discounted_game`에서 따로 가져와 붙인다.
+- 할인 중인지는 `discounted_game`에 그 게임의 한국(KR) 줄이 있는지로만 정한다. `game`과는 `itad_game_id`로 잇는다.
+
+**백엔드 AI에게 줄 지시문**
+
+```
+너는 스팀조아 백엔드(Express + mysql2, TypeScript)를 만든다. 함께 준 'API 명세서'가 프론트와의 약속이다.
+- 주소, 칸 이름, 상태 코드, 오류 코드를 명세서와 똑같이 맞춰라. 명세서에 없는 것은 만들지 말고 나에게 물어라.
+- 추천은 db/03_recommend.sql을 읽어 그대로 실행해라. 점수 계산을 코드로 다시 짜지 마라.
+- 키와 비밀번호는 .env에서만 읽어라.
+- API를 하나 만들 때마다 명세서의 '직접 해보기'로 확인하는 방법을 알려줘라.
+```
+
+**맞게 만들었는지 확인하는 법**: 각 절의 "직접 해보기"를 그대로 해 보고, 나온 글자의 칸 이름과 모양이 응답 예시와 같은지 본다. 코드를 읽지 못해도 확인할 수 있다. 숫자와 게임 이름은 DB에 따라 달라도 된다.
