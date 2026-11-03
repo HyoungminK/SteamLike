@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { ApiError } from './errors';
+import { spacer } from './throttle';
 
 // Steam Web API 부르기. 주소와 키는 .env에서만 읽는다
 // STEAM_API_BASE: 비우면 진짜 Steam. db/mock-api.mjs로 시험할 때는 http://localhost:8787
@@ -16,13 +17,7 @@ const steamError = (why: string) =>
   new ApiError(502, 'STEAM_ERROR', `Steam 연결에 실패했습니다 (${why}). 잠시 후 다시 시도해 주세요.`);
 
 // 요청 간격: 차례를 먼저 잡아 두므로 요청이 동시에 와도 400ms씩 벌어진다
-let lastAt = 0;
-async function waitTurn() {
-  const now = Date.now();
-  const at = Math.max(now, lastAt + GAP_MS);
-  lastAt = at;
-  if (at > now) await new Promise((r) => setTimeout(r, at - now));
-}
+const waitTurn = spacer(GAP_MS);
 
 // Steam이 대답하지 않거나, 200이 아니거나(401/403 키 틀림, 429, 5xx 등), JSON이 아니면 STEAM_ERROR
 async function steamGet(path: string, params: Record<string, string>): Promise<any> {
@@ -87,6 +82,66 @@ export async function getOwnedGames(steamId: string): Promise<OwnedGame[] | null
     seen.add(g.appid);
     return true;
   });
+}
+
+// ---- Steam 상점: 위시리스트 게임의 이름과 평가 (IStoreBrowseService/GetItems, 키 필요 없음)
+export type StoreItem = { name: string | null; score: number | null; count: number | null };
+
+const STORE_BATCH = 200; // 한 번에 묶어 보내는 게임 수
+const STORE_CONTEXT = { language: 'english', country_code: 'KR', steam_realm: 1 };
+
+// 찾은 게임만 결과에 담는다. 못 찾은 게임(success가 1이 아님)과 실패한 묶음의 게임은 빠지고,
+// 부르는 쪽이 "Steam App {번호}"·평가 없음으로 넣는다. 그래서 여기서는 오류를 던지지 않는다
+export async function getStoreItems(appids: number[]): Promise<Map<number, StoreItem>> {
+  const found = new Map<number, StoreItem>();
+  for (let i = 0; i < appids.length; i += STORE_BATCH) {
+    await fetchStoreBatch(appids.slice(i, i + STORE_BATCH), found);
+  }
+  return found;
+}
+
+async function fetchStoreBatch(ids: number[], found: Map<number, StoreItem>): Promise<void> {
+  await waitTurn();
+  const input = { ids: ids.map((appid) => ({ appid })), context: STORE_CONTEXT, data_request: { include_reviews: true } };
+  const url = `${steamBase()}/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`;
+  const fail = (why: string) => console.warn(`Steam 상점 GetItems 실패 (${why}): 게임 ${ids.length}개를 이름·평가 없이 넣음`);
+
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  } catch {
+    return fail('응답 없음');
+  }
+  // 400·414(주소가 너무 김)면 묶음을 반으로 나눠 다시 보낸다
+  if ((res.status === 400 || res.status === 414) && ids.length > 1) {
+    const half = Math.ceil(ids.length / 2);
+    await fetchStoreBatch(ids.slice(0, half), found);
+    await fetchStoreBatch(ids.slice(half), found);
+    return;
+  }
+  if (res.status !== 200) return fail(`응답 ${res.status}`);
+  let body: any;
+  try {
+    body = await res.json();
+  } catch {
+    return fail('알 수 없는 응답');
+  }
+  const items = body?.response?.store_items;
+  if (!Array.isArray(items)) return fail('store_items 없음');
+
+  const asked = new Set(ids);
+  for (const it of items) {
+    if (it?.success !== 1) continue; // 1이 아니면 못 찾은 것 (실제로는 42나 15가 온다)
+    const appid = Number.isInteger(it.appid) && it.appid > 0 ? it.appid : it.id; // appid, 없으면 id
+    if (!asked.has(appid)) continue;
+    const name = typeof it.name === 'string' && it.name.trim() !== '' ? it.name.trim() : null;
+    // 평가: 리뷰가 없으면 두 칸이 없을 수 있다. 둘 다 맞는 값일 때만 넣는다
+    const s = it.reviews?.summary_filtered;
+    const score = Number.isFinite(s?.percent_positive) ? Math.round(s.percent_positive) : null;
+    const count = Number.isFinite(s?.review_count) ? Math.round(s.review_count) : null;
+    const ok = score !== null && count !== null && score >= 0 && score <= 100 && count >= 0 && count <= 4294967295;
+    found.set(appid, { name, score: ok ? score : null, count: ok ? count : null });
+  }
 }
 
 // 위시리스트 게임 번호. 목록을 주지 않으면 빈 목록 (db/collect.mjs와 같게)

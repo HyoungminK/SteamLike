@@ -29,4 +29,11 @@ app.use(askRouter); // ⑦ (아직 501)
 app.use(notFound);
 app.use(errorHandler);
 
-app.listen(3000, () => console.log('백엔드 실행 중: http://localhost:3000/health'));
+// Express 5는 포트를 열지 못해도(예: 이미 다른 서버가 씀) 이 콜백을 오류와 함께 부른다
+app.listen(3000, (err?: Error) => {
+  if (err) {
+    console.error(`포트 3000을 열지 못했습니다: ${err.message}`);
+    process.exit(1);
+  }
+  console.log('백엔드 실행 중: http://localhost:3000/health');
+});

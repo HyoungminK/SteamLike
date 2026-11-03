@@ -151,7 +151,7 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 2. `steam_user`에서 찾고, 없으면 새로 만든다.
 3. 새 사용자이거나 마지막 불러오기가 5분 넘게 지났으면 Steam에서 다시 불러온다. 5분 안이면 DB에 있는 것을 그대로 쓴다 (`synced: false`).
 4. 불러올 때는 보유 게임(`GetOwnedGames`)과 위시리스트(`GetWishlist`)를 받아 그 사용자의 `owned_game`, `wishlist`를 통째로 바꾼다. 중간에 실패하면 전부 되돌린다 (트랜잭션).
-5. `game` 테이블에 없는 보유 게임은 번호와 이름만 넣어 둔다. 위시리스트는 `game`에 있는 게임만 넣는다.
+5. `game` 테이블에 없는 게임은 먼저 `game`에 넣는다. 보유 게임은 Steam이 함께 준 이름을 쓰고, 위시리스트 게임은 Steam 상점에서 이름과 평가를 따로 받는다. 이름을 못 받으면 `Steam App {번호}`로 넣는다.
 6. Steam이 게임 목록을 주지 않으면(프로필 비공개) 있던 보유 게임·위시리스트를 지우지 않는다 (`isPrivate: true`, `synced: false`).
 
 17자리 번호는 Steam에 계정이 있는지 따로 확인하지 않는다. 번호를 잘못 넣으면 Steam이 게임 목록을 주지 않아서, 비공개 프로필과 똑같이 `isPrivate: true`가 나온다.
@@ -341,7 +341,7 @@ curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d 
 | `appId`, `title`, `bannerUrl` | Steam 게임 번호, 이름, 배너 그림 주소(없으면 `null`) |
 | `review`, `deal` | 공통 묶음. 없으면 `null` |
 
-위시리스트는 ① 입장할 때 Steam에서 불러온 것이다. Steam에서 바뀐 내용은 다시 입장해야 반영된다. DB의 게임 목록(`game` 테이블)에 없는 게임은 빠진다.
+위시리스트는 ① 입장할 때 Steam에서 불러온 것이다. Steam에서 바뀐 내용은 다시 입장해야 반영된다. DB의 게임 목록(`game` 테이블)에 없던 게임도 입장할 때 이름과 평가를 받아 추가되지만, 태그와 할인 정보는 비어 있을 수 있다.
 
 **안 될 때**
 

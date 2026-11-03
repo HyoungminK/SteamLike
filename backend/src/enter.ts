@@ -2,7 +2,10 @@ import { Router } from 'express';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
-import { getOwnedGames, getWishlist, hasSteamKey, parseSteamInput, resolveVanity, type OwnedGame } from './steam';
+import { lookupItadIds } from './itad';
+import {
+  getOwnedGames, getStoreItems, getWishlist, hasSteamKey, parseSteamInput, resolveVanity, type OwnedGame,
+} from './steam';
 import { findUserSummary } from './users';
 
 // ① 입장하기: POST /enter (docs/api.md ①). 단계 번호는 명세서 '서버가 하는 일'의 번호
@@ -40,7 +43,9 @@ enterRouter.post('/enter', async (req, res) => {
       isPrivate = true;
     } else {
       const wishlist = await getWishlist(steamId);
-      await replaceLibrary(userId, owned, wishlist); // 4·5
+      // 5. game에 없는 게임의 이름·평가·ITAD 번호를 미리 받아 둔다 (Steam·ITAD 호출은 트랜잭션 밖)
+      const newGames = await prepareNewGames(owned, wishlist);
+      await replaceLibrary(userId, owned, wishlist, newGames); // 4·5
       synced = true;
     }
   }
@@ -87,25 +92,77 @@ async function findOrCreateUser(steamId: string) {
 }
 
 // 이름이 없는 게임은 "Steam App {번호}". game.title은 VARCHAR(255)
-function gameTitle(g: OwnedGame) {
-  const name = typeof g.name === 'string' ? g.name.trim() : '';
-  return [...(name || `Steam App ${g.appid}`)].slice(0, 255).join('');
+function gameTitle(appid: number, name: unknown) {
+  const s = typeof name === 'string' ? name.trim() : '';
+  return [...(s || `Steam App ${appid}`)].slice(0, 255).join('');
 }
 const minutes = (v: unknown) => (Number.isInteger(v) && (v as number) > 0 ? (v as number) : 0);
 
+type NewGame = { appid: number; title: string; score: number | null; count: number | null; itadId: string | null };
+
+// 5. game에 없는 게임(보유·위시리스트)을 넣을 준비. 이미 game에 있는 게임은 묻지도 바꾸지도 않는다
+//  - 보유 게임: Steam이 함께 준 이름. 평가는 받지 않는다
+//  - 위시리스트 게임: Steam 상점에서 받은 이름과 평가. 보유 게임에도 있는 번호는 보유 쪽 이름을 쓴다
+//  - 둘 다: ITAD 번호. 두 게임이 같은 번호를 받으면 먼저 나온 게임에만 연결한다 (db/collect.mjs와 같게)
+// 실패한 묶음과 못 찾은 게임은 결과에 없다 → 이름 "Steam App {번호}"·평가 없음 / ITAD 번호 NULL
+async function prepareNewGames(owned: OwnedGame[], wishlist: number[]): Promise<NewGame[]> {
+  const all = [...new Set([...owned.map((g) => g.appid), ...wishlist])];
+  if (all.length === 0) return [];
+  const [rows] = await db.query<RowDataPacket[]>('SELECT steam_app_id FROM game WHERE steam_app_id IN (?)', [all]);
+  const inGame = new Set(rows.map((r) => r.steam_app_id as number));
+
+  const ownedIds = new Set(owned.map((g) => g.appid));
+  const newOwned = owned.filter((g) => !inGame.has(g.appid));
+  const newWish = wishlist.filter((appid) => !inGame.has(appid) && !ownedIds.has(appid));
+  if (newOwned.length === 0 && newWish.length === 0) return [];
+
+  const store = await getStoreItems(newWish);
+  const itad = await lookupItadIds([...newOwned.map((g) => g.appid), ...newWish]);
+
+  const games: Omit<NewGame, 'itadId'>[] = [
+    ...newOwned.map((g) => ({ appid: g.appid, title: gameTitle(g.appid, g.name), score: null, count: null })),
+    ...newWish.map((appid) => {
+      const it = store.get(appid);
+      return { appid, title: gameTitle(appid, it?.name), score: it?.score ?? null, count: it?.count ?? null };
+    }),
+  ];
+  const taken = new Set<string>();
+  return games.map((g) => {
+    const itadId = itad.get(g.appid) ?? null;
+    if (itadId === null || taken.has(itadId)) return { ...g, itadId: null };
+    taken.add(itadId);
+    return { ...g, itadId };
+  });
+}
+
 // 4. 보유 게임과 위시리스트를 통째로 바꾼다. 중간에 실패하면 전부 되돌린다 (트랜잭션)
-async function replaceLibrary(userId: number, owned: OwnedGame[], wishlist: number[]) {
+async function replaceLibrary(userId: number, owned: OwnedGame[], wishlist: number[], newGames: NewGame[]) {
   const conn = await db.getConnection();
   try {
     await conn.beginTransaction();
 
-    // 5. game 테이블에 없는 보유 게임은 번호와 이름만 넣어 둔다 (있던 게임은 그대로)
-    if (owned.length > 0) {
+    // 5. game 테이블에 없는 게임은 먼저 game에 넣는다 (이름·평가·ITAD 번호는 트랜잭션 밖에서 받아 둔 것)
+    //    itad_checked_at은 NULL: 태그·회사와 함께 나중에 게임 정보 채우기 작업이 채울 대기열
+    //    ITAD 번호는 비운 채로 넣고 아래에서 따로 연결한다. itad_game_id도 UNIQUE라서, 넣으면서 겹치면
+    //    ON DUPLICATE KEY가 그 번호를 쓰는 다른 게임의 줄에 걸려 이 게임이 들어가지 않기 때문이다
+    if (newGames.length > 0) {
       await conn.query(
-        `INSERT INTO game (steam_app_id, title) VALUES ?
-         ON DUPLICATE KEY UPDATE steam_app_id = steam_app_id`,
-        [owned.map((g) => [g.appid, gameTitle(g)])],
+        `INSERT INTO game (steam_app_id, title, steam_review_score, steam_review_count) VALUES ?
+         ON DUPLICATE KEY UPDATE steam_app_id = steam_app_id`, // 그사이 누가 넣었으면 그 줄은 그대로 둔다
+        [newGames.map((g) => [g.appid, g.title, g.score, g.count])],
       );
+      // ITAD 번호 연결. 이미 다른 게임이 쓰는 번호면 IGNORE가 그 줄만 건너뛰어 NULL로 남는다.
+      // itad_game_id IS NULL: 그사이 다른 입장이 번호까지 넣은 게임은 바꾸지 않는다
+      const linked = newGames.filter((g) => g.itadId !== null);
+      if (linked.length > 0) {
+        await conn.query(
+          `UPDATE IGNORE game g
+             JOIN (VALUES ${linked.map(() => 'ROW(?, ?)').join(', ')}) AS v ON v.column_0 = g.steam_app_id
+              SET g.itad_game_id = v.column_1
+            WHERE g.itad_game_id IS NULL`,
+          linked.flatMap((g) => [g.appid, g.itadId]),
+        );
+      }
     }
 
     await conn.query('DELETE FROM owned_game WHERE user_id = ?', [userId]);
@@ -123,7 +180,7 @@ async function replaceLibrary(userId: number, owned: OwnedGame[], wishlist: numb
       );
     }
 
-    // 5. 위시리스트는 game에 있는 게임만 넣는다
+    // 위시리스트: 위에서 game에 다 넣었으므로 전부 들어간다 (game을 거쳐 넣어서 외래키가 깨지지 않게)
     await conn.query('DELETE FROM wishlist WHERE user_id = ?', [userId]);
     if (wishlist.length > 0) {
       await conn.query(
