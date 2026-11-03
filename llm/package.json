@@ -1,0 +1,29 @@
+{
+  "name": "steamjoa-llm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "스팀조아 NL2SQL: 질문 → SQL 만들기 → 검사 → 실행, 기준 SQL과 비교 평가",
+  "type": "module",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "tsx --test test/validate.test.ts test/flow.test.ts",
+    "ask": "tsx eval/ask.ts",
+    "eval": "tsx eval/eval.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "mysql2": "^3.11.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  },
+  "engines": {
+    "node": ">=18.18"
+  }
+}

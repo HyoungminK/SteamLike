@@ -1,0 +1,95 @@
+{
+  "_설명": "db/05_tests.sql 의 기준 SQL 11개 (체험판 질문). 05가 바뀌면 이 파일도 같이 고친다. dummy_rows 는 02_dummy_data.sql · 사용자 1 · KR 에서의 행 수.",
+  "uid": 1,
+  "country": "KR",
+  "questions": [
+    {
+      "id": 1,
+      "level": "L1",
+      "question": "90% 이상 할인 중인 게임",
+      "reference_sql": "SELECT d.title, d.sale_price, d.discount_rate\nFROM discounted_game d\nWHERE d.country_code = 'KR'\n  AND d.discount_rate >= 90\nORDER BY d.discount_rate DESC\nLIMIT 20",
+      "dummy_rows": 4,
+      "dummy_answer": "체험판 첫 행: Lucky Hex ₩1,650 90%"
+    },
+    {
+      "id": 2,
+      "level": "L1",
+      "question": "만 원 이하로 살 수 있는 게임 몇 개야?",
+      "reference_sql": "SELECT COUNT(*) AS games\nFROM discounted_game d\nWHERE d.country_code = 'KR'\n  AND d.sale_price <= 10000",
+      "dummy_rows": 1,
+      "dummy_answer": "체험판 답: 38개"
+    },
+    {
+      "id": 3,
+      "level": "L2",
+      "question": "내가 10시간 넘게 한 게임들의 개발사",
+      "reference_sql": "SELECT c.company_name AS developer,\n       COUNT(*) AS games,\n       ROUND(SUM(o.playtime_minutes) / 60) AS hours\nFROM my_owned_game o\nJOIN game_company gc ON gc.steam_app_id = o.steam_app_id\n                    AND gc.role = 'DEVELOPER'\nJOIN company c ON c.company_id = gc.company_id\nWHERE o.playtime_minutes >= 600\nGROUP BY c.company_name\nORDER BY hours DESC",
+      "dummy_rows": 5,
+      "dummy_answer": "체험판 첫 행: Northwind Games 2개 178시간"
+    },
+    {
+      "id": 4,
+      "level": "L2",
+      "question": "협동 태그가 붙은 할인 게임",
+      "reference_sql": "SELECT d.title, d.sale_price, d.discount_rate, g.steam_review_score\nFROM discounted_game d\nJOIN game g ON g.itad_game_id = d.itad_game_id\nWHERE d.country_code = 'KR'\n  AND EXISTS (SELECT 1 FROM game_tag gt\n               JOIN tag t ON t.tag_id = gt.tag_id\n              WHERE gt.steam_app_id = g.steam_app_id\n                AND t.tag_name = 'Co-op')\nORDER BY d.discount_rate DESC\nLIMIT 20",
+      "dummy_rows": 13,
+      "dummy_answer": "체험판 첫 행: Wildbloom Camp ₩830 85% 88%"
+    },
+    {
+      "id": 5,
+      "level": "L2",
+      "question": "위시리스트 중에 할인하는 거",
+      "reference_sql": "SELECT g.title, d.sale_price, d.discount_rate\nFROM my_wishlist w\nJOIN game g ON g.steam_app_id = w.steam_app_id\nJOIN discounted_game d ON d.itad_game_id = g.itad_game_id\n                     AND d.country_code = 'KR'\nORDER BY d.discount_rate DESC",
+      "dummy_rows": 6,
+      "dummy_answer": "체험판 첫 행: Moonlit Oath ₩3,300 80%"
+    },
+    {
+      "id": 6,
+      "level": "L3",
+      "question": "평가 좋은 협동 게임 중 역대 최저가인 거",
+      "reference_sql": "SELECT d.title, d.sale_price, d.discount_rate, g.steam_review_score\nFROM discounted_game d\nJOIN game g ON g.itad_game_id = d.itad_game_id\nWHERE d.country_code = 'KR'\n  AND d.sale_price <= d.store_low_price\n  AND g.steam_review_score >= 80\n  AND g.steam_review_count >= 500\n  AND EXISTS (SELECT 1 FROM game_tag gt\n               JOIN tag t ON t.tag_id = gt.tag_id\n              WHERE gt.steam_app_id = g.steam_app_id\n                AND t.tag_name = 'Co-op')\nORDER BY g.steam_review_score DESC\nLIMIT 20",
+      "dummy_rows": 3,
+      "dummy_answer": "체험판 첫 행: 블랙 레인 작전 ₩13,750 75% 95%"
+    },
+    {
+      "id": 7,
+      "level": "L3",
+      "question": "친구랑 같이 할 만한 2만원 이하 게임",
+      "reference_sql": "SELECT d.title, d.sale_price, d.discount_rate, g.steam_review_score\nFROM discounted_game d\nJOIN game g ON g.itad_game_id = d.itad_game_id\nWHERE d.country_code = 'KR'\n  AND d.sale_price <= 20000\n  AND EXISTS (SELECT 1 FROM game_tag gt\n               JOIN tag t ON t.tag_id = gt.tag_id\n              WHERE gt.steam_app_id = g.steam_app_id\n                AND t.tag_name = 'Co-op')\nORDER BY d.discount_rate DESC\nLIMIT 20",
+      "dummy_rows": 9,
+      "dummy_answer": "체험판 첫 행: Wildbloom Camp ₩830 85% 88%"
+    },
+    {
+      "id": 8,
+      "level": "L3",
+      "question": "요즘 하는 게임 보여줘",
+      "reference_sql": "SELECT g.title,\n       ROUND(o.playtime_minutes / 60) AS hours,\n       ROUND(o.playtime_2weeks_minutes / 60) AS recent_hours\nFROM my_owned_game o\nJOIN game g ON g.steam_app_id = o.steam_app_id\nWHERE o.playtime_2weeks_minutes > 0\nORDER BY o.playtime_2weeks_minutes DESC\nLIMIT 30",
+      "dummy_rows": 2,
+      "dummy_answer": "체험판 첫 행: 콜드 하버 생존기 12시간 6시간"
+    },
+    {
+      "id": 9,
+      "level": "L2",
+      "question": "가장 많이 한 게임",
+      "reference_sql": "SELECT g.title,\n       ROUND(o.playtime_minutes / 60) AS hours\nFROM my_owned_game o\nJOIN game g ON g.steam_app_id = o.steam_app_id\nORDER BY o.playtime_minutes DESC\nLIMIT 5",
+      "dummy_rows": 5,
+      "dummy_answer": "체험판 첫 행: Iron Crown: Dominion 148시간"
+    },
+    {
+      "id": 10,
+      "level": "L3",
+      "question": "곧 끝나는 전략 게임",
+      "reference_sql": "SELECT d.title, d.sale_price, d.discount_rate, g.steam_review_score, d.expires_at\nFROM discounted_game d\nJOIN game g ON g.itad_game_id = d.itad_game_id\nWHERE d.country_code = 'KR'\n  AND EXISTS (SELECT 1 FROM game_tag gt\n               JOIN tag t ON t.tag_id = gt.tag_id\n              WHERE gt.steam_app_id = g.steam_app_id\n                AND t.tag_name = 'Strategy')\n  AND d.expires_at <= NOW() + INTERVAL 3 DAY\nORDER BY d.expires_at\nLIMIT 20",
+      "dummy_rows": 3,
+      "dummy_answer": "체험판 첫 행: Saltmarsh Settlers ₩26,400 60% 87% 12시간"
+    },
+    {
+      "id": 11,
+      "level": "L2",
+      "question": "내가 안 가진 전략 게임 중 싼 거",
+      "reference_sql": "SELECT d.title, d.sale_price, d.discount_rate, g.steam_review_score\nFROM discounted_game d\nJOIN game g ON g.itad_game_id = d.itad_game_id\nWHERE d.country_code = 'KR'\n  AND EXISTS (SELECT 1 FROM game_tag gt\n               JOIN tag t ON t.tag_id = gt.tag_id\n              WHERE gt.steam_app_id = g.steam_app_id\n                AND t.tag_name = 'Strategy')\n  AND NOT EXISTS (SELECT 1 FROM my_owned_game mo\n                   WHERE mo.steam_app_id = g.steam_app_id)\nORDER BY d.sale_price\nLIMIT 20",
+      "dummy_rows": 14,
+      "dummy_answer": "체험판 첫 행: Tidecaller Empires ₩4,400 60% 88%"
+    }
+  ]
+}
