@@ -42,8 +42,11 @@ DROP TEMPORARY TABLE IF EXISTS t_rec;
 CREATE TEMPORARY TABLE t_rec (
   rnk           INT AUTO_INCREMENT PRIMARY KEY,  -- 추천 쿼리가 낸 순서
   run           VARCHAR(20),
+  app_id        INT UNSIGNED,
   title         VARCHAR(255),
+  rec_point     INT,
   match_point   INT,
+  discount_bonus INT,
   tag_pt        INT,
   company_pt    INT,
   tag_hits      INT,
@@ -91,7 +94,7 @@ END$$
 CREATE PROCEDURE t_run_rec(IN p_priority VARCHAR(20), IN p_label VARCHAR(20))
 BEGIN
   SET @priority = p_priority;
-  INSERT INTO t_rec (title, match_point, tag_pt, company_pt, tag_hits, matched_tags, similar_owned,
+  INSERT INTO t_rec (app_id, title, rec_point, match_point, discount_bonus, tag_pt, company_pt, tag_hits, matched_tags, similar_owned,
                      recent_owned, fav_company, review, reviews, adj_rating, cut, sale_price, lowest, expires_at)
 -- [추천 쿼리 시작: 03_recommend.sql과 같아야 함]
 WITH
@@ -128,13 +131,14 @@ company_rank AS (
   GROUP BY company_id
 ),
 fav AS (SELECT company_id, rk FROM company_rank WHERE rk <= 3),
--- ⑤ 후보: 지금 할인 중 + 검증 기준 통과 + 아직 안 가진 게임
+-- ⑤ 후보: 검증 기준 통과 + 아직 안 가진 게임. 지금 할인 중이면 할인 정보를 붙임 (아니면 NULL)
 cand AS (
-  SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate, d.store_low_price, d.expires_at,
-         g.steam_review_score, g.steam_review_count
-  FROM discounted_game d
-  JOIN game g ON g.itad_game_id = d.itad_game_id
-  WHERE d.country_code = @cc
+  SELECT g.steam_app_id, g.title, d.sale_price, d.discount_rate, d.store_low_price, d.expires_at,
+         g.steam_review_score, g.steam_review_count,
+         IF(d.discount_rate IS NULL, 0, LEAST(10, FLOOR(d.discount_rate / 10))) AS discount_bonus
+  FROM game g
+  LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id AND d.country_code = @cc
+  WHERE (g.type IS NULL OR g.type = 'game')
     AND g.steam_review_score >= @min_score AND g.steam_review_count >= @min_reviews
     AND NOT EXISTS (SELECT 1 FROM owned_game o
                     WHERE o.user_id = @uid AND o.steam_app_id = g.steam_app_id)
@@ -159,6 +163,7 @@ company_pt AS (
 scored AS (
   SELECT c.*,
          ROUND(COALESCE(tp.pt, 0) + COALESCE(cp.pt, 0)) AS match_point,
+         ROUND(COALESCE(tp.pt, 0) + COALESCE(cp.pt, 0)) + c.discount_bonus AS rec_point,
          ROUND(COALESCE(tp.pt, 0)) AS tag_pt, COALESCE(cp.pt, 0) AS company_pt,
          COALESCE(tp.hits, 0) AS tag_hits,
          -- 보정 평점: 리뷰가 적을수록 50% 쪽으로 당김 (SteamDB 방식)
@@ -170,23 +175,24 @@ scored AS (
   LEFT JOIN tag_pt tp     ON tp.steam_app_id = c.steam_app_id
   LEFT JOIN company_pt cp ON cp.steam_app_id = c.steam_app_id
 ),
--- ⑨ 최소 매칭 이상만 남기고, 고른 우선순위 순으로 20개 (같으면 매칭 포인트, 그다음 섞기)
+-- ⑨ 최소 매칭 이상만 남기고, 고른 우선순위 순으로 20개 (같으면 추천 점수, 그다음 섞기)
 rec AS (
   SELECT s.*,
          CASE @priority
            WHEN 'RATING'   THEN s.adj_rating
            WHEN 'DISCOUNT' THEN s.discount_rate
            WHEN 'PRICE'    THEN -s.sale_price
-           WHEN 'ENDING'   THEN -TIMESTAMPDIFF(MINUTE, NOW(), s.expires_at)  -- 종료일 모르면 맨 뒤
-           ELSE s.match_point
+           WHEN 'ENDING'   THEN IF(s.expires_at > NOW(), -TIMESTAMPDIFF(MINUTE, NOW(), s.expires_at), NULL)  -- 종료일을 모르거나 이미 끝났으면 맨 뒤
+           ELSE s.rec_point
          END AS sort_key
   FROM scored s
   WHERE s.match_point >= @min_match
-  ORDER BY sort_key DESC, s.match_point DESC, s.rot
+  ORDER BY sort_key DESC, s.rec_point DESC, s.rot
   LIMIT 20
 )
 -- ⑩ 추천 이유의 값: 화면에서 정해진 문장 틀에 넣음
-SELECT r.title, r.match_point, r.tag_pt, r.company_pt, r.tag_hits,
+SELECT r.steam_app_id AS app_id, r.title, r.rec_point, r.match_point, r.discount_bonus,
+  r.tag_pt, r.company_pt, r.tag_hits,
   -- 겹치는 취향 태그와 순위
   (SELECT GROUP_CONCAT(CONCAT(tg.tag_name, '(', t.rk, '위)') ORDER BY t.rk SEPARATOR ' · ')
      FROM game_tag gt
@@ -226,7 +232,7 @@ SELECT r.title, r.match_point, r.tag_pt, r.company_pt, r.tag_hits,
   r.steam_review_score AS review, r.steam_review_count AS reviews, ROUND(r.adj_rating, 1) AS adj_rating,
   r.discount_rate AS cut, r.sale_price, r.sale_price <= r.store_low_price AS lowest, r.expires_at
 FROM rec r
-ORDER BY r.sort_key DESC, r.match_point DESC, r.rot;
+ORDER BY r.sort_key DESC, r.rec_point DESC, r.rot;
 -- [추천 쿼리 끝]
   UPDATE t_rec SET run = p_label WHERE run IS NULL;
 END$$
@@ -234,44 +240,45 @@ END$$
 -- 추천 결과가 규칙 7가지를 지키는지 센다
 CREATE PROCEDURE t_check_rec(IN p VARCHAR(20))
 BEGIN
-  DECLARE n, v_low, v_owned, v_gate, v_nosale, v_dup, v_order INT DEFAULT 0;
+  DECLARE n, v_low, v_owned, v_gate, v_bonus, v_dup, v_order INT DEFAULT 0;
   SELECT COUNT(*), COALESCE(SUM(match_point < @min_match), 0), COUNT(*) - COUNT(DISTINCT title),
          COALESCE(SUM(NOT (review >= @min_score AND reviews >= @min_reviews)), 0)
     INTO n, v_low, v_dup, v_gate
     FROM t_rec WHERE run = p;
   SELECT COUNT(*) INTO v_owned FROM t_rec r
    WHERE r.run = p
-     AND EXISTS (SELECT 1 FROM discounted_game d
-                   JOIN game g       ON g.itad_game_id = d.itad_game_id
-                   JOIN owned_game o ON o.steam_app_id = g.steam_app_id AND o.user_id = @uid
-                  WHERE d.country_code = @cc AND d.title = r.title);
-  SELECT COUNT(*) INTO v_nosale FROM t_rec r
+     AND EXISTS (SELECT 1 FROM owned_game o WHERE o.user_id = @uid AND o.steam_app_id = r.app_id);
+  -- 할인 가산점: 할인 중이면 할인율 10%마다 1점(최대 10), 아니면 0. 추천 점수 = 매칭 + 가산점
+  SELECT COUNT(*) INTO v_bonus FROM t_rec r
    WHERE r.run = p
-     AND NOT EXISTS (SELECT 1 FROM discounted_game d WHERE d.country_code = @cc AND d.title = r.title);
-  -- 바로 앞 줄보다 순서가 뒤집힌 곳 (마감 임박은 1분 안의 차이는 같은 것으로 봄, 종료일 없는 할인은 맨 뒤)
+     AND (r.discount_bonus <> IF(r.cut IS NULL, 0, LEAST(10, FLOOR(r.cut / 10)))
+          OR r.rec_point <> r.match_point + r.discount_bonus);
+  -- 바로 앞 줄보다 순서가 뒤집힌 곳 (마감 임박은 1분 안의 차이는 같은 것으로 봄,
+  -- 할인율·가격·마감 순에서 할인 중이 아니거나 종료일 없는 게임은 맨 뒤, 마감 순에서는 이미 끝난 할인도 맨 뒤)
   SELECT COALESCE(SUM(CASE p
            WHEN 'RATING'   THEN adj_rating > prev_adj
-           WHEN 'DISCOUNT' THEN cut > prev_cut
-           WHEN 'PRICE'    THEN sale_price < prev_price
-           WHEN 'ENDING'   THEN (prev_exp IS NULL AND expires_at IS NOT NULL)
-                                OR expires_at < prev_exp - INTERVAL 1 MINUTE
-           ELSE match_point > prev_mp
+           WHEN 'DISCOUNT' THEN (prev_cut IS NULL AND cut IS NOT NULL) OR cut > prev_cut
+           WHEN 'PRICE'    THEN (prev_price IS NULL AND sale_price IS NOT NULL) OR sale_price < prev_price
+           WHEN 'ENDING'   THEN (prev_exp IS NULL AND live_exp IS NOT NULL)
+                                OR live_exp < prev_exp - INTERVAL 1 MINUTE
+           ELSE rec_point > prev_rp
          END), 0)
     INTO v_order
-    FROM (SELECT t.*, LAG(match_point) OVER w AS prev_mp, LAG(adj_rating) OVER w AS prev_adj,
+    FROM (SELECT t.*, LAG(rec_point) OVER w AS prev_rp, LAG(adj_rating) OVER w AS prev_adj,
                  LAG(cut) OVER w AS prev_cut, LAG(sale_price) OVER w AS prev_price,
-                 LAG(expires_at) OVER w AS prev_exp, ROW_NUMBER() OVER w AS rn
+                 LAG(IF(t.expires_at > NOW(), t.expires_at, NULL)) OVER w AS prev_exp,
+                 IF(t.expires_at > NOW(), t.expires_at, NULL) AS live_exp, ROW_NUMBER() OVER w AS rn
             FROM t_rec t WHERE t.run = p WINDOW w AS (ORDER BY t.rnk)) x
    WHERE rn > 1;
   INSERT INTO t_result (area, name, expected, actual, memo)
   SELECT '맞춤 추천', CONCAT('우선순위 ', p, ': 규칙 7가지 위반 없음'), '위반 0건',
-         CONCAT('위반 ', v_low + v_owned + v_gate + v_nosale + v_dup + v_order + (n > 20), '건'),
+         CONCAT('위반 ', v_low + v_owned + v_gate + v_bonus + v_dup + v_order + (n > 20), '건'),
          CONCAT(n, '개',
-                IFNULL((SELECT CONCAT(' · 1위 ', title, ' ', match_point, '점') FROM t_rec
+                IFNULL((SELECT CONCAT(' · 1위 ', title, ' ', rec_point, '점') FROM t_rec
                          WHERE run = p ORDER BY rnk LIMIT 1), ''),
-                IF(v_low + v_owned + v_gate + v_nosale + v_dup + v_order + (n > 20) = 0, '',
+                IF(v_low + v_owned + v_gate + v_bonus + v_dup + v_order + (n > 20) = 0, '',
                    CONCAT(' · 50점 미만 ', v_low, ' · 보유 ', v_owned, ' · 기준 미달 ', v_gate,
-                          ' · 할인 아님 ', v_nosale, ' · 중복 ', v_dup, ' · 순서 ', v_order, ' · 20개 초과 ', n > 20)));
+                          ' · 가산점 ', v_bonus, ' · 중복 ', v_dup, ' · 순서 ', v_order, ' · 20개 초과 ', n > 20)));
 END$$
 
 -- NL2SQL 준비물(04)과 뷰·계정 권한 확인. 04를 안 돌렸으면 그렇다고만 적는다

@@ -6,8 +6,12 @@
 --   @min_reviews  검증 기준: Steam 리뷰 수 최소값 (예: 500)
 --   @min_match    추천으로 보여 줄 최소 매칭 포인트 (예: 50)
 --   @priority     우선순위: 'MATCH' 취향(기본) | 'RATING' 평가 | 'DISCOUNT' 할인율 | 'PRICE' 낮은 가격 | 'ENDING' 마감 임박
+-- 후보 = game 테이블에서 검증 기준을 넘고 아직 안 가진 게임 (할인 여부와 상관없음)
 -- 매칭 포인트 (100점) = 취향 태그 점수 (최대 80) + 좋아하는 회사 점수 (최대 20)
--- 우선순위는 순서만 바꾼다. 후보 조건과 매칭 포인트는 어떤 우선순위에서도 같다.
+-- 할인 가산점 = 지금 할인 중이면 할인율 10%마다 1점 (최대 10점), 아니면 0점
+-- 추천 점수 = 매칭 포인트 + 할인 가산점. 최소 매칭(@min_match)은 가산점 전 매칭 포인트로 거른다
+-- 우선순위 순으로 줄 세워 앞의 20개를 준다. 후보가 20개보다 많으면 우선순위에 따라 나오는 게임도 달라진다.
+-- 할인율·가격·마감 순에서는 할인 중이 아닌 게임이, 마감 순에서는 종료일을 모르거나 이미 끝난 할인도 맨 뒤로 간다.
 -- 실행: 아래 SET 줄의 값만 바꿔서 파일 전체를 실행
 SET @uid = 1, @cc = 'KR', @min_score = 80, @min_reviews = 500, @min_match = 50, @priority = 'MATCH';
 
@@ -45,13 +49,14 @@ company_rank AS (
   GROUP BY company_id
 ),
 fav AS (SELECT company_id, rk FROM company_rank WHERE rk <= 3),
--- ⑤ 후보: 지금 할인 중 + 검증 기준 통과 + 아직 안 가진 게임
+-- ⑤ 후보: 검증 기준 통과 + 아직 안 가진 게임. 지금 할인 중이면 할인 정보를 붙임 (아니면 NULL)
 cand AS (
-  SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate, d.store_low_price, d.expires_at,
-         g.steam_review_score, g.steam_review_count
-  FROM discounted_game d
-  JOIN game g ON g.itad_game_id = d.itad_game_id
-  WHERE d.country_code = @cc
+  SELECT g.steam_app_id, g.title, d.sale_price, d.discount_rate, d.store_low_price, d.expires_at,
+         g.steam_review_score, g.steam_review_count,
+         IF(d.discount_rate IS NULL, 0, LEAST(10, FLOOR(d.discount_rate / 10))) AS discount_bonus
+  FROM game g
+  LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id AND d.country_code = @cc
+  WHERE (g.type IS NULL OR g.type = 'game')
     AND g.steam_review_score >= @min_score AND g.steam_review_count >= @min_reviews
     AND NOT EXISTS (SELECT 1 FROM owned_game o
                     WHERE o.user_id = @uid AND o.steam_app_id = g.steam_app_id)
@@ -76,6 +81,7 @@ company_pt AS (
 scored AS (
   SELECT c.*,
          ROUND(COALESCE(tp.pt, 0) + COALESCE(cp.pt, 0)) AS match_point,
+         ROUND(COALESCE(tp.pt, 0) + COALESCE(cp.pt, 0)) + c.discount_bonus AS rec_point,
          ROUND(COALESCE(tp.pt, 0)) AS tag_pt, COALESCE(cp.pt, 0) AS company_pt,
          COALESCE(tp.hits, 0) AS tag_hits,
          -- 보정 평점: 리뷰가 적을수록 50% 쪽으로 당김 (SteamDB 방식)
@@ -87,23 +93,24 @@ scored AS (
   LEFT JOIN tag_pt tp     ON tp.steam_app_id = c.steam_app_id
   LEFT JOIN company_pt cp ON cp.steam_app_id = c.steam_app_id
 ),
--- ⑨ 최소 매칭 이상만 남기고, 고른 우선순위 순으로 20개 (같으면 매칭 포인트, 그다음 섞기)
+-- ⑨ 최소 매칭 이상만 남기고, 고른 우선순위 순으로 20개 (같으면 추천 점수, 그다음 섞기)
 rec AS (
   SELECT s.*,
          CASE @priority
            WHEN 'RATING'   THEN s.adj_rating
            WHEN 'DISCOUNT' THEN s.discount_rate
            WHEN 'PRICE'    THEN -s.sale_price
-           WHEN 'ENDING'   THEN -TIMESTAMPDIFF(MINUTE, NOW(), s.expires_at)  -- 종료일 모르면 맨 뒤
-           ELSE s.match_point
+           WHEN 'ENDING'   THEN IF(s.expires_at > NOW(), -TIMESTAMPDIFF(MINUTE, NOW(), s.expires_at), NULL)  -- 종료일을 모르거나 이미 끝났으면 맨 뒤
+           ELSE s.rec_point
          END AS sort_key
   FROM scored s
   WHERE s.match_point >= @min_match
-  ORDER BY sort_key DESC, s.match_point DESC, s.rot
+  ORDER BY sort_key DESC, s.rec_point DESC, s.rot
   LIMIT 20
 )
 -- ⑩ 추천 이유의 값: 화면에서 정해진 문장 틀에 넣음
-SELECT r.title, r.match_point, r.tag_pt, r.company_pt, r.tag_hits,
+SELECT r.steam_app_id AS app_id, r.title, r.rec_point, r.match_point, r.discount_bonus,
+  r.tag_pt, r.company_pt, r.tag_hits,
   -- 겹치는 취향 태그와 순위
   (SELECT GROUP_CONCAT(CONCAT(tg.tag_name, '(', t.rk, '위)') ORDER BY t.rk SEPARATOR ' · ')
      FROM game_tag gt
@@ -143,4 +150,4 @@ SELECT r.title, r.match_point, r.tag_pt, r.company_pt, r.tag_hits,
   r.steam_review_score AS review, r.steam_review_count AS reviews, ROUND(r.adj_rating, 1) AS adj_rating,
   r.discount_rate AS cut, r.sale_price, r.sale_price <= r.store_low_price AS lowest, r.expires_at
 FROM rec r
-ORDER BY r.sort_key DESC, r.match_point DESC, r.rot;
+ORDER BY r.sort_key DESC, r.rec_point DESC, r.rot;

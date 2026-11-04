@@ -5,6 +5,7 @@ import { dealsRouter } from './deals';
 import { enterRouter } from './enter';
 import { errorHandler, notFound } from './errors';
 import { gamesRouter } from './games';
+import { recommendationsRouter } from './recommendations';
 import { usersRouter } from './users';
 import { wishlistRouter } from './wishlist';
 
@@ -20,6 +21,7 @@ app.get('/health', (_req, res) => {
 
 app.use(enterRouter); // ①
 app.use(usersRouter); // ②
+app.use(recommendationsRouter); // ③
 app.use(wishlistRouter); // ④
 app.use(dealsRouter); // ⑤
 app.use(gamesRouter); // ⑥
