@@ -273,9 +273,13 @@ async function saveInfo(
 //   saved    정보를 받아 game·태그·회사를 고침. game에 없던 게임이면 넣는다
 //   missing  ITAD에 없는 게임 (번호가 없는데 Lookup이 null이거나 다른 게임이 이미 쓰는 번호, 게임 정보 404)
 //            game에 있으면 itad_checked_at만 지금으로 바꾼다 (7일 뒤 다시 확인)
+//            다른 게임이 쓰는 번호라서 연결하지 못했으면 "ITAD 번호 겹침" 기록을 남긴다 (warnTaken)
 //   번호가 있는 게임을 다시 받을 때(7일 갱신)는 Lookup으로 번호를 다시 확인한다 (recheckItadId)
 //   failed   일시적 실패 (응답 없음, 429, 5xx 등). 아무것도 바꾸지 않는다 (다음에 다시)
 export type InfoResult = 'saved' | 'missing' | 'failed';
+
+// 게임 정보를 받은 지 이만큼(일) 지나면 다시 받는다. GET /games/{appId}와 게임 정보 대기열이 같이 쓴다
+export const INFO_DAYS = 7;
 
 // 같은 게임을 동시에 부르면(대기열과 상세 화면 등) ITAD에는 한 번만 묻는다
 const inFlight = new Map<number, Promise<InfoResult>>();
@@ -286,6 +290,13 @@ export function fetchGameInfo(appId: number): Promise<InfoResult> {
   const job = fetchGameInfoOnce(appId).finally(() => inFlight.delete(appId));
   inFlight.set(appId, job);
   return job;
+}
+
+// ITAD가 준 번호를 다른 게임이 이미 쓸 때 남기는 기록. 세 곳이 같은 형식으로 남긴다:
+//   7일 갱신의 번호 다시 확인 · 번호가 빈 게임의 Lookup · 저장할 때 번호 연결 실패(확인한 뒤 다른 게임이 가져감)
+// 어떻게 처리할지는 실제 데이터를 보고 정한다. 지금은 연결하지 않고 기록만 남긴다
+function warnTaken(appId: number, ours: string | null, given: string, owner: number): void {
+  console.warn(`ITAD 번호 겹침: 게임 ${appId}(우리 번호 ${ours ?? '없음'})에 ITAD가 ${given}를 줌, ${given}는 게임 ${owner}가 씀`);
 }
 
 // 7일 갱신 때 있던 번호 다시 확인: Lookup을 다시 해서 쓸 번호를 돌려준다
@@ -301,8 +312,7 @@ async function recheckItadId(appId: number, current: string): Promise<string> {
   if (found.kind === 'missing' || found.value === current.toLowerCase()) return current;
   const [owner] = await db.query<RowDataPacket[]>('SELECT steam_app_id FROM game WHERE itad_game_id = ?', [found.value]);
   if (owner.length > 0) {
-    // 어떻게 처리할지는 실제 데이터를 보고 정한다. 지금은 바꾸지 않고 기록만 남긴다
-    console.warn(`ITAD 번호 겹침: 게임 ${appId}(우리 번호 ${current})에 ITAD가 ${found.value}를 줌, ${found.value}는 게임 ${owner[0].steam_app_id}가 씀`);
+    warnTaken(appId, current, found.value, owner[0].steam_app_id); // 바꾸지 않는다
     return current;
   }
   return found.value;
@@ -325,7 +335,8 @@ async function fetchGameInfoOnce(appId: number): Promise<InfoResult> {
     return 'failed';
   };
 
-  // 1. 번호가 비었으면(대기열·새 게임) Lookup으로 먼저 찾는다. 다른 게임이 이미 쓰는 번호면 연결하지 않는다
+  // 1. 번호가 비었으면(대기열·새 게임) Lookup으로 먼저 찾는다. 다른 게임이 이미 쓰는 번호면 연결하지 않고 기록만 남긴다
+  //    (POST /enter가 겹쳐서 번호 없이 넣은 게임도 대기열이 여기서 다시 Lookup하므로 이 기록에 잡힌다)
   //    번호가 있는데 정보를 다시 받는 것이면(7일 갱신) Lookup으로 번호를 다시 확인한다
   let itadId: string | null = exists ? rows[0].itad_game_id : null;
   let linkFrom: string | null | undefined; // 번호를 그대로 두면 undefined
@@ -333,8 +344,11 @@ async function fetchGameInfoOnce(appId: number): Promise<InfoResult> {
     const found = await lookupOne(appId);
     if (found.kind === 'failed') return fail(`Lookup ${found.why}`);
     if (found.kind === 'missing') return missing();
-    const [taken] = await db.query<RowDataPacket[]>('SELECT 1 FROM game WHERE itad_game_id = ?', [found.value]);
-    if (taken.length > 0) return missing();
+    const [owner] = await db.query<RowDataPacket[]>('SELECT steam_app_id FROM game WHERE itad_game_id = ?', [found.value]);
+    if (owner.length > 0) {
+      warnTaken(appId, null, found.value, owner[0].steam_app_id);
+      return missing();
+    }
     itadId = found.value;
     linkFrom = null;
   } else if (rows[0].itad_checked_at !== null) {
@@ -356,7 +370,16 @@ async function fetchGameInfoOnce(appId: number): Promise<InfoResult> {
   }
 
   // 3. 한 트랜잭션 안에서 고치기. 번호 연결·바꾸기도 여기서 함께 하므로, 실패하면 game이 그대로 남는다
-  const saved = await saveInfo(appId, itadId, exists, linkFrom, readInfo(got.value));
-  if (saved && typeof linkFrom === 'string') console.log(`ITAD 번호 바꿈: 게임 ${appId} ${linkFrom} → ${itadId}`);
-  return saved ? 'saved' : missing();
+  if (await saveInfo(appId, itadId, exists, linkFrom, readInfo(got.value))) {
+    if (typeof linkFrom === 'string') console.log(`ITAD 번호 바꿈: 게임 ${appId} ${linkFrom} → ${itadId}`);
+    return 'saved';
+  }
+  // 번호를 연결하지 못함: 위에서 확인한 뒤 저장하기 전에 다른 게임이 그 번호를 가져갔거나, 이 게임의 번호가 바뀌었다
+  const [owner] = await db.query<RowDataPacket[]>('SELECT steam_app_id FROM game WHERE itad_game_id = ?', [itadId]);
+  if (owner.length > 0) {
+    warnTaken(appId, linkFrom ?? null, itadId, owner[0].steam_app_id);
+  } else {
+    console.warn(`ITAD 번호 연결 못 함: 게임 ${appId}(우리 번호 ${linkFrom ?? '없음'})에 ITAD가 ${itadId}를 줌, 그사이 게임 ${appId}의 번호가 바뀜`);
+  }
+  return missing();
 }

@@ -2,19 +2,19 @@ import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
-import { fetchGameInfo, hasItadKey } from './itad';
+import { fetchGameInfo, hasItadKey, INFO_DAYS } from './itad';
 import { runRecommendQuery, toReasons } from './recommend';
 import { COUNTRY, DEAL_COLUMNS, MIN_REVIEWS, MIN_SCORE, parseId, parseUserId, toDeal, toReview } from './shapes';
 
 // ⑥ 게임 상세: GET /games/{appId} (docs/api.md ⑥)
 export const gamesRouter = Router();
 
-const INFO_DAYS = 7; // 게임 정보를 받은 지 이만큼 지나면 ITAD에서 다시 받는다
 const MAX_APP_ID = 4294967295; // game.steam_app_id는 INT UNSIGNED
 
 const gameNotFound = () => new ApiError(404, 'GAME_NOT_FOUND', '그런 게임이 없습니다.');
 
-// 게임 한 줄. info_fresh: 정보를 받은 지 7일 안이면 1 (판단은 DB의 NOW()로, 저장된 시각과 같은 시계)
+// 게임 한 줄. info_fresh: 정보를 받은 지 INFO_DAYS(7)일 안이면 1 (판단은 DB의 NOW()로, 저장된 시각과 같은 시계)
+// 대기열(infoQueue.ts)의 "오래된 게임"은 이것의 반대(INFO_DAYS일 이상 지남)라서 둘이 같은 경계를 쓴다
 async function readGame(appId: number): Promise<RowDataPacket | null> {
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT g.steam_app_id, g.title, g.type, g.release_date, g.banner_url,

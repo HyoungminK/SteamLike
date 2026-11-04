@@ -1,8 +1,12 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
-import { fetchGameInfo, hasItadKey, type InfoResult } from './itad';
+import { fetchGameInfo, hasItadKey, INFO_DAYS, type InfoResult } from './itad';
 
-// 게임 정보 대기열: itad_checked_at이 NULL인 게임의 정보를 ITAD에서 받아 채운다. 서버가 켜져 있는 동안 돈다
+// 게임 정보 대기열: ITAD에서 게임 정보를 받아 채운다. 서버가 켜져 있는 동안 돈다
+// - 대상: 아직 안 받은 게임(itad_checked_at이 NULL), 그리고 누가 가졌거나(owned_game) 위시리스트에 넣었는데
+//   받은 지 INFO_DAYS(7)일이 지난 게임. 아무도 안 가졌고 위시리스트에도 없는 게임은 상세 화면(GET /games/{appId})을
+//   열 때만 다시 받는다
+// - 오래된 게임도 fetchGameInfo로 받으므로, 상세 화면의 7일 갱신처럼 ITAD 번호를 Lookup으로 다시 확인한다
 // - 켜질 때 한 번, 그다음 1분마다 확인한다. POST /enter가 동기화를 끝내면 바로 깨운다
 // - 한 번에 하나만 돈다. 도는 중에 깨우면 끝나기 전에 새 게임까지 한 번 더 확인한다
 // - ITAD 키가 없으면 아무것도 하지 않는다
@@ -12,16 +16,24 @@ const STOP_AFTER_FAILS = 3; // 연달아 이만큼 실패하면 ITAD가 안 되�
 let running = false;
 let wokenWhileRunning = false;
 
-// 다음 게임: 보유 게임 중 플레이시간이 긴 게임 먼저(여러 사용자가 가졌으면 가장 긴 시간), 그다음 나머지
-// 이번 차례에 이미 해 본 게임(실패한 게임 포함)은 빼고, 다음 차례에 다시 한다
+// 다음 게임. 순서:
+//   ① 아직 안 받은 게임: 보유 게임 중 플레이시간이 긴 게임 먼저(여러 사용자가 가졌으면 가장 긴 시간), 그다음 나머지
+//   ② 받은 지 INFO_DAYS일 지난 보유 게임: 플레이시간이 긴 순 (①과 같은 기준)
+//   ③ 받은 지 INFO_DAYS일 지난 위시리스트 게임 (보유한 사람이 있으면 ②)
+//   같으면 게임 번호 순. 이번 차례에 이미 해 본 게임(실패한 게임 포함)은 빼고, 다음 차례에 다시 한다
+// "지난"의 경계는 games.ts의 info_fresh(받은 지 INFO_DAYS일 안)와 반대라서, 상세 화면이 다시 받을 게임과 같다
 async function nextGame(tried: number[]): Promise<number | null> {
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT g.steam_app_id
        FROM game g
        LEFT JOIN (SELECT steam_app_id, MAX(playtime_minutes) AS play
                     FROM owned_game GROUP BY steam_app_id) o ON o.steam_app_id = g.steam_app_id
-      WHERE g.itad_checked_at IS NULL ${tried.length > 0 ? 'AND g.steam_app_id NOT IN (?)' : ''}
-      ORDER BY o.play IS NULL, o.play DESC, g.steam_app_id
+      WHERE (g.itad_checked_at IS NULL
+             OR (g.itad_checked_at <= NOW() - INTERVAL ${INFO_DAYS} DAY
+                 AND (o.steam_app_id IS NOT NULL
+                      OR EXISTS (SELECT 1 FROM wishlist w WHERE w.steam_app_id = g.steam_app_id))))
+        ${tried.length > 0 ? 'AND g.steam_app_id NOT IN (?)' : ''}
+      ORDER BY g.itad_checked_at IS NOT NULL, o.steam_app_id IS NULL, o.play DESC, g.steam_app_id
       LIMIT 1`,
     tried.length > 0 ? [tried] : [],
   );
