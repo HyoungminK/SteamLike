@@ -469,13 +469,26 @@ http://localhost:3000/deals?tag=Strategy&maxPrice=20000&minDiscount=50&excludeOw
 | `owned` | 이 사용자가 가진 게임이면 `true`. `userId`를 안 보냈으면 `null` |
 | `wishlisted` | 위시리스트에 있으면 `true`. `userId`를 안 보냈으면 `null` |
 
+**서버가 하는 일** (백엔드용)
+
+1. `game`에 있고 게임 정보를 받은 지 7일 안이면 DB에 있는 값을 그대로 준다.
+2. `game`에 있는데 게임 정보를 받은 적이 없거나(`itad_checked_at`이 비었음) 받은 지 7일이 넘었으면, ITAD에서 다시 받아 고친 뒤 준다. 실패하면 있던 값으로 준다(오류 아님).
+3. `game`에 없으면 ITAD에서 찾아 `game`·태그·회사에 넣은 뒤 준다. ITAD에도 없는 게임이면 404 `GAME_NOT_FOUND`, ITAD 호출이 실패하면 502 `ITAD_ERROR`.
+4. 게임 정보 받기는 `db/collect.mjs`와 같은 규칙이다. ITAD 번호가 비었으면 Lookup으로 먼저 찾고, 다른 게임이 이미 쓰는 번호면 연결하지 않는다. 그다음 ITAD 게임 정보로 이름·종류·출시일·배너를 고치고, 리뷰는 ITAD가 Steam 리뷰를 줄 때만 덮어쓴다. 태그와 개발사·배급사는 지우고 다시 넣는다. 한 트랜잭션 안에서 한다.
+5. ITAD가 없는 게임이라고 하면(Lookup이 `null`이거나 게임 정보가 404) 확인한 시각만 남기고 7일 뒤 다시 확인한다. ITAD가 대답하지 않거나 429·5xx를 주면 아무것도 바꾸지 않고 다음에 다시 한다.
+
+서버는 켜져 있는 동안 게임 정보를 아직 받지 않은 게임(`itad_checked_at`이 빔)을 같은 규칙으로 채운다(게임 정보 대기열). 보유 게임 중 플레이시간이 긴 게임부터 1분마다 확인하고, ① 입장하기가 보유 게임을 새로 불러오면 바로 시작한다. ③ 추천에 쓰는 태그·회사도 이 작업이 채운다.
+
+서버에 `ITAD_API_KEY`가 없으면 ITAD에 묻지 않는다. `game`에 있는 게임은 DB 값 그대로 주고, 없는 게임은 404 `GAME_NOT_FOUND`다.
+
 **안 될 때**
 
 | 상태 | error | 언제 |
 | --- | --- | --- |
 | 400 | `BAD_APP_ID` | `appId`가 숫자가 아님 |
 | 400 | `BAD_USER_ID` | `userId`가 숫자가 아님 |
-| 404 | `GAME_NOT_FOUND` | DB 게임 목록에 없는 게임 |
+| 404 | `GAME_NOT_FOUND` | DB에도 ITAD에도 없는 게임 (서버에 ITAD 키가 없으면 DB에 없는 게임) |
+| 502 | `ITAD_ERROR` | DB에 없는 게임을 ITAD에서 받다가 ITAD가 대답하지 않거나 오류를 줌 |
 
 **화면 팁**: `owned`가 `true`면 "이미 가진 게임" 표시를 하고 사러 가기 버튼을 숨긴다. 할인 중이면 `deal.dealUrl`, 아니면 `storeUrl`로 보낸다.
 
@@ -519,7 +532,7 @@ http://localhost:3000/deals?tag=Strategy&maxPrice=20000&minDiscount=50&excludeOw
 
 ## 오류 코드 전체
 
-오류 코드는 아래 15개가 전부다(⑦의 초안 제외). 화면은 상태 코드보다 `error` 코드를 보고 판단한다.
+오류 코드는 아래 16개가 전부다(⑦의 초안 제외). 화면은 상태 코드보다 `error` 코드를 보고 판단한다.
 
 | 상태 | error | 뜻 | 나오는 API | 화면에서 할 일 |
 | --- | --- | --- | --- | --- |
@@ -538,6 +551,7 @@ http://localhost:3000/deals?tag=Strategy&maxPrice=20000&minDiscount=50&excludeOw
 | 500 | `SERVER_ERROR` | 서버 안에서 오류가 남 | 모두 | "잠시 후 다시 시도해 주세요". 백엔드에 알린다 |
 | 501 | `NOT_IMPLEMENTED` | 아직 안 만든 기능 | ⑦ | "준비 중" |
 | 502 | `STEAM_ERROR` | Steam이 대답하지 않거나 Steam API 키가 틀림 | ① | "Steam 연결에 실패했어요. 잠시 후 다시" |
+| 502 | `ITAD_ERROR` | DB에 없는 게임을 ITAD에서 받다가 ITAD가 대답하지 않음 | ⑥ | "게임 정보를 불러오지 못했어요. 잠시 후 다시" |
 
 서버가 아예 꺼져 있으면 응답 자체가 오지 않는다. 이때는 화면이 "서버에 연결할 수 없어요"를 보여준다.
 

@@ -5,6 +5,7 @@ import { dealsRouter } from './deals';
 import { enterRouter } from './enter';
 import { errorHandler, notFound } from './errors';
 import { gamesRouter } from './games';
+import { startInfoQueue } from './infoQueue';
 import { recommendationsRouter } from './recommendations';
 import { usersRouter } from './users';
 import { wishlistRouter } from './wishlist';
@@ -38,4 +39,5 @@ app.listen(3000, (err?: Error) => {
     process.exit(1);
   }
   console.log('백엔드 실행 중: http://localhost:3000/health');
+  startInfoQueue(); // 게임 정보 대기열: 지금 한 번, 그다음 1분마다
 });

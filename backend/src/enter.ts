@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
+import { wakeInfoQueue } from './infoQueue';
 import { lookupItadIds } from './itad';
 import {
   getOwnedGames, getStoreItems, getWishlist, hasSteamKey, parseSteamInput, resolveVanity, type OwnedGame,
@@ -47,6 +48,7 @@ enterRouter.post('/enter', async (req, res) => {
       const newGames = await prepareNewGames(owned, wishlist);
       await replaceLibrary(userId, owned, wishlist, newGames); // 4·5
       synced = true;
+      wakeInfoQueue(); // 새로 넣은 게임의 태그·회사를 바로 받기 시작 (기다리지 않음)
     }
   }
 
@@ -142,7 +144,7 @@ async function replaceLibrary(userId: number, owned: OwnedGame[], wishlist: numb
     await conn.beginTransaction();
 
     // 5. game 테이블에 없는 게임은 먼저 game에 넣는다 (이름·평가·ITAD 번호는 트랜잭션 밖에서 받아 둔 것)
-    //    itad_checked_at은 NULL: 태그·회사와 함께 나중에 게임 정보 채우기 작업이 채울 대기열
+    //    itad_checked_at은 NULL: 태그·회사와 함께 게임 정보 대기열(infoQueue.ts)이 채운다
     //    ITAD 번호는 비운 채로 넣고 아래에서 따로 연결한다. itad_game_id도 UNIQUE라서, 넣으면서 겹치면
     //    ON DUPLICATE KEY가 그 번호를 쓰는 다른 게임의 줄에 걸려 이 게임이 들어가지 않기 때문이다
     if (newGames.length > 0) {
