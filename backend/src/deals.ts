@@ -56,6 +56,18 @@ dealsRouter.get('/deals', async (req, res) => {
     params.push(String(q.tag));
   }
 
+  if (q.q !== undefined) {
+    // 제목 검색: 응답의 title과 같은 값(game 이름, 없으면 할인 정보 이름)에 이 글자가 들어간 게임만
+    // 앞뒤 공백을 뗀 뒤 1~100자. 대소문자는 DB 비교 규칙(utf8mb4_0900_ai_ci)대로 가리지 않는다
+    const search = typeof q.q === 'string' ? q.q.trim() : '';
+    if (search === '' || [...search].length > 100) {
+      throw new ApiError(400, 'BAD_SEARCH', 'q는 앞뒤 공백을 뺀 1~100자여야 합니다.');
+    }
+    // LIKE의 %·_와 역슬래시를 글자 그대로 찾게: 이스케이프 문자를 !로 정하고 !·%·_ 앞에 !를 붙인다
+    where.push(`COALESCE(g.title, d.title) LIKE ? ESCAPE '!'`);
+    params.push(`%${search.replace(/[!%_]/g, '!$&')}%`);
+  }
+
   if (q.maxPrice !== undefined) {
     if (typeof q.maxPrice !== 'string' || !NUMBER.test(q.maxPrice)) {
       throw new ApiError(400, 'BAD_MAX_PRICE', 'maxPrice는 숫자(원)여야 합니다.');

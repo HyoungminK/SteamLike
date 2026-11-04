@@ -3,6 +3,7 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
 import { fetchGameInfo, hasItadKey } from './itad';
+import { runRecommendQuery, toReasons } from './recommend';
 import { COUNTRY, DEAL_COLUMNS, MIN_REVIEWS, MIN_SCORE, parseId, parseUserId, toDeal, toReview } from './shapes';
 
 // ⑥ 게임 상세: GET /games/{appId} (docs/api.md ⑥)
@@ -28,9 +29,26 @@ async function readGame(appId: number): Promise<RowDataPacket | null> {
   return rows.length > 0 ? rows[0] : null;
 }
 
+// 이 사용자에게 이 게임의 매칭 포인트: 03을 이 게임 하나로(@app) 실행한다. ③ 항목과 같은 이름, 같은 규칙
+// 가진 게임이나 검증 기준 미달 게임도 준다. 없는 사용자이거나 취향 태그가 0개(취향을 아직 모름)면 null
+async function matchFor(userId: number, appId: number) {
+  const [users] = await db.query<RowDataPacket[]>('SELECT 1 FROM steam_user WHERE user_id = ?', [userId]);
+  if (users.length === 0) return null;
+  const [r] = await runRecommendQuery({ userId, priority: 'MATCH', app: appId, page: 1 });
+  if (r === undefined || r.taste_tags === 0) return null;
+  return {
+    recPoint: r.rec_point,
+    matchPoint: r.match_point,
+    tagPoint: r.tag_pt,
+    companyPoint: r.company_pt,
+    discountBonus: r.discount_bonus,
+    reasons: toReasons(r),
+  };
+}
+
 gamesRouter.get('/games/:appId', async (req, res) => {
   const appId = parseId(req.params.appId, 'BAD_APP_ID', '게임 번호(appId)는 숫자여야 합니다.');
-  // userId는 꼭 보내지 않아도 된다. 보내면 owned·wishlisted를 채운다
+  // userId는 꼭 보내지 않아도 된다. 보내면 owned·wishlisted·match를 채운다
   const userId = req.query.userId === undefined ? null : parseUserId(req.query.userId);
 
   let g = appId <= MAX_APP_ID ? await readGame(appId) : null;
@@ -50,7 +68,8 @@ gamesRouter.get('/games/:appId', async (req, res) => {
     if ((await fetchGameInfo(appId)) === 'saved') g = (await readGame(appId)) ?? g;
   }
 
-  const [[tagRows], [companyRows], mine] = await Promise.all([
+  // 여기부터는 게임 정보 받기가 끝난 뒤라, 새로 채운 태그·회사로 매칭 포인트를 계산한다
+  const [[tagRows], [companyRows], mine, match] = await Promise.all([
     db.query<RowDataPacket[]>(
       `SELECT t.tag_name FROM game_tag gt JOIN tag t ON t.tag_id = gt.tag_id
         WHERE gt.steam_app_id = ? ORDER BY t.tag_name`,
@@ -69,6 +88,7 @@ gamesRouter.get('/games/:appId', async (req, res) => {
                   EXISTS (SELECT 1 FROM wishlist   WHERE user_id = ? AND steam_app_id = ?) AS wishlisted`,
           [userId, appId, userId, appId],
         ),
+    userId === null ? null : matchFor(userId, appId),
   ]);
   const flags = mine === null ? null : mine[0][0];
 
@@ -88,5 +108,6 @@ gamesRouter.get('/games/:appId', async (req, res) => {
     deal: toDeal(g),
     owned: flags === null ? null : flags.owned === 1,
     wishlisted: flags === null ? null : flags.wishlisted === 1,
+    match, // userId를 안 보냈거나, 없는 사용자이거나, 취향을 아직 모르면 null
   });
 });

@@ -206,7 +206,7 @@ curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d 
 
 ## ③ 맞춤 추천: `GET /users/{userId}/recommendations`
 
-사용자가 플레이한 게임으로 취향을 계산해서, 아직 안 가진 게임 중 잘 맞는 게임을 최대 20개 준다. 할인 중이 아니어도 추천하고, 할인 중이면 점수를 조금 더 준다(할인 가산점).
+사용자가 플레이한 게임으로 취향을 계산해서, 아직 안 가진 게임 중 잘 맞는 게임을 한 쪽에 최대 20개씩 준다. 할인 중이 아니어도 추천하고, 할인 중이면 점수를 조금 더 준다(할인 가산점).
 
 **보낼 것**
 
@@ -214,8 +214,9 @@ curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d 
 | --- | --- | --- | --- |
 | `{userId}` (주소 안) | 꼭 | 사용자 번호 | `1` |
 | `priority` (쿼리) | 아니요 | 정렬 기준(대문자). 안 보내면 `MATCH` | `DISCOUNT` |
+| `page` (쿼리) | 아니요 | 몇째 쪽(1 이상 정수). 안 보내면 `1` | `2` |
 
-정렬 기준대로 줄 세워 앞의 20개를 준다. 50점을 넘은 후보가 20개보다 많으면 기준에 따라 나오는 게임도 달라진다.
+정렬 기준대로 줄 세워 `page`쪽의 20개를 준다(1쪽은 1~20번째, 2쪽은 21~40번째). 마지막 쪽을 넘는 `page`를 보내면 1쪽부터 다시 센다. 예를 들어 3쪽까지 있으면 4쪽은 1쪽, 5쪽은 2쪽이다. 50점을 넘은 후보가 20개보다 많으면 기준에 따라 나오는 게임도 달라진다.
 
 | priority | 화면 버튼 예 | 순서 |
 | --- | --- | --- |
@@ -231,6 +232,8 @@ curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d 
 {
   "userId": 1,
   "priority": "MATCH",
+  "page": 1,
+  "total": 10,
   "count": 10,
   "items": [
     {
@@ -257,7 +260,9 @@ curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d 
 
 | 칸 | 뜻 |
 | --- | --- |
-| `count` | 추천 개수. 0이면 `items`는 `[]` |
+| `page` | 실제로 준 쪽. 마지막 쪽을 넘는 `page`를 보내면 1쪽부터 다시 센 쪽이 온다. 추천이 0개면 `1` |
+| `total` | 50점을 넘은 후보의 전체 수(모든 쪽을 합친 수). 추천이 0개면 `0` |
+| `count` | 이번 쪽의 추천 개수. 0이면 `items`는 `[]` |
 | `appId`, `title`, `bannerUrl` | Steam 게임 번호, 이름, 배너 그림 주소(없으면 `null`) |
 | `recPoint` | 추천 점수 = `matchPoint` + `discountBonus` (0~110) |
 | `matchPoint` | 일치 점수 = `tagPoint` + `companyPoint` (0~100) |
@@ -278,7 +283,7 @@ curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d 
 3. 후보는 검증된 게임 중 내가 아직 안 가진 게임이다. 할인 여부와 상관없고, DLC 같은 추가 상품은 뺀다(`type`이 `game`이거나 모르는 것만).
 4. 후보가 가진 취향 태그만큼 `tagPoint`(최대 80)를, 좋아하는 회사(상위 3곳)의 게임이면 `companyPoint`(최대 20)를 준다.
 5. `matchPoint`가 50점 미만인 게임은 뺀다. 가산점은 그 뒤에 더하므로, 할인을 많이 해도 취향이 안 맞으면 추천하지 않는다.
-6. 가산점을 더해 `recPoint`를 만들고, 고른 정렬 기준으로 줄 세워 앞의 20개를 준다. 기준 값이 같으면 `recPoint` 높은 순, 그것도 같으면 날마다 바뀌는 순서다.
+6. 가산점을 더해 `recPoint`를 만들고, 고른 정렬 기준으로 줄 세워 `page`쪽의 20개를 준다. 기준 값이 같으면 `recPoint` 높은 순, 그것도 같으면 날마다 바뀌는 순서다.
 
 예: Frostline Dominion은 취향 태그 5개가 다 겹쳐 80점, 좋아하는 회사의 개발작이라 20점으로 일치 점수 100점이다. 50% 할인 중이라 가산점 5점이 붙어 추천 점수는 105점이다.
 
@@ -288,11 +293,13 @@ curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d 
 | --- | --- | --- |
 | 400 | `BAD_USER_ID` | `userId`가 숫자가 아님 |
 | 400 | `BAD_PRIORITY` | `priority`가 다섯 가지 중 하나가 아님 |
+| 400 | `BAD_PAGE` | `page`가 1 이상의 정수가 아님 (0, 음수, 소수, 글자, 빈 값) |
 | 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 |
 
 **화면 팁**
 
-- `count`가 0이면 "아직 추천할 게임이 없어요"를 보여준다. 보유 게임의 태그 정보가 DB에 아직 없으면 0개일 수 있다.
+- "다른 게임 보기" 버튼은 `page`를 1씩 올려 다시 부른다. 마지막 쪽 다음에는 1쪽이 다시 온다. `total`이 20 이하면(한 쪽뿐) 버튼을 숨긴다.
+- `count`가 0이면 "아직 추천할 게임이 없어요"와 함께 평가 좋은 할인 게임(`GET /deals?sort=rating&excludeOwnedBy={userId}`)을 대신 보여준다. 보유 게임의 태그 정보가 DB에 아직 없으면 0개일 수 있다.
 - 추천 이유는 문장으로 풀어 쓴다. 예: "Iron Crown: Dominion(148시간)과 취향 태그 4개가 겹쳐요".
 - 할인 중이 아니면 가격 정보가 없다. "Steam에서 보기" 버튼은 `https://store.steampowered.com/app/{appId}/`로 연결한다.
 
@@ -363,6 +370,7 @@ curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d 
 | `sort` | 순서. `discount` 할인율 높은 순, `price` 할인가 낮은 순, `ending` 마감 임박 순(끝나는 날을 모르거나 이미 끝났으면 맨 뒤), `rating` 평점 높은 순 | `discount` | `price` |
 | `limit` | 한 번에 받을 개수, 1~100 | `20` | `10` |
 | `offset` | 앞에서 건너뛸 개수 | `0` | `20` |
+| `q` | 제목에 이 글자가 들어간 게임만. 대소문자를 가리지 않고, `%`·`_`도 글자 그대로 찾는다. 앞뒤 공백을 뗀 뒤 1~100자 | 없음 | `frost` |
 | `tag` | 이 태그가 붙은 게임만 | 없음 | `Strategy` |
 | `maxPrice` | 할인가가 이 값(원) 이하인 게임만 | 없음 | `20000` |
 | `minDiscount` | 할인율이 이 값(%) 이상인 게임만, 0~100 | 없음 | `50` |
@@ -370,6 +378,8 @@ curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d 
 | `all` | `true`면 검증 기준을 거치지 않고, DB 게임 목록에 없는 할인 상품(DLC·묶음 등)까지 전부 | `false` | `true` |
 
 `sort` 값은 표에 적힌 소문자 그대로 보낸다. 순서가 같은 게임끼리는 `discount`는 싼 순, `price`는 할인율 높은 순, `rating`은 리뷰 많은 순으로 놓고, 마지막으로 ITAD 번호 순으로 놓는다. 그래서 페이지를 넘겨도 순서가 흔들리지 않는다.
+
+`q`로 찾는 이름은 응답의 `title`과 같은 값이다(DB 게임 이름, 없으면 할인 정보의 이름). 다른 조건과 같이 쓸 수 있다.
 
 페이지는 `limit`과 `offset`으로 나눈다. 한 쪽에 20개라면 1쪽은 `offset=0`, 2쪽은 `offset=20`, 3쪽은 `offset=40`이다. `offset + limit`이 `total` 이상이면 마지막 쪽이다.
 
@@ -398,7 +408,7 @@ curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d 
 
 | 칸 | 뜻 |
 | --- | --- |
-| `total` | 조건에 맞는 전체 개수. 페이지 수를 계산할 때 쓴다 |
+| `total` | 조건에 맞는 전체 개수(`q`를 보내면 검색 결과 수). 페이지 수를 계산할 때 쓴다 |
 | `limit`, `offset`, `sort` | 서버가 실제로 쓴 값. limit이 100을 넘으면 100, 0이거나 숫자가 아니면 20, offset이 숫자가 아니면 0으로 바뀌어 있다 |
 | `appId` | Steam 게임 번호. `all=true`일 때는 DB 게임 목록에 없는 상품이면 `null` |
 | `itadId` | 할인 정보를 준 사이트(ITAD)의 게임 번호. 화면에서는 안 써도 된다 |
@@ -413,6 +423,7 @@ curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d 
 | 상태 | error | 언제 |
 | --- | --- | --- |
 | 400 | `BAD_SORT` | `sort`가 네 가지 중 하나가 아님 |
+| 400 | `BAD_SEARCH` | `q`가 비었거나 공백뿐이거나, 앞뒤 공백을 뗀 뒤 100자를 넘음 |
 | 400 | `BAD_MAX_PRICE` | `maxPrice`가 숫자가 아님 |
 | 400 | `BAD_MIN_DISCOUNT` | `minDiscount`가 0~100 숫자가 아님 |
 | 400 | `BAD_USER_ID` | `excludeOwnedBy`가 숫자가 아님 |
@@ -425,14 +436,14 @@ http://localhost:3000/deals?tag=Strategy&maxPrice=20000&minDiscount=50&excludeOw
 
 ## ⑥ 게임 상세: `GET /games/{appId}`
 
-게임 하나의 자세한 정보(출시일, 태그, 개발사, 할인)를 준다. 추천·할인·위시리스트에서 게임을 누르면 부른다. `userId`를 같이 보내면 그 사용자가 이 게임을 가졌는지, 위시리스트에 담았는지도 알려준다.
+게임 하나의 자세한 정보(출시일, 태그, 개발사, 할인)를 준다. 추천·할인·위시리스트에서 게임을 누르면 부른다. `userId`를 같이 보내면 그 사용자가 이 게임을 가졌는지, 위시리스트에 담았는지, 그 사용자의 취향과 얼마나 맞는지(매칭 포인트)도 알려준다.
 
 **보낼 것**
 
 | 자리 | 꼭? | 뜻 | 예 |
 | --- | --- | --- | --- |
 | `{appId}` (주소 안) | 꼭 | Steam 게임 번호 | `9000110` |
-| `userId` (쿼리) | 아니요 | 사용자 번호. 보내면 `owned`, `wishlisted`가 채워진다. 없는 번호면 둘 다 false | `1` |
+| `userId` (쿼리) | 아니요 | 사용자 번호. 보내면 `owned`, `wishlisted`, `match`가 채워진다. 없는 번호면 `owned`·`wishlisted`는 false, `match`는 `null` | `1` |
 
 **받는 것** (200). `GET /games/9000110?userId=1`의 결과다.
 
@@ -451,7 +462,20 @@ http://localhost:3000/deals?tag=Strategy&maxPrice=20000&minDiscount=50&excludeOw
   "publishers": ["Ironleaf Studio"],
   "deal": {"regularPrice": 38000, "salePrice": 19000, "discountRate": 50, "isLowest": false, "expiresAt": "2026-11-08T02:06:34.000Z", "dealUrl": "https://example.com/deals/kr/01909551-5102-754f-b3f7-0000cc623a9b"},
   "owned": false,
-  "wishlisted": false
+  "wishlisted": false,
+  "match": {
+    "recPoint": 105,
+    "matchPoint": 100,
+    "tagPoint": 80,
+    "companyPoint": 20,
+    "discountBonus": 5,
+    "reasons": {
+      "matchedTags": ["Strategy(1위)", "Resource Management(2위)", "4X(3위)", "Turn-Based(4위)", "Survival(5위)"],
+      "similarOwned": "Iron Crown: Dominion · 148시간 · 겹치는 취향 태그 4개",
+      "recentOwned": "콜드 하버 생존기 · 최근 2주 6시간",
+      "favoriteCompany": "Ironleaf Studio · 개발사 · 내 플레이 2위 회사"
+    }
+  }
 }
 ```
 
@@ -468,6 +492,9 @@ http://localhost:3000/deals?tag=Strategy&maxPrice=20000&minDiscount=50&excludeOw
 | `deal` | 공통 `deal`. 할인 중이 아니면 `null` |
 | `owned` | 이 사용자가 가진 게임이면 `true`. `userId`를 안 보냈으면 `null` |
 | `wishlisted` | 위시리스트에 있으면 `true`. `userId`를 안 보냈으면 `null` |
+| `match` | 이 사용자에게 이 게임의 매칭 포인트. ③ 맞춤 추천 항목과 같은 이름, 같은 규칙의 `recPoint`·`matchPoint`·`tagPoint`·`companyPoint`·`discountBonus`·`reasons`다. 가진 게임이나 검증 기준에 못 미치는 게임도 준다. `userId`를 안 보냈거나, 없는 사용자이거나, 취향을 아직 모르면(취향 태그가 0개) `null` |
+
+`match`는 ③과 같은 계산이라, ③에 나온 게임이면 그 항목의 점수·이유와 같다. ③과 달리 50점 미만이어도 준다.
 
 **서버가 하는 일** (백엔드용)
 
@@ -476,6 +503,7 @@ http://localhost:3000/deals?tag=Strategy&maxPrice=20000&minDiscount=50&excludeOw
 3. `game`에 없으면 ITAD에서 찾아 `game`·태그·회사에 넣은 뒤 준다. ITAD에도 없는 게임이면 404 `GAME_NOT_FOUND`, ITAD 호출이 실패하면 502 `ITAD_ERROR`.
 4. 게임 정보 받기는 `db/collect.mjs`와 같은 규칙이다. ITAD 번호가 비었으면 Lookup으로 먼저 찾고, 다른 게임이 이미 쓰는 번호면 연결하지 않는다. 그다음 ITAD 게임 정보로 이름·종류·출시일·배너를 고치고, 리뷰는 ITAD가 Steam 리뷰를 줄 때만 덮어쓴다. 태그와 개발사·배급사는 지우고 다시 넣는다. 한 트랜잭션 안에서 한다.
 5. ITAD가 없는 게임이라고 하면(Lookup이 `null`이거나 게임 정보가 404) 확인한 시각만 남기고 7일 뒤 다시 확인한다. ITAD가 대답하지 않거나 429·5xx를 주면 아무것도 바꾸지 않고 다음에 다시 한다.
+6. `userId`를 보내면, 1~3이 끝난 뒤(새로 받은 태그·회사가 들어간 뒤) `03_recommend.sql`을 이 사용자와 이 게임 하나로(`@app`) 실행해 `match`를 만든다. 결과의 `taste_tags`가 0이면 `null`이다.
 
 서버는 켜져 있는 동안 게임 정보를 아직 받지 않은 게임(`itad_checked_at`이 빔)을 같은 규칙으로 채운다(게임 정보 대기열). 보유 게임 중 플레이시간이 긴 게임부터 1분마다 확인하고, ① 입장하기가 보유 게임을 새로 불러오면 바로 시작한다. ③ 추천에 쓰는 태그·회사도 이 작업이 채운다.
 
@@ -532,7 +560,7 @@ http://localhost:3000/deals?tag=Strategy&maxPrice=20000&minDiscount=50&excludeOw
 
 ## 오류 코드 전체
 
-오류 코드는 아래 16개가 전부다(⑦의 초안 제외). 화면은 상태 코드보다 `error` 코드를 보고 판단한다.
+오류 코드는 아래 18개가 전부다(⑦의 초안 제외). 화면은 상태 코드보다 `error` 코드를 보고 판단한다.
 
 | 상태 | error | 뜻 | 나오는 API | 화면에서 할 일 |
 | --- | --- | --- | --- | --- |
@@ -540,7 +568,9 @@ http://localhost:3000/deals?tag=Strategy&maxPrice=20000&minDiscount=50&excludeOw
 | 400 | `STEAM_ID_REQUIRED` | `steamId`가 비었음 | ① | "Steam 주소를 넣어 주세요" |
 | 400 | `BAD_USER_ID` | 사용자 번호가 숫자가 아님 | ②③④⑤⑥ | 기억한 번호를 지우고 입장 화면으로 |
 | 400 | `BAD_PRIORITY` | 추천 정렬 기준이 정해진 값이 아님 | ③ | 화면 코드를 고친다 |
+| 400 | `BAD_PAGE` | 추천 쪽 번호가 1 이상의 정수가 아님 | ③ | 화면 코드를 고친다 |
 | 400 | `BAD_SORT` | 할인 목록 순서가 정해진 값이 아님 | ⑤ | 화면 코드를 고친다 |
+| 400 | `BAD_SEARCH` | 검색어가 비었거나 100자를 넘음 | ⑤ | "검색어를 1~100자로 넣어 주세요" |
 | 400 | `BAD_MAX_PRICE` | `maxPrice`가 숫자가 아님 | ⑤ | 가격 입력 칸을 확인한다 |
 | 400 | `BAD_MIN_DISCOUNT` | `minDiscount`가 0~100 숫자가 아님 | ⑤ | 할인율 입력 칸을 확인한다 |
 | 400 | `BAD_APP_ID` | 게임 번호가 숫자가 아님 | ⑥ | 화면 코드를 고친다 |
