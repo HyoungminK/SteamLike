@@ -24,7 +24,7 @@ SET @dummy := EXISTS (SELECT 1 FROM discounted_game WHERE deal_url LIKE 'https:/
 SET @uid := IF(@dummy, 1, (SELECT user_id FROM owned_game GROUP BY user_id
                            ORDER BY SUM(playtime_minutes > 0) DESC, user_id LIMIT 1));
 SET @cc := COALESCE((SELECT preferred_country FROM steam_user WHERE user_id = @uid), 'KR');
-SET @min_score = 80, @min_reviews = 500, @min_match = 50;
+SET @min_score = 80, @min_reviews = 500, @min_match = 50, @app = NULL, @page = NULL;  -- @app·@page: 게임 하나 보기·다른 쪽 보기에서만 씀
 
 DROP TEMPORARY TABLE IF EXISTS t_result;
 CREATE TEMPORARY TABLE t_result (
@@ -60,7 +60,10 @@ CREATE TEMPORARY TABLE t_rec (
   cut           INT,
   sale_price    DECIMAL(12,2),
   lowest        TINYINT,
-  expires_at    DATETIME
+  expires_at    DATETIME,
+  taste_tags    INT,
+  rec_total     INT,
+  rec_page      INT
 );
 
 DROP PROCEDURE IF EXISTS t_expect_error;
@@ -95,7 +98,7 @@ CREATE PROCEDURE t_run_rec(IN p_priority VARCHAR(20), IN p_label VARCHAR(20))
 BEGIN
   SET @priority = p_priority;
   INSERT INTO t_rec (app_id, title, rec_point, match_point, discount_bonus, tag_pt, company_pt, tag_hits, matched_tags, similar_owned,
-                     recent_owned, fav_company, review, reviews, adj_rating, cut, sale_price, lowest, expires_at)
+                     recent_owned, fav_company, review, reviews, adj_rating, cut, sale_price, lowest, expires_at, taste_tags, rec_total, rec_page)
 -- [추천 쿼리 시작: 03_recommend.sql과 같아야 함]
 WITH
 -- ① 내 게임마다 무게: 총 플레이시간과 최근 2주 플레이시간을 로그로 완만하게 더함
@@ -132,16 +135,19 @@ company_rank AS (
 ),
 fav AS (SELECT company_id, rk FROM company_rank WHERE rk <= 3),
 -- ⑤ 후보: 검증 기준 통과 + 아직 안 가진 게임. 지금 할인 중이면 할인 정보를 붙임 (아니면 NULL)
+--    게임 하나만 볼 때(@app)는 조건 없이 그 게임만
 cand AS (
   SELECT g.steam_app_id, g.title, d.sale_price, d.discount_rate, d.store_low_price, d.expires_at,
          g.steam_review_score, g.steam_review_count,
          IF(d.discount_rate IS NULL, 0, LEAST(10, FLOOR(d.discount_rate / 10))) AS discount_bonus
   FROM game g
   LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id AND d.country_code = @cc
-  WHERE (g.type IS NULL OR g.type = 'game')
-    AND g.steam_review_score >= @min_score AND g.steam_review_count >= @min_reviews
-    AND NOT EXISTS (SELECT 1 FROM owned_game o
-                    WHERE o.user_id = @uid AND o.steam_app_id = g.steam_app_id)
+  WHERE (@app IS NULL
+         AND (g.type IS NULL OR g.type = 'game')
+         AND g.steam_review_score >= @min_score AND g.steam_review_count >= @min_reviews
+         AND NOT EXISTS (SELECT 1 FROM owned_game o
+                         WHERE o.user_id = @uid AND o.steam_app_id = g.steam_app_id))
+     OR g.steam_app_id = @app
 ),
 -- ⑥ 취향 태그 점수 (최대 80): 후보가 가진 내 취향 태그 점수의 합 / Top 5 점수의 합
 tag_pt AS (
@@ -175,8 +181,8 @@ scored AS (
   LEFT JOIN tag_pt tp     ON tp.steam_app_id = c.steam_app_id
   LEFT JOIN company_pt cp ON cp.steam_app_id = c.steam_app_id
 ),
--- ⑨ 최소 매칭 이상만 남기고, 고른 우선순위 순으로 20개 (같으면 추천 점수, 그다음 섞기)
-rec AS (
+-- ⑨ 최소 매칭 이상만 남기고(게임 하나만 볼 때는 거르지 않음), 고른 우선순위 순으로 줄 세움 (같으면 추천 점수, 그다음 섞기)
+keyed AS (
   SELECT s.*,
          CASE @priority
            WHEN 'RATING'   THEN s.adj_rating
@@ -186,9 +192,19 @@ rec AS (
            ELSE s.rec_point
          END AS sort_key
   FROM scored s
-  WHERE s.match_point >= @min_match
-  ORDER BY sort_key DESC, s.rec_point DESC, s.rot
-  LIMIT 20
+  WHERE @app IS NOT NULL OR s.match_point >= @min_match
+),
+ranked AS (
+  SELECT k.*,
+         ROW_NUMBER() OVER (ORDER BY k.sort_key DESC, k.rec_point DESC, k.rot) AS pos,  -- 줄 선 순서 (1부터)
+         COUNT(*) OVER () AS rec_total                                                  -- 최소 매칭을 넘은 후보 수
+  FROM keyed k
+),
+-- 한 쪽에 20개. @page쪽을 주고, 마지막 쪽을 넘으면 처음 쪽부터 다시 (새로고침 = 다른 게임 보기)
+rec AS (
+  SELECT r.*, MOD(GREATEST(COALESCE(@page, 1), 1) - 1, CEIL(r.rec_total / 20)) + 1 AS rec_page
+  FROM ranked r
+  WHERE CEIL(r.pos / 20) = MOD(GREATEST(COALESCE(@page, 1), 1) - 1, CEIL(r.rec_total / 20)) + 1
 )
 -- ⑩ 추천 이유의 값: 화면에서 정해진 문장 틀에 넣음
 SELECT r.steam_app_id AS app_id, r.title, r.rec_point, r.match_point, r.discount_bonus,
@@ -199,25 +215,25 @@ SELECT r.steam_app_id AS app_id, r.title, r.rec_point, r.match_point, r.discount
      JOIN taste t ON t.tag_id = gt.tag_id
      JOIN tag tg  ON tg.tag_id = gt.tag_id
     WHERE gt.steam_app_id = r.steam_app_id) AS matched_tags,
-  -- 취향 태그가 가장 많이 겹치는 내 게임 (1시간 이상 한 게임)
+  -- 취향 태그가 가장 많이 겹치는 내 게임 (1시간 이상 한 게임, 그 게임 자신은 뺌)
   (SELECT CONCAT(g2.title, ' · ', ROUND(o.playtime_minutes / 60), '시간 · 겹치는 취향 태그 ', COUNT(*), '개')
      FROM owned_game o
      JOIN game g2    ON g2.steam_app_id = o.steam_app_id
      JOIN game_tag a ON a.steam_app_id = o.steam_app_id
      JOIN game_tag b ON b.tag_id = a.tag_id AND b.steam_app_id = r.steam_app_id
      JOIN taste t    ON t.tag_id = a.tag_id
-    WHERE o.user_id = @uid AND o.playtime_minutes >= 60
+    WHERE o.user_id = @uid AND o.playtime_minutes >= 60 AND o.steam_app_id <> r.steam_app_id
     GROUP BY o.steam_app_id, g2.title, o.playtime_minutes
     ORDER BY COUNT(*) DESC, o.playtime_minutes DESC
     LIMIT 1) AS similar_owned,
-  -- 최근 2주에 가장 많이 한 게임 중 취향 태그가 겹치는 게임
+  -- 최근 2주에 가장 많이 한 게임 중 취향 태그가 겹치는 게임 (그 게임 자신은 뺌)
   (SELECT CONCAT(g3.title, ' · 최근 2주 ', ROUND(o.playtime_2weeks_minutes / 60), '시간')
      FROM owned_game o
      JOIN game g3    ON g3.steam_app_id = o.steam_app_id
      JOIN game_tag a ON a.steam_app_id = o.steam_app_id
      JOIN game_tag b ON b.tag_id = a.tag_id AND b.steam_app_id = r.steam_app_id
      JOIN taste t    ON t.tag_id = a.tag_id
-    WHERE o.user_id = @uid AND o.playtime_2weeks_minutes >= 60
+    WHERE o.user_id = @uid AND o.playtime_2weeks_minutes >= 60 AND o.steam_app_id <> r.steam_app_id
     ORDER BY o.playtime_2weeks_minutes DESC
     LIMIT 1) AS recent_owned,
   -- 겹치는 좋아하는 회사 (개발사 우선)
@@ -230,9 +246,10 @@ SELECT r.steam_app_id AS app_id, r.title, r.rec_point, r.match_point, r.discount
     ORDER BY gc.role = 'DEVELOPER' DESC, f.rk
     LIMIT 1) AS fav_company,
   r.steam_review_score AS review, r.steam_review_count AS reviews, ROUND(r.adj_rating, 1) AS adj_rating,
-  r.discount_rate AS cut, r.sale_price, r.sale_price <= r.store_low_price AS lowest, r.expires_at
+  r.discount_rate AS cut, r.sale_price, r.sale_price <= r.store_low_price AS lowest, r.expires_at,
+  (SELECT COUNT(*) FROM taste) AS taste_tags, r.rec_total, r.rec_page
 FROM rec r
-ORDER BY r.sort_key DESC, r.rec_point DESC, r.rot;
+ORDER BY r.pos;
 -- [추천 쿼리 끝]
   UPDATE t_rec SET run = p_label WHERE run IS NULL;
 END$$
@@ -643,6 +660,81 @@ INSERT INTO t_result (area, name, only_dummy, expected, actual, memo)
 SELECT '맞춤 추천', '비공개 프로필 사용자 3은 오류 없이 0개', 1, '0개', CONCAT(COUNT(*), '개'),
        '취향을 알 수 없음 → 화면은 평가 좋은 할인 목록으로 대신함'
   FROM t_rec WHERE run = 'PRIVATE';
+
+INSERT INTO t_result (area, name, only_dummy, expected, actual, memo)
+SELECT '맞춤 추천', 'taste_tags는 내 취향 태그 수 (사용자 1)', 1, '5', MAX(taste_tags), '0이면 취향을 아직 알 수 없음'
+  FROM t_rec WHERE run = 'MATCH';
+
+-- 다른 쪽 보기(@page): 최소 매칭을 0으로 낮춰 후보를 20개보다 많게 만든 뒤 쪽마다 나눠 본다
+SET @min_match = 0;
+SET @page = 1; CALL t_run_rec('MATCH', 'PAGE1');
+SET @page = 2; CALL t_run_rec('MATCH', 'PAGE2');
+SET @page = 3; CALL t_run_rec('MATCH', 'PAGE3');
+SET @page = 4; CALL t_run_rec('MATCH', 'PAGE4');
+SET @min_match = 50, @page = NULL;
+SET @t_pages := (SELECT CONCAT(SUM(run = 'PAGE1'), '·', SUM(run = 'PAGE2'), '·', SUM(run = 'PAGE3'))
+                   FROM t_rec WHERE run IN ('PAGE1', 'PAGE2', 'PAGE3'));
+INSERT INTO t_result (area, name, only_dummy, expected, actual, memo)
+SELECT '맞춤 추천', '다른 쪽 보기: 후보 56개를 20·20·16개로 나누고 서로 겹치지 않는다', 1,
+       '20·20·16 · 겹침 0 · 후보 56', CONCAT(@t_pages, ' · 겹침 ', COUNT(*) - COUNT(DISTINCT app_id), ' · 후보 ', MAX(rec_total)),
+       '최소 매칭 0으로 낮춰서 본 사용자 1'
+  FROM t_rec WHERE run IN ('PAGE1', 'PAGE2', 'PAGE3');
+SET @t_p1 := (SELECT GROUP_CONCAT(app_id ORDER BY rnk) FROM t_rec WHERE run = 'PAGE1');
+SET @t_p4 := (SELECT GROUP_CONCAT(app_id ORDER BY rnk) FROM t_rec WHERE run = 'PAGE4');
+INSERT INTO t_result (area, name, only_dummy, expected, actual, memo)
+SELECT '맞춤 추천', '다른 쪽 보기: 마지막 쪽을 넘으면(4쪽) 1쪽부터 다시', 1, '1쪽과 같음 · 준 쪽 1',
+       CONCAT(IF(@t_p1 <=> @t_p4, '1쪽과 같음', '다름'), ' · 준 쪽 ', MAX(rec_page)), NULL
+  FROM t_rec WHERE run = 'PAGE4';
+
+-- 게임 하나만 보기(@app): 게임 상세의 매칭 포인트. 맞춤 추천과 같은 계산이고, 후보 조건과 최소 매칭을 거치지 않는다
+SET @app = 9000110;  -- Frostline Dominion: 사용자 1의 추천 1위
+CALL t_run_rec('MATCH', 'APP_REC');
+SET @app = 9000010;  -- Iron Crown: Dominion: 사용자 1이 가진 게임
+CALL t_run_rec('MATCH', 'APP_OWNED');
+SET @app = 9000090;  -- Northwatch Tactics: 검증 기준 미달 (리뷰 180개)
+CALL t_run_rec('MATCH', 'APP_GATE');
+SET @app = 1;        -- game 테이블에 없는 번호
+CALL t_run_rec('MATCH', 'APP_NONE');
+SET @uid_saved = @uid, @uid = 3, @app = 9000110;  -- 취향을 알 수 없는 사용자 3
+CALL t_run_rec('MATCH', 'APP_PRIVATE');
+SET @uid = @uid_saved, @app = NULL;
+
+SET @t_rec_row := (SELECT CONCAT_WS('|', rec_point, match_point, discount_bonus, tag_pt, company_pt,
+                                    matched_tags, similar_owned, recent_owned, fav_company)
+                     FROM t_rec WHERE run = 'MATCH' AND app_id = 9000110);
+INSERT INTO t_result (area, name, only_dummy, expected, actual, memo)
+SELECT '게임 하나 매칭', '추천에 나온 게임은 점수와 이유가 맞춤 추천과 같다 (Frostline Dominion)', 1,
+       '1개 · 맞춤 추천과 같음',
+       CONCAT(COUNT(*), '개 · ',
+              IF(MAX(CONCAT_WS('|', rec_point, match_point, discount_bonus, tag_pt, company_pt,
+                               matched_tags, similar_owned, recent_owned, fav_company)) <=> @t_rec_row,
+                 '맞춤 추천과 같음', '다름')),
+       CONCAT(MAX(rec_point), '점 (매칭 ', MAX(match_point), ' + 가산점 ', MAX(discount_bonus), ')')
+  FROM t_rec WHERE run = 'APP_REC';
+
+INSERT INTO t_result (area, name, only_dummy, expected, actual, memo)
+SELECT '게임 하나 매칭', '가진 게임도 점수를 주고, 이유에 자기 자신은 없다 (Iron Crown: Dominion)', 1,
+       '1개 · 자기 자신 없음',
+       CONCAT(COUNT(*), '개 · ',
+              IF(SUM(similar_owned LIKE 'Iron Crown: Dominion ·%' OR recent_owned LIKE 'Iron Crown: Dominion ·%') > 0,
+                 '자기 자신 있음', '자기 자신 없음')),
+       CONCAT(MAX(match_point), '점 · 비슷한 내 게임: ', COALESCE(MAX(similar_owned), '없음'))
+  FROM t_rec WHERE run = 'APP_OWNED';
+
+INSERT INTO t_result (area, name, only_dummy, expected, actual, memo)
+SELECT '게임 하나 매칭', '검증 기준 미달 게임도 점수를 준다 (Northwatch Tactics)', 1, '1개', CONCAT(COUNT(*), '개'),
+       CONCAT('긍정 ', MAX(review), '% · 리뷰 ', MAX(reviews), '개 · 매칭 ', MAX(match_point), '점')
+  FROM t_rec WHERE run = 'APP_GATE';
+
+INSERT INTO t_result (area, name, expected, actual, memo)
+SELECT '게임 하나 매칭', 'game 테이블에 없는 게임은 0개', '0개', CONCAT(COUNT(*), '개'), '서버는 매칭 포인트를 null로 줌'
+  FROM t_rec WHERE run = 'APP_NONE';
+
+INSERT INTO t_result (area, name, only_dummy, expected, actual, memo)
+SELECT '게임 하나 매칭', '취향을 알 수 없는 사용자 3: 1개 · 취향 태그 0개', 1, '1개 · 취향 태그 0개',
+       CONCAT(COUNT(*), '개 · 취향 태그 ', COALESCE(MAX(taste_tags), 0), '개'),
+       CONCAT('매칭 ', MAX(match_point), '점 → 서버는 "아직 취향을 몰라요"로 보여 줌')
+  FROM t_rec WHERE run = 'APP_PRIVATE';
 
 -- =====================================================================
 -- 3. 할인 목록 · 4. 상세와 위시리스트 (화면 쿼리)
