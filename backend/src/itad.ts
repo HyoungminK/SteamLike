@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
+import { COUNTRY } from './shapes';
 import { spacer } from './throttle';
 
 // ITAD(IsThereAnyDeal) 부르기: Lookup(Steam 게임 번호 → ITAD 번호)과 게임 정보. 주소와 키는 .env에서만 읽는다
@@ -92,6 +93,26 @@ async function lookupOne(appId: number): Promise<Got<string>> {
   return itadId === null ? MISSING : { kind: 'found', value: itadId };
 }
 
+// ---- 할인 목록: GET /deals/v2 한 쪽 (한국 Steam 할인, 할인율 높은 순, 한 번에 200개). 할인 갱신(dealRefresh.ts)이 쓴다
+export type DealsPage = { list: unknown[]; hasMore: boolean; nextOffset: number };
+
+export async function getDealsPage(offset: number): Promise<Got<DealsPage>> {
+  const query = new URLSearchParams({
+    country: COUNTRY, shops: String(STEAM_SHOP_ID), sort: '-cut', limit: '200', offset: String(offset),
+  });
+  const res = await itadFetch(`/deals/v2?${query}`);
+  if (res === null) return failed('응답 없음');
+  if (res.status !== 200) return failed(`응답 ${res.status}`);
+  let body: any;
+  try {
+    body = await res.json();
+  } catch {
+    return failed('알 수 없는 응답');
+  }
+  if (!Array.isArray(body?.list)) return failed('알 수 없는 응답');
+  return { kind: 'found', value: { list: body.list, hasMore: body.hasMore === true, nextOffset: Number(body.nextOffset) } };
+}
+
 // ---- 게임 정보: GET /games/info/v2?id=. 404면 ITAD에 없는 게임
 async function getGameInfo(itadId: string): Promise<Got<any>> {
   const res = await itadFetch(`/games/info/v2?${new URLSearchParams({ id: itadId })}`);
@@ -118,13 +139,14 @@ type GameInfo = {
   companies: { id: number; name: string; role: 'DEVELOPER' | 'PUBLISHER' }[];
 };
 
-const cut = (s: string, n: number) => [...s].slice(0, n).join('');
+export const cut = (s: string, n: number) => [...s].slice(0, n).join('');
 const isDate = (s: unknown): s is string => {
   if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
   const d = new Date(`${s}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(s);
 };
-const pickAsset = (a: any): string | null => {
+// 그림 고르기 (collect.mjs의 pickAsset과 같은 순서). 게임 배너와 할인 그림이 함께 쓴다
+export const pickAsset = (a: any): string | null => {
   const url = a?.banner400 || a?.banner300 || a?.banner600 || a?.banner145 || a?.boxart || null;
   return typeof url === 'string' && [...url].length <= 500 ? url : null;
 };
@@ -178,8 +200,11 @@ async function tagIdOf(conn: PoolConnection, name: string): Promise<number> {
 }
 
 // 한 트랜잭션 안에서: (game에 없던 게임이면 넣고) 번호 연결 → game 고치기 → 태그·회사를 지우고 다시 넣기
-// 번호를 연결하지 못하면(다른 게임이 이미 씀) 되돌리고 false
-async function saveInfo(appId: number, itadId: string, exists: boolean, link: boolean, f: GameInfo): Promise<boolean> {
+// linkFrom: 번호를 그대로 두면 undefined, 비어 있던 번호를 채우면 null, 있던 번호를 바꾸면 그 번호
+// 번호를 연결하지 못하면(그사이 다른 게임이 씀) 되돌리고 false
+async function saveInfo(
+  appId: number, itadId: string, exists: boolean, linkFrom: string | null | undefined, f: GameInfo,
+): Promise<boolean> {
   const conn = await db.getConnection();
   try {
     await conn.beginTransaction();
@@ -190,11 +215,12 @@ async function saveInfo(appId: number, itadId: string, exists: boolean, link: bo
         [appId, f.title ?? `Steam App ${appId}`],
       );
     }
-    if (link) {
-      // POST /enter와 같은 규칙: 다른 게임이 이미 쓰는 번호면 IGNORE가 건너뛰어 NULL로 남는다
-      await conn.query('UPDATE IGNORE game SET itad_game_id = ? WHERE steam_app_id = ? AND itad_game_id IS NULL', [
+    if (linkFrom !== undefined) {
+      // POST /enter와 같은 규칙: 다른 게임이 이미 쓰는 번호면 IGNORE가 건너뛰어 번호가 그대로 남는다
+      await conn.query('UPDATE IGNORE game SET itad_game_id = ? WHERE steam_app_id = ? AND itad_game_id <=> ?', [
         itadId,
         appId,
+        linkFrom,
       ]);
       const [rows] = await conn.query<RowDataPacket[]>('SELECT itad_game_id FROM game WHERE steam_app_id = ?', [appId]);
       if (rows[0]?.itad_game_id !== itadId) {
@@ -245,8 +271,9 @@ async function saveInfo(appId: number, itadId: string, exists: boolean, link: bo
 
 // ---- 게임 정보 받기 (db/collect.mjs와 같은 규칙). 대기열과 GET /games/{appId}가 함께 쓴다
 //   saved    정보를 받아 game·태그·회사를 고침. game에 없던 게임이면 넣는다
-//   missing  ITAD에 없는 게임 (Lookup이 null, 다른 게임이 이미 쓰는 번호, 게임 정보 404)
+//   missing  ITAD에 없는 게임 (번호가 없는데 Lookup이 null이거나 다른 게임이 이미 쓰는 번호, 게임 정보 404)
 //            game에 있으면 itad_checked_at만 지금으로 바꾼다 (7일 뒤 다시 확인)
+//   번호가 있는 게임을 다시 받을 때(7일 갱신)는 Lookup으로 번호를 다시 확인한다 (recheckItadId)
 //   failed   일시적 실패 (응답 없음, 429, 5xx 등). 아무것도 바꾸지 않는다 (다음에 다시)
 export type InfoResult = 'saved' | 'missing' | 'failed';
 
@@ -261,9 +288,32 @@ export function fetchGameInfo(appId: number): Promise<InfoResult> {
   return job;
 }
 
+// 7일 갱신 때 있던 번호 다시 확인: Lookup을 다시 해서 쓸 번호를 돌려준다
+//   같은 번호 · ITAD가 null(모름) · Lookup 실패 · 다른 게임이 쓰는 번호 → 있던 번호 그대로
+//   아무도 안 쓰는 다른 번호 → 새 번호 (바꾸는 일은 정보 저장과 같은 트랜잭션에서)
+async function recheckItadId(appId: number, current: string): Promise<string> {
+  const found = await lookupOne(appId);
+  if (found.kind === 'failed') {
+    console.warn(`ITAD 번호 다시 확인 실패 (Lookup ${found.why}): 게임 ${appId}는 있던 번호 ${current}로 진행`);
+    return current;
+  }
+  // null이면 번호를 지우지 않는다 (더미 데이터처럼 ITAD가 모르는 번호도 지키려고)
+  if (found.kind === 'missing' || found.value === current.toLowerCase()) return current;
+  const [owner] = await db.query<RowDataPacket[]>('SELECT steam_app_id FROM game WHERE itad_game_id = ?', [found.value]);
+  if (owner.length > 0) {
+    // 어떻게 처리할지는 실제 데이터를 보고 정한다. 지금은 바꾸지 않고 기록만 남긴다
+    console.warn(`ITAD 번호 겹침: 게임 ${appId}(우리 번호 ${current})에 ITAD가 ${found.value}를 줌, ${found.value}는 게임 ${owner[0].steam_app_id}가 씀`);
+    return current;
+  }
+  return found.value;
+}
+
 async function fetchGameInfoOnce(appId: number): Promise<InfoResult> {
   if (!hasItadKey()) return 'failed';
-  const [rows] = await db.query<RowDataPacket[]>('SELECT itad_game_id FROM game WHERE steam_app_id = ?', [appId]);
+  const [rows] = await db.query<RowDataPacket[]>(
+    'SELECT itad_game_id, itad_checked_at FROM game WHERE steam_app_id = ?',
+    [appId],
+  );
   const exists = rows.length > 0;
 
   const missing = async (): Promise<InfoResult> => {
@@ -275,9 +325,10 @@ async function fetchGameInfoOnce(appId: number): Promise<InfoResult> {
     return 'failed';
   };
 
-  // 1. 번호가 비었으면 Lookup으로 먼저 찾는다. 다른 게임이 이미 쓰는 번호면 연결하지 않는다
+  // 1. 번호가 비었으면(대기열·새 게임) Lookup으로 먼저 찾는다. 다른 게임이 이미 쓰는 번호면 연결하지 않는다
+  //    번호가 있는데 정보를 다시 받는 것이면(7일 갱신) Lookup으로 번호를 다시 확인한다
   let itadId: string | null = exists ? rows[0].itad_game_id : null;
-  const link = itadId === null;
+  let linkFrom: string | null | undefined; // 번호를 그대로 두면 undefined
   if (itadId === null) {
     const found = await lookupOne(appId);
     if (found.kind === 'failed') return fail(`Lookup ${found.why}`);
@@ -285,13 +336,27 @@ async function fetchGameInfoOnce(appId: number): Promise<InfoResult> {
     const [taken] = await db.query<RowDataPacket[]>('SELECT 1 FROM game WHERE itad_game_id = ?', [found.value]);
     if (taken.length > 0) return missing();
     itadId = found.value;
+    linkFrom = null;
+  } else if (rows[0].itad_checked_at !== null) {
+    const next = await recheckItadId(appId, itadId);
+    if (next !== itadId) {
+      linkFrom = itadId;
+      itadId = next;
+    }
   }
 
   // 2. 게임 정보
   const got = await getGameInfo(itadId);
   if (got.kind === 'failed') return fail(`게임 정보 ${got.why}`);
-  if (got.kind === 'missing') return missing();
+  if (got.kind === 'missing') {
+    if (typeof linkFrom === 'string') {
+      console.warn(`ITAD 번호 그대로 둠: 게임 ${appId}의 새 번호 ${itadId}에 게임 정보가 없음(404), 있던 번호 ${linkFrom} 유지`);
+    }
+    return missing();
+  }
 
-  // 3. 한 트랜잭션 안에서 고치기. 번호 연결은 여기서 함께 하므로, 실패하면 game이 그대로 남는다
-  return (await saveInfo(appId, itadId, exists, link, readInfo(got.value))) ? 'saved' : missing();
+  // 3. 한 트랜잭션 안에서 고치기. 번호 연결·바꾸기도 여기서 함께 하므로, 실패하면 game이 그대로 남는다
+  const saved = await saveInfo(appId, itadId, exists, linkFrom, readInfo(got.value));
+  if (saved && typeof linkFrom === 'string') console.log(`ITAD 번호 바꿈: 게임 ${appId} ${linkFrom} → ${itadId}`);
+  return saved ? 'saved' : missing();
 }

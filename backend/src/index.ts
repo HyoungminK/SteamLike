@@ -1,6 +1,7 @@
 import cors from 'cors';
 import express from 'express';
 import { askRouter } from './ask';
+import { startDealRefresh } from './dealRefresh';
 import { dealsRouter } from './deals';
 import { enterRouter } from './enter';
 import { errorHandler, notFound } from './errors';
@@ -40,4 +41,5 @@ app.listen(3000, (err?: Error) => {
   }
   console.log('백엔드 실행 중: http://localhost:3000/health');
   startInfoQueue(); // 게임 정보 대기열: 지금 한 번, 그다음 1분마다
+  startDealRefresh(); // 할인 갱신: 1시간마다 (DEAL_REFRESH_MINUTES)
 });
