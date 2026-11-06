@@ -1,0 +1,236 @@
+/**
+ * 화면에서 입장 버튼을 누르면 enter.ts가 이 파일을 통해 Steam에 묻는다.
+ *
+ * 하는 일
+ * 1. 입력한 글자가 17자리 SteamID인지, 프로필 주소인지, 프로필 이름인지 알아본다.
+ * 2. 프로필 이름이면 Steam에 물어 17자리 SteamID로 바꾼다.
+ * 3. 그 사용자의 보유 게임 목록과 위시리스트를 받는다.
+ * 4. 처음 보는 위시리스트 게임의 이름과 평가를 Steam 상점에서 받는다.
+ * 5. 이름 찾기, 보유 게임, 위시리스트 요청이 실패하면 502 STEAM_ERROR로 알린다.
+ */
+import 'dotenv/config';
+import { ApiError } from './errors';
+import { spacer } from './throttle';
+
+// Steam 주소와 키는 환경 변수(process.env)에서만 읽는다. 환경 변수는 .env 파일처럼 코드 밖에서 정하는 설정 값이다.
+// 키를 코드에 적어 저장소에 올리지 않기 위해서다.
+// STEAM_API_BASE를 비우면 진짜 Steam에 묻는다. db/mock-api.mjs로 시험할 때만 http://localhost:8787로 바꾼다.
+// 정규식은 글자의 모양을 검사하는 식이다. /\/$/는 맨 끝의 빗금 하나를 찾는다.
+// 주소 끝에 빗금이 있으면 지워서, 뒤에 경로를 붙일 때 빗금이 두 번 겹치지 않게 한다
+const steamBase = () => (process.env.STEAM_API_BASE || 'https://api.steampowered.com').replace(/\/$/, '');
+const steamKey = () => (process.env.STEAM_API_KEY ?? '').trim();
+
+/**
+ * 서버에 Steam API 키가 있는지 알려 준다. 없으면 Steam에 묻는 일을 모두 건너뛴다.
+ * docs/api.md ① 입장하기에 정한 규칙이다.
+ * 키 없이도 더미 DB로 연습할 수 있게 하려는 것이다.
+ */
+export const hasSteamKey = () => steamKey() !== '';
+
+// Steam 요청 사이에 0.4초(400밀리초)를 둔다. db/collect.mjs와 같은 값이다.
+// 짧은 시간에 요청을 몰아 보내면 Steam이 429로 막을 수 있어서 간격을 둔다.
+// 429는 "요청이 너무 많다"는 HTTP 상태 코드다
+const GAP_MS = 400;
+// 한 번만 시도하고 10초 안에 답이 없으면 실패로 본다. 입장 화면이 너무 오래 멈춰 있지 않게 하려는 것이다
+const TIMEOUT_MS = 10000;
+
+// Steam 쪽 문제를 화면에 알릴 오류다.
+// 502는 "이 서버가 다른 서비스에서 제대로 된 답을 받지 못했다"는 상태 코드다
+const steamError = (why: string) =>
+  new ApiError(502, 'STEAM_ERROR', `Steam 연결에 실패했습니다 (${why}). 잠시 후 다시 시도해 주세요.`);
+
+// 요청 간격을 지킨다. 요청을 줄 세워 하나씩 보내고, 앞 요청이 실제로 나간 뒤 0.4초가 지나야 다음을 보낸다.
+// 두 사람이 동시에 입장해도 Steam에는 0.4초씩 떨어져 도착한다
+const waitTurn = spacer(GAP_MS);
+
+// Steam Web API에 GET 요청을 하나 보내고 JSON 답을 돌려준다.
+// 다음 경우는 모두 502 STEAM_ERROR로 알린다.
+// - Steam이 10초 안에 대답하지 않았다
+// - 401이나 403을 받았다. Steam API 키가 틀렸다는 뜻이다
+// - 그 밖에 200(성공)이 아닌 답을 받았다. 예를 들어 429나 Steam 서버 오류다
+// - 답이 JSON이 아니다
+// async와 await: 응답처럼 시간이 걸리는 일을 기다렸다가 다음 줄로 넘어가게 한다
+async function steamGet(path: string, params: Record<string, string>): Promise<any> {
+  await waitTurn();
+  const url = `${steamBase()}/${path}?${new URLSearchParams({ key: steamKey(), ...params })}`;
+  let res: Response;
+  // try와 catch: try 안에서 오류가 나면 catch로 넘어간다. 연결이 끊기거나 10초가 지나면 fetch가 오류를 낸다
+  try {
+    res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  } catch {
+    throw steamError('응답 없음'); // throw: 여기서 멈추고 오류를 위로 올려 보낸다
+  }
+  if (res.status === 401 || res.status === 403) throw steamError('Steam API 키 확인 필요');
+  if (res.status !== 200) throw steamError(`응답 ${res.status}`);
+  try {
+    return await res.json();
+  } catch {
+    throw steamError('알 수 없는 응답');
+  }
+}
+
+// ---- 입력 알아보기 (docs/api.md ① 입장하기의 "보낼 것")
+/**
+ * 입력을 알아본 결과 세 가지다.
+ * - id: 17자리 SteamID를 알아냈다
+ * - vanity: 프로필 이름이라 Steam에 물어야 한다
+ * - unknown: 알아볼 수 없는 입력이다
+ */
+export type SteamInput = { kind: 'id'; steamId: string } | { kind: 'vanity'; name: string } | { kind: 'unknown' };
+
+// VANITY는 Steam 프로필 이름에 쓸 수 있는 글자(영문, 숫자, _, -)로만 된 1자에서 32자를 찾는다
+const VANITY = /^[A-Za-z0-9_-]{1,32}$/;
+// PROFILE_URL은 steamcommunity.com/profiles/ 뒤에 17자리 숫자가 오는 주소를 찾는다.
+// VANITY_URL은 steamcommunity.com/id/ 뒤에 프로필 이름이 오는 주소를 찾는다.
+// 둘 다 앞의 http, https, www는 있어도 없어도 되고, 주소 뒤에 붙은 빗금, 물음표, # 이하는 무시한다
+const PROFILE_URL = /^(?:https?:\/\/)?(?:www\.)?steamcommunity\.com\/profiles\/(\d{17})(?:[/?#].*)?$/i;
+const VANITY_URL = /^(?:https?:\/\/)?(?:www\.)?steamcommunity\.com\/id\/([A-Za-z0-9_-]{1,32})(?:[/?#].*)?$/i;
+
+/**
+ * 화면에 입력한 글자를 알아본다. 다음 순서로 맞춰 본다.
+ * 1. 17자리 숫자면 그대로 SteamID다.
+ * 2. steamcommunity.com/profiles/ 뒤에 17자리가 붙은 주소면 그 17자리가 SteamID다.
+ * 3. steamcommunity.com/id/ 뒤에 이름이 붙은 주소면 그 이름을 Steam에 물어야 한다.
+ * 4. 영문, 숫자, _, -로만 된 32자 이하 글자는 프로필 이름으로 본다.
+ * 5. 그 밖에는 알아볼 수 없는 입력이다.
+ */
+export function parseSteamInput(input: string): SteamInput {
+  const s = input.trim();
+  if (/^\d{17}$/.test(s)) return { kind: 'id', steamId: s };
+  let m = s.match(PROFILE_URL);
+  if (m) return { kind: 'id', steamId: m[1] };
+  m = s.match(VANITY_URL);
+  if (m) return { kind: 'vanity', name: m[1] };
+  if (VANITY.test(s)) return { kind: 'vanity', name: s };
+  return { kind: 'unknown' };
+}
+
+/**
+ * 프로필 이름을 17자리 SteamID로 바꾼다. Steam이 그런 이름이 없다고 하면 null이다.
+ * Steam은 찾으면 success 1, 못 찾으면 success 42를 준다. 그 밖의 답은 이상한 응답으로 보고 502를 낸다.
+ */
+export async function resolveVanity(name: string): Promise<string | null> {
+  const r = (await steamGet('ISteamUser/ResolveVanityURL/v1/', { vanityurl: name }))?.response;
+  if (r?.success === 1 && /^\d{17}$/.test(r.steamid)) return r.steamid;
+  if (r?.success === 42) return null;
+  throw steamError('알 수 없는 응답');
+}
+
+/**
+ * Steam이 주는 보유 게임 하나다. Steam이 빼고 주는 칸도 있다.
+ * - appid: Steam 앱 번호다
+ * - name: 게임 이름이다
+ * - playtime_forever: 지금까지 플레이한 시간(분)이다
+ * - playtime_2weeks: 최근 2주 동안의 플레이 시간(분)이다
+ * - rtime_last_played: 마지막으로 한 시각. 1970년 1월 1일부터 센 초다
+ */
+export type OwnedGame = { appid: number; name?: string; playtime_forever?: number; playtime_2weeks?: number; rtime_last_played?: number };
+
+/**
+ * 보유 게임 목록을 받는다.
+ * 프로필이 비공개이거나 없는 SteamID라서 게임 목록을 주지 않으면 null을 돌려준다.
+ * 공개 프로필인데 게임이 0개면 빈 목록이다. 둘을 가려야 비공개일 때 있던 기록을 지우지 않을 수 있다.
+ */
+export async function getOwnedGames(steamId: string): Promise<OwnedGame[] | null> {
+  const r = (await steamGet('IPlayerService/GetOwnedGames/v1/', {
+    steamid: steamId, include_appinfo: '1', include_played_free_games: '1', format: 'json',
+  }))?.response;
+  let games: unknown[];
+  if (Array.isArray(r?.games)) games = r.games;
+  else if (r?.game_count === 0) games = []; // 공개 프로필인데 게임이 0개다
+  else return null;
+
+  // 같은 게임이 두 번 오거나 Steam 앱 번호가 이상한 줄은 뺀다. Set은 같은 값을 한 번만 담는 상자다
+  const seen = new Set<number>();
+  return (games as OwnedGame[]).filter((g) => {
+    if (!Number.isInteger(g?.appid) || g.appid <= 0 || seen.has(g.appid)) return false;
+    seen.add(g.appid);
+    return true;
+  });
+}
+
+// ---- Steam 상점에서 위시리스트 게임의 이름과 평가 받기 (IStoreBrowseService/GetItems, 키가 필요 없다)
+// 위시리스트 목록에는 게임 이름이 없어서 상점에 따로 물어야 한다
+/** 상점에서 받은 게임 하나다. name은 이름, score는 리뷰 긍정 비율(%), count는 리뷰 수다. 모르면 null이다. */
+export type StoreItem = { name: string | null; score: number | null; count: number | null };
+
+// 한 번에 묶어 묻는 게임 수다. 하나씩 물으면 0.4초 간격 때문에 게임이 많을 때 오래 걸린다
+const STORE_BATCH = 200;
+// 영어 이름과 한국 상점 기준으로 받는다
+const STORE_CONTEXT = { language: 'english', country_code: 'KR', steam_realm: 1 };
+
+/**
+ * 여러 게임의 이름과 평가를 200개씩 묶어 받는다.
+ * 결과는 Map이다. Map은 열쇠로 값을 바로 찾는 상자로, 여기서는 Steam 앱 번호마다 받은 정보를 담는다.
+ * 찾은 게임만 담는다. 상점에 없는 게임이나 실패한 묶음의 게임은 빠진다.
+ * 부르는 쪽은 빠진 게임을 "Steam App 123456"이라는 이름과 평가 없음으로 넣는다.
+ * 이름을 못 받았다고 입장을 막을 수는 없으므로 여기서는 오류를 내지 않는다.
+ */
+export async function getStoreItems(appids: number[]): Promise<Map<number, StoreItem>> {
+  const found = new Map<number, StoreItem>();
+  for (let i = 0; i < appids.length; i += STORE_BATCH) {
+    await fetchStoreBatch(appids.slice(i, i + STORE_BATCH), found);
+  }
+  return found;
+}
+
+// 한 묶음을 묻고, 찾은 게임을 found에 담는다. 실패하면 서버 창에 남기고 그 묶음은 건너뛴다
+async function fetchStoreBatch(ids: number[], found: Map<number, StoreItem>): Promise<void> {
+  await waitTurn();
+  const input = { ids: ids.map((appid) => ({ appid })), context: STORE_CONTEXT, data_request: { include_reviews: true } };
+  const url = `${steamBase()}/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`;
+  const fail = (why: string) => console.warn(`Steam 상점 GetItems 실패 (${why}): 게임 ${ids.length}개를 이름·평가 없이 넣음`);
+
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  } catch {
+    return fail('응답 없음');
+  }
+  // 묻는 내용을 주소에 붙여 보내는 방식이라, 게임이 많으면 주소가 너무 길어 400이나 414로 거절될 수 있다.
+  // 414는 주소가 너무 길다는 상태 코드다. 그때는 묶음을 반으로 나눠 다시 묻는다.
+  // 게임이 하나뿐인데도 거절되면 더 나눌 수 없으므로 실패로 본다
+  if ((res.status === 400 || res.status === 414) && ids.length > 1) {
+    const half = Math.ceil(ids.length / 2);
+    await fetchStoreBatch(ids.slice(0, half), found);
+    await fetchStoreBatch(ids.slice(half), found);
+    return;
+  }
+  if (res.status !== 200) return fail(`응답 ${res.status}`);
+  let body: any;
+  try {
+    body = await res.json();
+  } catch {
+    return fail('알 수 없는 응답');
+  }
+  const items = body?.response?.store_items;
+  if (!Array.isArray(items)) return fail('store_items 없음');
+
+  const asked = new Set(ids);
+  for (const it of items) {
+    if (it?.success !== 1) continue; // success가 1이 아니면 상점에 없는 게임이다. 실제로는 42나 15가 온다
+    // 게임의 Steam 앱 번호다. appid 칸이 없는 답도 있어서 그때는 id 칸을 쓴다
+    const appid = Number.isInteger(it.appid) && it.appid > 0 ? it.appid : it.id;
+    if (!asked.has(appid)) continue; // 묻지 않은 게임이 섞여 오면 버린다
+    const name = typeof it.name === 'string' && it.name.trim() !== '' ? it.name.trim() : null;
+    // 평가다. 리뷰가 하나도 없는 게임은 두 칸이 아예 없을 수 있다.
+    // 비율이 0에서 100 사이이고 리뷰 수가 DB 칸(INT UNSIGNED)에 들어가는 크기일 때만 넣는다.
+    // 하나라도 이상하면 둘 다 비운다
+    const s = it.reviews?.summary_filtered;
+    const score = Number.isFinite(s?.percent_positive) ? Math.round(s.percent_positive) : null;
+    const count = Number.isFinite(s?.review_count) ? Math.round(s.review_count) : null;
+    const ok = score !== null && count !== null && score >= 0 && score <= 100 && count >= 0 && count <= 4294967295;
+    found.set(appid, { name, score: ok ? score : null, count: ok ? count : null });
+  }
+}
+
+/**
+ * 위시리스트에 담긴 게임의 Steam 앱 번호 목록을 받는다.
+ * Steam이 목록을 주지 않으면 빈 목록으로 본다. db/collect.mjs와 같다.
+ * 같은 게임이 두 번 오거나 Steam 앱 번호가 이상한 줄은 뺀다.
+ */
+export async function getWishlist(steamId: string): Promise<number[]> {
+  const items = (await steamGet('IWishlistService/GetWishlist/v1/', { steamid: steamId }))?.response?.items;
+  if (!Array.isArray(items)) return [];
+  return [...new Set(items.map((i: any) => i?.appid).filter((a: unknown) => Number.isInteger(a) && (a as number) > 0))] as number[];
+}
