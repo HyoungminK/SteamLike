@@ -59,12 +59,24 @@ DB는 `db/README.md` 순서대로 01 → 02(더미) → 04를 넣어 둔다. LLM
 `.env`의 세 줄만 바꾼다. 코드는 그대로다.
 
 ```bash
-LLM_PROVIDER=gemini     LLM_MODEL=gemini-flash-latest   # 기본. 무료 등급 있음
-LLM_PROVIDER=anthropic  LLM_MODEL=claude-haiku-4-5
-LLM_PROVIDER=openai     LLM_MODEL=gpt-4.1-mini
+LLM_PROVIDER=gemini     LLM_MODEL=gemini-3.8-flash    # 기본. 안정판, 무료 등급 있음
+LLM_PROVIDER=anthropic  LLM_MODEL=claude-sonnet-5-5   # 비교용. 유료 ($2 / $10 per 1M 토큰)
+LLM_PROVIDER=openai     LLM_MODEL=gpt-4.1-mini        # 비교용. 이름은 OpenAI 문서에서 확인
 ```
 
-모델 이름은 자주 바뀌므로 각 회사 문서에서 지금 이름을 확인한다. 평가를 모델마다 돌리면 `eval/results/`에 모델 이름이 붙은 표가 따로 남아 보고서에서 비교할 수 있다.
+**기본 모델을 gemini-3.8-flash로 고른 이유** (2026년 11월 기준)
+
+- **무료 등급으로 개발, 평가, 시연을 모두 할 수 있다.** 팀원 누구나 카드 없이 키를 받을 수 있다.
+- **안정판이다.** `-latest` 별칭이나 preview 모델은 중간에 바뀔 수 있어, 평가 결과를 다시 재면 숫자가 달라질 수 있다.
+- **충분히 강하다.** 우리 스키마는 8개 객체뿐이라 최상위 모델이 필요하지 않다. 정확도는 `npm run eval`로 직접 확인한다.
+- **주의:** 무료 등급에서는 입력과 출력이 Google의 모델 개선에 쓰일 수 있다. 더미 데이터와 게임 질문만 다루므로 괜찮지만, 실제 SteamID 같은 개인 정보는 질문에 넣지 않는다.
+
+**비교 모델로 claude-sonnet-5-5를 둔 이유**
+
+- 평가 한 번(질문 11개 × 프롬프트 2종, 고치기 포함)에 몇백 원 수준이다.
+- Gemini보다 정확도가 높게 나오면, 보고서에 "정확도와 비용의 트레이드오프"로 쓸 수 있다.
+
+모델마다 평가를 돌리면 `eval/results/`에 모델 이름이 붙은 표가 따로 남는다. 이 표들로 모델을 비교할 수 있다.
 
 ## 백엔드에서 쓰기
 

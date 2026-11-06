@@ -32,12 +32,15 @@ export interface LlmConfig {
   model: string;
   apiKey: string;
   timeoutMs?: number;
+  /** Gemini 생각(thinking) 정도: minimal | low | medium | high. 비우면 모델 기본값 (느릴 수 있음) */
+  thinking?: string;
 }
 
+// 2026-11 기준. 평가 결과가 흔들리지 않게 별칭(…-latest) 대신 버전을 고정한다.
 export const DEFAULT_MODELS: Record<Provider, string> = {
-  gemini: 'gemini-flash-latest', // 최신 Flash 를 가리키는 별칭. 고정하려면 예: gemini-2.5-flash
-  anthropic: 'claude-haiku-4-5',
-  openai: 'gpt-4.1-mini',
+  gemini: 'gemini-3.1-flash-lite', // 기본: 안정판 · 무료 등급 · 빠름 (3.8-flash 는 무료 등급에서 60초 넘게 응답 없음, 2.5-flash 는 새 사용자 사용 불가)
+  anthropic: 'claude-sonnet-5-5', // 비교용: 유료, SQL 정확도 기대치가 가장 높은 쪽
+  openai: 'gpt-4.1-mini',         // 비교용: 이름이 바뀌었을 수 있으니 OpenAI 문서에서 확인
 };
 
 /** process.env 에서 설정을 읽는다: LLM_PROVIDER, LLM_MODEL, LLM_API_KEY */
@@ -48,7 +51,11 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): LlmConfig {
   }
   const apiKey = env.LLM_API_KEY ?? '';
   if (!apiKey) throw new LlmError('LLM_API_KEY 가 비어 있습니다. llm/.env 를 채워 주세요');
-  return { provider, model: env.LLM_MODEL || DEFAULT_MODELS[provider], apiKey, timeoutMs: Number(env.LLM_TIMEOUT_MS) || 30000 };
+  return {
+    provider, model: env.LLM_MODEL || DEFAULT_MODELS[provider], apiKey,
+    timeoutMs: Number(env.LLM_TIMEOUT_MS) || 60000,
+    thinking: env.LLM_THINKING?.trim().toLowerCase() || undefined,
+  };
 }
 
 export function createGenerator(cfg: LlmConfig): SqlGenerator {
@@ -131,7 +138,9 @@ function geminiGenerator(cfg: LlmConfig): SqlGenerator {
         systemInstruction: { parts: [{ text: system }] },
         contents: turns.map((t) => ({ role: t.role === 'assistant' ? 'model' : 'user', parts: [{ text: t.text }] })),
         generationConfig: {
-          temperature: 0,
+          // Gemini 3 이후 모델은 temperature 기본값(1.0)을 바꾸지 말라고 권장한다. 2.x 만 0 으로 고정
+          ...(/^gemini-[12]\./.test(cfg.model) ? { temperature: 0 } : {}),
+          ...geminiThinking(cfg),
           responseMimeType: 'application/json',
           responseSchema: {
             type: 'OBJECT',
@@ -155,6 +164,22 @@ function geminiGenerator(cfg: LlmConfig): SqlGenerator {
   };
 }
 
+/**
+ * LLM_THINKING 설정을 Gemini 형식으로 바꾼다. 생각을 줄이면 응답이 빨라진다.
+ *   Gemini 3 이후: thinkingLevel 'minimal' | 'low' | 'medium' | 'high'
+ *   Gemini 2.5   : thinkingBudget 토큰 수 (minimal 0 · low 1024 · medium 4096 · high -1=자동)
+ */
+function geminiThinking(cfg: LlmConfig): Record<string, unknown> {
+  const level = cfg.thinking;
+  if (!level) return {};
+  if (/^gemini-2\.5/.test(cfg.model)) {
+    const budget: Record<string, number> = { minimal: 0, low: 1024, medium: 4096, high: -1 };
+    return level in budget ? { thinkingConfig: { thinkingBudget: budget[level] } } : {};
+  }
+  if (/^gemini-([3-9]|flash|pro)/.test(cfg.model)) return { thinkingConfig: { thinkingLevel: level } };
+  return {};
+}
+
 // ---- Claude (Anthropic) -----------------------------------------------------
 // https://docs.anthropic.com/en/api/messages
 
@@ -169,7 +194,6 @@ function anthropicGenerator(cfg: LlmConfig): SqlGenerator {
       }, {
         model: cfg.model,
         max_tokens: 2000,
-        temperature: 0,
         system: `${system}\n\n${JSON_INSTRUCTION}`,
         messages: turns.map((t) => ({ role: t.role, content: t.text })),
       }, cfg.timeoutMs ?? 30000);
