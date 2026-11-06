@@ -1,4 +1,32 @@
-import 'dotenv/config'; // HOST를 읽기 전에 .env를 불러온다
+/**
+ * 화면에서 무엇을 요청하든 이 파일이 가장 먼저 받는다. 서버를 켜면 처음 실행되는 파일이다.
+ *
+ * 하는 일
+ * 1. 다른 주소에서 도는 프론트 개발 서버의 요청도 받아 준다.
+ * 2. 요청 주소마다 담당 파일을 정해 넘긴다. 담당이 없는 주소에는 404로 답한다.
+ * 3. 어느 파일에서 오류가 나도 같은 모양의 오류 응답으로 바꾼다.
+ * 4. 3000번 포트를 열고, 뒤에서 도는 주기 작업 두 가지를 시작한다.
+ *
+ * 이 폴더 읽는 순서
+ * 1. index.ts: 지금 이 파일이다. 요청 주소와 담당 파일의 짝을 본다.
+ * 2. errors.ts: 오류 응답의 모양을 정한다. 다른 파일이 오류를 낼 때 모두 이것을 쓴다.
+ * 3. shapes.ts: 여러 API가 함께 쓰는 기준과 응답 묶음을 정한다.
+ * 4. db.ts: DB 연결을 설정한다.
+ * 5. enter.ts: docs/api.md ① 입장하기를 맡는다. Steam에서 보유 게임과 위시리스트를 가져온다.
+ * 6. steam.ts: Steam에 묻는 일을 모아 둔다. enter.ts가 쓴다.
+ * 7. users.ts: docs/api.md ② 내 정보를 맡는다.
+ * 8. recommendations.ts: docs/api.md ③ 맞춤 추천을 맡는다.
+ * 9. recommend.ts: 추천 점수를 계산하는 SQL을 실행한다. ③ 맞춤 추천과 ⑥ 게임 상세가 함께 쓴다.
+ * 10. wishlist.ts: docs/api.md ④ 위시리스트를 맡는다.
+ * 11. deals.ts: docs/api.md ⑤ 할인 게임 목록을 맡는다.
+ * 12. games.ts: docs/api.md ⑥ 게임 상세를 맡는다.
+ * 13. itad.ts: ITAD에 묻는 일을 모아 둔다. 게임 정보, Lookup, 할인 목록을 받는다.
+ * 14. infoQueue.ts: 게임 정보 대기열이다. 뒤에서 게임 정보를 채운다.
+ * 15. dealRefresh.ts: 할인 갱신이다. 뒤에서 1시간마다 할인을 새로 받는다.
+ * 16. throttle.ts: Steam과 ITAD에 요청을 너무 빨리 보내지 않게 간격을 지킨다.
+ * 17. ask.ts: docs/api.md ⑦ 질문하기를 맡는다. 아직 준비 중이다.
+ */
+import 'dotenv/config'; // .env 파일의 설정을 읽어 둔다. 아래에서 HOST를 읽기 전에 먼저 해야 한다
 import cors from 'cors';
 import express from 'express';
 import { askRouter } from './ask';
@@ -12,42 +40,54 @@ import { recommendationsRouter } from './recommendations';
 import { usersRouter } from './users';
 import { wishlistRouter } from './wishlist';
 
-const app = express();
+const app = express(); // app이 서버 자체다. 아래에서 규칙을 차례로 붙인다
 
-app.use(cors()); // 프론트 개발 서버(다른 주소)에서 불러도 막히지 않게
-app.use(express.json()); // 요청 본문 JSON 읽기
+// 프론트 개발 서버는 이 서버와 포트가 달라서, 브라우저가 기본으로 요청을 막는다. 막지 않게 허락한다
+app.use(cors());
+app.use(express.json()); // 화면이 보낸 JSON 본문을 읽어 req.body에 넣어 준다
 
-// ⓪ 서버가 살아 있는지
+// 서버가 살아 있는지 확인하는 주소다. 브라우저로 열면 {"ok":true}가 보인다.
+// req는 들어온 요청, res는 돌려줄 응답이다. 여기서는 요청 내용이 필요 없어서 이름 앞에 _를 붙였다
 app.get('/health', (_req, res) => {
   res.json({ ok: true });
 });
 
-app.use(enterRouter); // ①
-app.use(usersRouter); // ②
-app.use(recommendationsRouter); // ③
-app.use(wishlistRouter); // ④
-app.use(dealsRouter); // ⑤
-app.use(gamesRouter); // ⑥
-app.use(askRouter); // ⑦ (아직 501)
+app.use(enterRouter); // docs/api.md ① 입장하기를 맡는다
+app.use(usersRouter); // docs/api.md ② 내 정보를 맡는다
+app.use(recommendationsRouter); // docs/api.md ③ 맞춤 추천을 맡는다
+app.use(wishlistRouter); // docs/api.md ④ 위시리스트를 맡는다
+app.use(dealsRouter); // docs/api.md ⑤ 할인 게임 목록을 맡는다
+app.use(gamesRouter); // docs/api.md ⑥ 게임 상세를 맡는다
+app.use(askRouter); // docs/api.md ⑦ 질문하기를 맡는다. 아직 준비 중이라 501로 답한다
 
-// 맨 끝: 없는 주소 → 404 NOT_FOUND, 모든 오류 → {error, message}
+// 위의 어느 주소에도 맞지 않으면 여기까지 내려온다. 그래서 순서가 중요하고, 반드시 맨 끝에 둔다.
+// notFound는 404 NOT_FOUND로 답하고, errorHandler는 모든 오류를 {error, message} 모양으로 바꾼다.
+// 404처럼 응답에 붙는 세 자리 숫자를 HTTP 상태 코드라고 한다.
+// 200은 성공, 400은 요청이 잘못됨, 404는 찾는 것이 없음, 500은 서버 쪽 오류를 뜻한다
 app.use(notFound);
 app.use(errorHandler);
 
-// 받는 주소: 기본은 이 컴퓨터 안에서만(127.0.0.1). 다른 컴퓨터에서 붙어야 할 때만 .env에 HOST=0.0.0.0
-// 모든 주소로 열면 공용 Wi-Fi에서 Windows 방화벽 허용 창이 뜨고, 같은 망의 다른 컴퓨터에도 서버가 보인다
+// 서버가 요청을 받을 주소와 포트를 정한다.
+// 기본은 127.0.0.1이다. 이 컴퓨터 안에서 온 요청만 받는다는 뜻이다.
+// 모든 주소(0.0.0.0)로 열면 공용 Wi-Fi에서 Windows 방화벽 허용 창이 뜨고,
+// 같은 Wi-Fi에 있는 다른 사람도 이 서버에 붙을 수 있다.
+// 그래서 다른 컴퓨터에서 붙어야 할 때만 .env에 HOST=0.0.0.0을 넣는다.
+// process.env는 환경 변수다. .env 파일처럼 코드 밖에서 정해 주는 설정 값이 들어 있다.
+// HOST가 없거나 빈칸이면 127.0.0.1을 쓴다
 const PORT = 3000;
 const HOST = (process.env.HOST ?? '').trim() || '127.0.0.1';
-// 기록에 보여 줄 주소: 127.0.0.1이나 모든 주소로 열었으면 localhost로 열린다
+// 서버 창에 보여 줄 주소다. 127.0.0.1이나 모든 주소로 열었으면 브라우저에서 localhost로 열면 된다.
+// IPv6 주소는 주소창에서 대괄호로 감싸야 해서 [ ]를 붙인다
 const shown = ['127.0.0.1', '0.0.0.0', '::'].includes(HOST) ? 'localhost' : HOST.includes(':') ? `[${HOST}]` : HOST;
 
-// Express 5는 포트를 열지 못해도(예: 이미 다른 서버가 씀, HOST가 이 컴퓨터 주소가 아님) 이 콜백을 오류와 함께 부른다
+// 포트를 연다. 다른 프로그램이 이미 3000번을 쓰고 있거나 HOST가 이 컴퓨터의 주소가 아니면 열지 못한다.
+// Express 5는 그때도 이 함수를 부르면서 err에 까닭을 넣어 준다
 app.listen(PORT, HOST, (err?: Error) => {
   if (err) {
     console.error(`포트 ${PORT}을 열지 못했습니다 (HOST=${HOST}): ${err.message}`);
-    process.exit(1);
+    process.exit(1); // 포트를 못 열면 서버가 일을 할 수 없으므로 바로 끝낸다
   }
   console.log(`백엔드 실행 중: http://${shown}:${PORT}/health (HOST=${HOST})`);
-  startInfoQueue(); // 게임 정보 대기열: 지금 한 번, 그다음 1분마다
-  startDealRefresh(); // 할인 갱신: 1시간마다 (DEAL_REFRESH_MINUTES)
+  startInfoQueue(); // 게임 정보 대기열을 시작한다. 지금 한 번 돌고, 그다음 1분마다 돈다
+  startDealRefresh(); // 할인 갱신을 시작한다. 기본은 1시간마다 돌고, 주기는 DEAL_REFRESH_MINUTES로 바꾼다
 });
