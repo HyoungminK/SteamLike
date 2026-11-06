@@ -1,5 +1,7 @@
 # 스팀조아
 
+> 처음이면 [START_HERE.md](START_HERE.md)부터 보세요.
+
 Steam에서 오래 한 게임으로 취향을 계산해, 지금 할인 중인 게임을 이유와 함께 추천하는 서비스입니다.
 DB 설계 텀프로젝트 (MySQL 8.0 · 확장형 A 웹 서비스 + 확장형 B NL2SQL).
 
@@ -16,7 +18,7 @@ DB 설계 텀프로젝트 (MySQL 8.0 · 확장형 A 웹 서비스 + 확장형 B 
 ## 처음 한 번
 
 1. `git clone https://github.com/<저장소 주인 아이디>/steamjoa.git`
-2. DB를 만들고 테스트한다: `db/README.md` 순서대로 (더미 데이터에서 테스트 56개 PASS)
+2. DB를 만들고 테스트한다: `db/README.md` 순서대로 (더미 데이터에서 테스트 64개 PASS)
 3. 키가 필요한 폴더는 `.env.example`을 `.env`로 복사해서 채운다
 
 ## 작업 규칙
