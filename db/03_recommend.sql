@@ -9,8 +9,15 @@
 -- 매칭 포인트 (100점) = 취향 태그 점수 (최대 80) + 좋아하는 회사 점수 (최대 20)
 -- 우선순위는 순서만 바꾼다. 후보 조건과 매칭 포인트는 어떤 우선순위에서도 같다.
 -- 실행: 아래 SET 줄의 값만 바꿔서 파일 전체를 실행
-SET @uid = 1, @cc = 'KR', @min_score = 80, @min_reviews = 500, @min_match = 50, @priority = 'MATCH';
-
+/*
+SET @uid = 1, @cc = 'KR', @min_score = 80, @min_reviews = 500, @min_match = 30, @priority = 'MATCH';
+*/
+SET @uid = 1,
+    @cc = 'KR',
+    @min_score = 80,
+    @min_reviews = 500,
+    @min_match = 0,
+    @priority = 'MATCH';
 WITH
 -- ① 내 게임마다 무게: 총 플레이시간과 최근 2주 플레이시간을 로그로 완만하게 더함
 mine AS (
@@ -35,6 +42,8 @@ tag_rank AS (
   GROUP BY gt.tag_id
 ),
 taste AS (SELECT tag_id, s, rk FROM tag_rank WHERE rk <= 5),
+
+
 -- ④ 좋아하는 회사 Top 3: 회사별 내 게임 무게의 합 (개발과 배급을 함께 한 게임은 한 번만 셈)
 company_rank AS (
   SELECT company_id, SUM(w) AS c,
@@ -57,6 +66,7 @@ cand AS (
                     WHERE o.user_id = @uid AND o.steam_app_id = g.steam_app_id)
 ),
 -- ⑥ 취향 태그 점수 (최대 80): 후보가 가진 내 취향 태그 점수의 합 / Top 5 점수의 합
+
 tag_pt AS (
   SELECT c.steam_app_id, 80 * SUM(t.s) / (SELECT SUM(s) FROM taste) AS pt, COUNT(*) AS hits
   FROM cand c
@@ -64,6 +74,7 @@ tag_pt AS (
   JOIN taste t     ON t.tag_id = gt.tag_id
   GROUP BY c.steam_app_id
 ),
+
 -- ⑦ 좋아하는 회사 점수 (최대 20): 개발사가 겹치면 20, 배급사만 겹치면 10
 company_pt AS (
   SELECT c.steam_app_id, MAX(IF(gc.role = 'DEVELOPER', 20, 10)) AS pt
@@ -144,3 +155,5 @@ SELECT r.title, r.match_point, r.tag_pt, r.company_pt, r.tag_hits,
   r.discount_rate AS cut, r.sale_price, r.sale_price <= r.store_low_price AS lowest, r.expires_at
 FROM rec r
 ORDER BY r.sort_key DESC, r.match_point DESC, r.rot;
+
+
