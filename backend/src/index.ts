@@ -21,11 +21,12 @@
  * 11. wishlist.ts: docs/api.md ④ 위시리스트를 맡는다.
  * 12. deals.ts: docs/api.md ⑤ 할인 게임 목록을 맡는다.
  * 13. games.ts: docs/api.md ⑥ 게임 상세를 맡는다.
- * 14. itad.ts: ITAD에 묻는 일을 모아 둔다. 게임 정보, Lookup, 할인 목록을 받는다.
- * 15. infoQueue.ts: 게임 정보 대기열이다. 뒤에서 게임 정보를 채운다.
- * 16. dealRefresh.ts: 할인 갱신이다. 뒤에서 1시간마다 할인을 새로 받는다.
- * 17. throttle.ts: Steam과 ITAD에 요청을 너무 빨리 보내지 않게 간격을 지킨다.
- * 18. ask.ts: docs/api.md ⑦ 질문하기를 맡는다. 아직 준비 중이다.
+ * 14. search.ts: docs/api.md ⑧ 게임 검색을 맡는다. DB에서 찾고, 없으면 ITAD에서 제목으로 찾는다.
+ * 15. itad.ts: ITAD에 묻는 일을 모아 둔다. 게임 정보, Lookup, 할인 목록, 제목 검색을 받는다.
+ * 16. infoQueue.ts: 게임 정보 대기열이다. 뒤에서 게임 정보를 채운다.
+ * 17. dealRefresh.ts: 할인 갱신이다. 뒤에서 1시간마다 할인을 새로 받는다.
+ * 18. throttle.ts: Steam과 ITAD에 요청을 너무 빨리 보내지 않게 간격을 지킨다.
+ * 19. ask.ts: docs/api.md ⑦ 질문하기를 맡는다. 아직 준비 중이다.
  */
 import 'dotenv/config'; // .env 파일의 설정을 읽어 둔다. 아래에서 HOST를 읽기 전에 먼저 해야 한다
 import cors from 'cors';
@@ -39,6 +40,7 @@ import { gamesRouter } from './games';
 import { startInfoQueue } from './infoQueue';
 import { recommendationsRouter } from './recommendations';
 import { refreshRouter } from './refresh';
+import { searchRouter } from './search';
 import { usersRouter } from './users';
 import { wishlistRouter } from './wishlist';
 
@@ -61,6 +63,8 @@ app.use(recommendationsRouter); // docs/api.md ③ 맞춤 추천을 맡는다
 app.use(wishlistRouter); // docs/api.md ④ 위시리스트를 맡는다
 app.use(dealsRouter); // docs/api.md ⑤ 할인 게임 목록을 맡는다
 app.use(gamesRouter); // docs/api.md ⑥ 게임 상세를 맡는다
+// docs/api.md ⑧ 게임 검색을 맡는다. 주소가 GET /games 하나라서 ⑥의 GET /games/{appId}와 겹치지 않는다
+app.use(searchRouter);
 app.use(askRouter); // docs/api.md ⑦ 질문하기를 맡는다. 아직 준비 중이라 501로 답한다
 
 // 위의 어느 주소에도 맞지 않으면 여기까지 내려온다. 그래서 순서가 중요하고, 반드시 맨 끝에 둔다.

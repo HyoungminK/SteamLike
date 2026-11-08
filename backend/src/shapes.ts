@@ -6,10 +6,13 @@
  * 1. 여러 API가 함께 쓰는 기준을 한곳에 둔다. 할인을 볼 나라와 "검증된 게임"의 기준이다.
  * 2. 주소나 쿼리로 들어온 사용자 번호와 Steam 앱 번호가 숫자인지 검사한다.
  * 3. DB에서 읽은 줄을 명세서의 review 묶음과 deal 묶음 모양으로 바꾼다.
+ * 4. 할인 목록(⑤)과 게임 검색(⑧)이 함께 쓰는 규칙을 둔다. 검색어 검사, 쪽 나누기, 게임 항목 모양이다.
+ * 5. 한 쪽에 나온 게임들의 태그와, 그 사용자가 가졌는지를 쿼리 한 번씩으로 읽는다.
  *
  * 기준과 모양은 docs/api.md의 "모든 API에 공통인 약속"을 따른다.
  */
 import type { RowDataPacket } from 'mysql2/promise';
+import { db } from './db';
 import { ApiError } from './errors';
 
 /** 할인은 한국(KR) Steam 할인만 다룬다. */
@@ -21,6 +24,13 @@ export const COUNTRY = 'KR';
  */
 export const MIN_SCORE = 80;
 export const MIN_REVIEWS = 500;
+
+/**
+ * 평가(review 묶음)가 검증된 게임의 기준을 넘는지 알려 준다. 평가를 모르면 false다.
+ * 게임 검색(⑧)의 verified 칸이 쓴다. ⑥ 게임 상세의 verified와 같은 규칙이다
+ */
+export const isVerified = (review: { score: number; count: number } | null) =>
+  review !== null && review.score >= MIN_SCORE && review.count >= MIN_REVIEWS;
 
 // 정규식은 글자의 모양을 검사하는 식이다.
 // /^\d+$/는 "처음부터 끝까지 숫자만"이라는 뜻이다. 그래서 "12a", "-1", "1.5", 빈 글자는 통과하지 못한다
@@ -72,5 +82,110 @@ export function toDeal(r: RowDataPacket) {
     isLowest: r.is_lowest === 1, // 역대 최저가를 모르면 비교 결과가 비어 있어서 false가 된다
     expiresAt: r.expires_at,
     dealUrl: r.deal_url,
+  };
+}
+
+// ---- 할인 목록(⑤)과 게임 검색(⑧)이 함께 쓰는 규칙
+
+/**
+ * 검색 칸에 넣은 글자(q)를 검사하고, 앞뒤 공백을 뗀 검색어를 돌려준다.
+ * 1자에서 100자까지 받는다. 한글 한 자도 한 글자로 센다.
+ * 없거나, 비었거나, 공백뿐이거나, 100자를 넘으면 400 BAD_SEARCH로 답한다.
+ * 대소문자와 악센트는 가리지 않는다. DB의 글자 비교 규칙(utf8mb4_0900_ai_ci)이 그렇게 비교한다
+ */
+export function parseSearch(value: unknown): string {
+  const search = typeof value === 'string' ? value.trim() : '';
+  if (search === '' || [...search].length > 100) {
+    throw new ApiError(400, 'BAD_SEARCH', 'q는 앞뒤 공백을 뺀 1~100자여야 합니다.');
+  }
+  return search;
+}
+
+// LIKE 검색에서 %는 "아무 글자 여러 개", _는 "아무 글자 하나"라는 특별한 뜻이 있다.
+// 사용자가 "100%"를 검색하면 % 글자 그대로 찾아야 하므로, 특별한 글자 앞에 !를 붙여 보통 글자로 만든다.
+// 그래서 이 모양을 쓰는 쿼리는 꼭 LIKE ? ESCAPE '!'로 써야 한다.
+// 표시 글자로 기본값인 역슬래시 대신 !를 고른 덕분에, 사용자가 넣은 역슬래시도 보통 글자로 찾는다.
+// 정규식 /[!%_]/g는 !, %, _ 를 모두 찾는다
+const escapeLike = (s: string) => s.replace(/[!%_]/g, '!$&');
+/** 제목 어디에든 검색어가 들어간 것을 찾는 LIKE 모양이다. LIKE ? ESCAPE '!'와 함께 쓴다. */
+export const likeContains = (search: string) => `%${escapeLike(search)}%`;
+/** 제목이 검색어로 시작하는 것을 찾는 LIKE 모양이다. LIKE ? ESCAPE '!'와 함께 쓴다. */
+export const likeStartsWith = (search: string) => `${escapeLike(search)}%`;
+
+/**
+ * 한 쪽에 몇 개를 줄지(limit)와 앞에서 몇 개를 건너뛸지(offset)를 정한다. 오류로 막지 않고 고쳐서 쓴다.
+ * - limit: 보내지 않았거나 숫자가 아니거나 0이면 20개이고, 100을 넘으면 100개로 줄인다
+ * - offset: 숫자가 아니면 0이다. 한 쪽이 20개일 때 2쪽을 보려면 offset=20을 보낸다
+ */
+export function parsePage(q: Record<string, unknown>): { limit: number; offset: number } {
+  let limit = typeof q.limit === 'string' && INTEGER.test(q.limit) ? Number(q.limit) : 20;
+  if (limit < 1) limit = 20;
+  if (limit > 100) limit = 100;
+  const offset = typeof q.offset === 'string' && INTEGER.test(q.offset) ? Number(q.offset) : 0;
+  return { limit, offset };
+}
+
+/** Steam 상점의 게임 페이지 주소다. 화면의 "Steam에서 보기" 버튼이 이 주소를 연다. */
+export const storeUrlOf = (appId: number) => `https://store.steampowered.com/app/${appId}/`;
+
+/**
+ * 한 쪽에 나온 게임들의 태그를 쿼리 한 번으로 모두 읽는다. 게임마다 따로 읽으면 게임 수만큼 DB에 물어야 한다.
+ * Map은 열쇠로 값을 바로 찾는 상자다. Steam 앱 번호마다 태그 목록을 가나다 순으로 담는다
+ */
+export async function tagsByApp(appIds: number[]): Promise<Map<number, string[]>> {
+  const tags = new Map<number, string[]>();
+  if (appIds.length === 0) return tags;
+  // IN (?) 자리에는 목록이 통째로 들어간다
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT gt.steam_app_id, t.tag_name
+       FROM game_tag gt JOIN tag t ON t.tag_id = gt.tag_id
+      WHERE gt.steam_app_id IN (?)
+      ORDER BY t.tag_name`,
+    [appIds],
+  );
+  for (const t of rows) {
+    const list = tags.get(t.steam_app_id) ?? [];
+    list.push(t.tag_name);
+    tags.set(t.steam_app_id, list);
+  }
+  return tags;
+}
+
+/**
+ * 한 쪽에 나온 게임 중 이 사용자가 가진 게임을 쿼리 한 번으로 찾는다.
+ * 화면이 목록에 "보유" 배지를 붙일 때 쓴다. 게임마다 따로 물으면 게임 수만큼 DB에 물어야 한다.
+ * - userId가 null(보내지 않음)이면 null을 돌려준다. 그러면 항목의 owned도 null이다
+ * - 없는 사용자면 가진 게임이 없으므로 빈 Set이 된다. 그러면 모두 false다. ⑥ 게임 상세와 같은 규칙이다
+ * Set은 같은 값을 한 번만 담는 상자다. 들어 있는지를 바로 확인할 수 있다
+ */
+export async function ownedAmong(userId: number | null, appIds: number[]): Promise<Set<number> | null> {
+  if (userId === null) return null;
+  if (appIds.length === 0) return new Set();
+  const [rows] = await db.query<RowDataPacket[]>(
+    'SELECT steam_app_id FROM owned_game WHERE user_id = ? AND steam_app_id IN (?)',
+    [userId, appIds],
+  );
+  return new Set(rows.map((r) => r.steam_app_id as number));
+}
+
+/** ownedAmong의 결과로 항목 하나의 owned 값을 정한다. Steam 앱 번호를 모르는 상품은 가질 수 없으므로 false다. */
+export const ownedFlag = (owned: Set<number> | null, appId: number | null) =>
+  owned === null ? null : appId !== null && owned.has(appId);
+
+/**
+ * DB의 게임 한 줄을 할인 목록(⑤)과 게임 검색(⑧)의 게임 항목 모양으로 바꾼다.
+ * 줄에는 steam_app_id, itad_game_id, title, type, banner_url, 평가 칸, 할인 칸(DEAL_COLUMNS)이 있어야 한다.
+ * tags는 tagsByApp으로 미리 읽어 둔 태그다. 태그가 없으면 빈 목록이다
+ */
+export function toGameItem(r: RowDataPacket, tags: Map<number, string[]>) {
+  return {
+    appId: r.steam_app_id as number | null, // 할인 목록에서 all=true면 game 표에 없는 상품이라 비어 있을 수 있다
+    itadId: r.itad_game_id as string | null,
+    title: r.title as string,
+    type: r.type as string | null,
+    bannerUrl: r.banner_url as string | null,
+    review: toReview(r),
+    tags: (r.steam_app_id !== null && tags.get(r.steam_app_id)) || [],
+    deal: toDeal(r), // 할인 중이 아니면 null이다. 할인 목록에서는 늘 있다
   };
 }

@@ -4,6 +4,8 @@ Node.js + TypeScript API 서버 (담당: 백엔드)
 
 - 추천: 같은 DB 연결에서 `SET @uid = ?, @cc = ?, @min_score = ?, @min_reviews = ?, @min_match = ?, @priority = ?, @app = ?, @page = ?`를 먼저 실행하고, `db/03_recommend.sql`의 `WITH`부터 끝까지를 실행한다 (`src/recommend.ts`)
 - 동기화: ① 입장할 때 Steam GetOwnedGames·GetWishlist로 보유 게임·위시리스트를 바꾼다 (`db/collect.mjs`와 같은 순서와 요청 간격)
+- 할인 목록 보유 표시: ⑤ `GET /deals?userId=`면 항목마다 `owned`. 한 쪽의 게임을 쿼리 한 번으로 본다 (`src/shapes.ts`의 `ownedAmong`)
+- 게임 검색: ⑧ `GET /games?q=`는 `game`에서 제목으로 찾고(할인 여부 상관없음, 기본은 종류가 game이거나 모르는 게임 전체, 리뷰 기준은 보지 않고 `verified`로 알림), 0개이거나 `source=itad`("더 찾기")면 ITAD 제목 검색 → Steam 앱 번호 Lookup(종류가 game이고 Steam 앱 번호가 있는 것만, 최대 20개). 검색은 DB에 쓰지 않고, ITAD 결과는 검색어별로 10분 서버 메모리에 기억한다 (`src/search.ts`)
 - 새로고침: ①-1 `POST /users/{userId}/refresh`는 ①과 같은 불러오기(`syncLibrary`)를 5분 규칙 없이 한다. 같은 사용자는 10초에 한 번(서버 메모리), 이미 진행 중인 불러오기(① 포함)는 Steam에 다시 묻지 않고 함께 기다리며, 끝나면 게임 정보 대기열을 깨운다 (`src/refresh.ts`)
 - 주기 작업 (서버가 켜져 있는 동안, ITAD 키가 없으면 하지 않음. ITAD 요청은 모두 같은 320ms 간격)
   - 게임 정보 대기열 (`src/infoQueue.ts`): `itad_checked_at`이 빈 게임의 태그·회사·리뷰를 보유 플레이시간이 긴 순으로 ITAD에서 받고, 그다음 받은 지 7일(`INFO_DAYS`, ⑥ 상세 화면과 같은 값)이 넘은 보유 게임(플레이시간이 긴 순)과 위시리스트 게임을 다시 받는다. 다시 받을 때는 ITAD 번호도 Lookup으로 다시 확인한다. 서버를 켤 때 한 번, 그다음 1분마다, ① 입장 뒤 바로

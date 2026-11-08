@@ -6,7 +6,8 @@
  * 1. Lookup: Steam 앱 번호로 그 게임의 ITAD 게임 ID를 찾는다.
  * 2. 게임 정보 받기: 이름, 종류, 출시일, 배너, 평가, 태그, 개발사와 배급사를 받아 DB에 저장한다.
  * 3. 할인 목록을 한 쪽씩 받는다. 할인 갱신(dealRefresh.ts)이 쓴다.
- * 4. 모든 ITAD 요청 사이에 0.32초 간격을 둔다.
+ * 4. 게임 검색(search.ts)을 위해 제목으로 게임을 찾고, ITAD 게임 ID로 Steam 앱 번호를 찾는다.
+ * 5. 모든 ITAD 요청 사이에 0.32초 간격을 둔다.
  *
  * 게임 정보 받기는 게임 정보 대기열(infoQueue.ts)과 docs/api.md ⑥ 게임 상세가 함께 쓴다.
  */
@@ -67,7 +68,7 @@ async function itadFetch(path: string, body?: unknown): Promise<Response | null>
 // - found: 찾았다. value에 받은 값이 있다
 // - missing: ITAD가 그런 게임이 없다고 했다
 // - failed: 일시적으로 실패했다. 답이 없거나, 429나 서버 오류처럼 200이 아닌 답이었다. why에 까닭이 있다
-type Got<T> = { kind: 'found'; value: T } | { kind: 'missing' } | { kind: 'failed'; why: string };
+export type Got<T> = { kind: 'found'; value: T } | { kind: 'missing' } | { kind: 'failed'; why: string };
 const MISSING = { kind: 'missing' } as const;
 const failed = (why: string) => ({ kind: 'failed', why }) as const;
 
@@ -126,6 +127,57 @@ async function lookupOne(appId: number): Promise<Got<string>> {
   const itadId = got.value.get(appId);
   if (itadId === undefined) return failed('알 수 없는 응답');
   return itadId === null ? MISSING : { kind: 'found', value: itadId };
+}
+
+// ---- 게임 검색 (docs/api.md ⑧). 화면의 검색 창에서 찾는 게임이 우리 DB에 없을 때 search.ts가 쓴다
+
+/**
+ * ITAD에서 제목으로 게임을 찾는다. results는 받을 개수(1~100)다.
+ * ITAD는 [{ id, slug, title, type, mature, assets }, ...] 모양의 목록으로 답한다.
+ * type은 "game", "dlc", "package" 또는 null이다. assets에는 배너 그림 주소들이 있다.
+ * 받은 것을 그대로 돌려주고, 고르는 일은 부르는 쪽(search.ts)이 한다. 여기서는 DB에 아무것도 쓰지 않는다
+ */
+export async function searchTitles(title: string, results: number): Promise<Got<any[]>> {
+  const res = await itadFetch(`/games/search/v1?${new URLSearchParams({ title, results: String(results) })}`);
+  if (res === null) return failed('응답 없음');
+  if (res.status !== 200) return failed(`응답 ${res.status}`);
+  let body: any;
+  try {
+    body = await res.json();
+  } catch {
+    return failed('알 수 없는 응답');
+  }
+  return Array.isArray(body) ? { kind: 'found', value: body } : failed('알 수 없는 응답');
+}
+
+/**
+ * ITAD 게임 ID들의 Steam 앱 번호를 한 번에 찾는다. 위 Lookup의 반대 방향이다.
+ * ITAD는 {"ITAD 게임 ID": ["app/620", "sub/7877"] 또는 null} 모양으로 답한다.
+ * app/는 Steam 앱, sub/는 묶음 판매, bundle/은 꾸러미라서 app/만 골라 숫자로 바꾼다.
+ * 결과는 ITAD 게임 ID마다 Steam 앱 번호 목록이다. Steam에서 팔지 않는 게임은 빈 목록이다
+ */
+export async function lookupSteamApps(itadIds: string[]): Promise<Got<Map<string, number[]>>> {
+  const res = await itadFetch(`/lookup/shop/${STEAM_SHOP_ID}/id/v1`, itadIds);
+  if (res === null) return failed('응답 없음');
+  if (res.status !== 200) return failed(`응답 ${res.status}`);
+  let body: any;
+  try {
+    body = await res.json();
+  } catch {
+    return failed('알 수 없는 응답');
+  }
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return failed('알 수 없는 응답');
+  const apps = new Map<string, number[]>();
+  for (const itadId of itadIds) {
+    const list: unknown = body[itadId];
+    const numbers = (Array.isArray(list) ? list : [])
+      .map((s) => (typeof s === 'string' ? /^app\/(\d+)$/.exec(s) : null)) // 정규식으로 "app/숫자"만 고른다
+      .filter((m): m is RegExpExecArray => m !== null)
+      .map((m) => Number(m[1]))
+      .filter((n) => n > 0 && n <= 4294967295); // DB의 Steam 앱 번호 칸(INT UNSIGNED)에 들어갈 수 있는 값만
+    apps.set(itadId, numbers);
+  }
+  return { kind: 'found', value: apps };
 }
 
 // ---- 할인 목록

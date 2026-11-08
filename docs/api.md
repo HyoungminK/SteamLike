@@ -95,7 +95,7 @@
 
 ## 한눈에 보기
 
-API는 모두 9개이고, 그중 화면이 지금 쓰는 것은 ①~⑥과 ①-1, 7개다.
+API는 모두 10개이고, 그중 화면이 지금 쓰는 것은 ①~⑥과 ①-1, ⑧, 8개다.
 
 | 번호 | 하는 일 | 방식 | 주소 | 쓰는 화면 |
 | --- | --- | --- | --- | --- |
@@ -108,12 +108,13 @@ API는 모두 9개이고, 그중 화면이 지금 쓰는 것은 ①~⑥과 ①-1
 | ⑤ | 할인 게임 목록 | GET | `/deals` | 할인 화면 |
 | ⑥ | 게임 상세 | GET | `/games/{appId}` | 게임을 눌렀을 때 |
 | ⑦ | 질문하기 (나중에) | POST | `/users/{userId}/ask` | 아직 없음 |
+| ⑧ | 게임 검색 (더 찾기는 `&source=itad`) | GET | `/games?q=검색어` | 검색 창 |
 
 ⓪은 응답이 `{"ok": true}` 하나뿐이라 따로 절을 두지 않는다. 서버를 켜면 브라우저에서 `http://localhost:3000/health`를 열어 이 글자가 나오는지부터 본다.
 
 (그림: 스팀조아 화면 흐름 · 입장 후 화면 5개 — 원본 문서에서 볼 수 있음)
 
-입장(①)에서 받은 `userId`를 브라우저에 저장해 두고, ①-1 새로고침과 ②~⑤ 화면을 부를 때 주소에 넣는다. 추천·위시리스트·할인 목록에서 게임을 누르면 ⑥ 상세로 간다.
+입장(①)에서 받은 `userId`를 브라우저에 저장해 두고, ①-1 새로고침과 ②~⑤ 화면을 부를 때 주소에 넣는다. 추천·위시리스트·할인 목록·검색(⑧)에서 게임을 누르면 ⑥ 상세로 간다.
 
 ## ① 입장하기: `POST /enter`
 
@@ -451,6 +452,7 @@ curl -X POST http://localhost:3000/users/1/refresh
 | `maxPrice` | 할인가가 이 값(원) 이하인 게임만 | 없음 | `20000` |
 | `minDiscount` | 할인율이 이 값(%) 이상인 게임만, 0~100 | 없음 | `50` |
 | `excludeOwnedBy` | 이 사용자(`userId`)가 가진 게임은 뺀다 | 없음 | `1` |
+| `userId` | 이 사용자가 가진 게임인지 항목마다 `owned`로 알려 준다. `excludeOwnedBy`와 같이 보내도 된다 | 없음 | `1` |
 | `all` | `true`면 검증 기준을 거치지 않고, DB 게임 목록에 없는 할인 상품(DLC·묶음 등)까지 전부 | `false` | `true` |
 
 `sort` 값은 표에 적힌 소문자 그대로 보낸다. 순서가 같은 게임끼리는 `discount`는 싼 순, `price`는 할인율 높은 순, `rating`은 리뷰 많은 순으로 놓고, 마지막으로 ITAD 번호 순으로 놓는다. 그래서 페이지를 넘겨도 순서가 흔들리지 않는다.
@@ -476,7 +478,8 @@ curl -X POST http://localhost:3000/users/1/refresh
       "bannerUrl": null,
       "review": {"score": 88, "count": 653},
       "tags": ["Action", "Card Game", "Casual", "Deckbuilding", "Difficult", "Indie", "Pixel Graphics", "Replay Value", "Roguelike", "Singleplayer"],
-      "deal": {"regularPrice": 16500, "salePrice": 1650, "discountRate": 90, "isLowest": false, "expiresAt": "2026-11-05T17:06:34.000Z", "dealUrl": "https://example.com/deals/kr/0190f59e-cda8-7bc0-a056-0000b8ab03a8"}
+      "deal": {"regularPrice": 16500, "salePrice": 1650, "discountRate": 90, "isLowest": false, "expiresAt": "2026-11-05T17:06:34.000Z", "dealUrl": "https://example.com/deals/kr/0190f59e-cda8-7bc0-a056-0000b8ab03a8"},
+      "owned": null
     }
   ]
 }
@@ -493,6 +496,7 @@ curl -X POST http://localhost:3000/users/1/refresh
 | `review` | 공통 `review`. 없으면 `null` |
 | `tags` | 태그 이름 목록(가나다 순). 없으면 `[]` |
 | `deal` | 공통 `deal`. 이 목록에서는 항상 있다 |
+| `owned` | `userId`를 보냈으면 그 사용자가 가진 게임이면 `true`, 아니면 `false`. 없는 사용자면 모두 `false`. `userId`를 안 보냈으면 `null` (⑥ 게임 상세와 같은 규칙) |
 
 **안 될 때**
 
@@ -502,7 +506,9 @@ curl -X POST http://localhost:3000/users/1/refresh
 | 400 | `BAD_SEARCH` | `q`가 비었거나 공백뿐이거나, 앞뒤 공백을 뗀 뒤 100자를 넘음 |
 | 400 | `BAD_MAX_PRICE` | `maxPrice`가 숫자가 아님 |
 | 400 | `BAD_MIN_DISCOUNT` | `minDiscount`가 0~100 숫자가 아님 |
-| 400 | `BAD_USER_ID` | `excludeOwnedBy`가 숫자가 아님 |
+| 400 | `BAD_USER_ID` | `excludeOwnedBy`나 `userId`가 숫자가 아님 |
+
+**화면 팁**: 입장한 사용자라면 `userId`를 같이 보내고, `owned`가 `true`인 게임에 "보유" 배지를 단다. 가진 게임을 아예 빼고 싶으면 `excludeOwnedBy`를 쓴다.
 
 **직접 해보기**: 브라우저 주소창에 아래를 넣는다. 더미 DB에서는 Strategy 태그, 2만 원 이하, 50% 이상 할인, 1번 사용자가 안 가진 게임이 싼 순으로 나오고 `total`은 6이다.
 
@@ -510,9 +516,15 @@ curl -X POST http://localhost:3000/users/1/refresh
 http://localhost:3000/deals?tag=Strategy&maxPrice=20000&minDiscount=50&excludeOwnedBy=1&sort=price
 ```
 
+보유 표시를 보려면 아래를 넣는다. 더미 DB에서는 이름에 Dominion이 들어간 할인 게임 2개가 나오고, 1번 사용자가 가진 Iron Crown: Dominion만 `owned`가 `true`다.
+
+```
+http://localhost:3000/deals?q=dominion&userId=1
+```
+
 ## ⑥ 게임 상세: `GET /games/{appId}`
 
-게임 하나의 자세한 정보(출시일, 태그, 개발사, 할인)를 준다. 추천·할인·위시리스트에서 게임을 누르면 부른다. `userId`를 같이 보내면 그 사용자가 이 게임을 가졌는지, 위시리스트에 담았는지, 그 사용자의 취향과 얼마나 맞는지(매칭 포인트)도 알려준다.
+게임 하나의 자세한 정보(출시일, 태그, 개발사, 할인)를 준다. 추천·할인·위시리스트·검색에서 게임을 누르면 부른다. `userId`를 같이 보내면 그 사용자가 이 게임을 가졌는지, 위시리스트에 담았는지, 그 사용자의 취향과 얼마나 맞는지(매칭 포인트)도 알려준다.
 
 **보낼 것**
 
@@ -634,19 +646,161 @@ http://localhost:3000/deals?tag=Strategy&maxPrice=20000&minDiscount=50&excludeOw
 | 504 | `QUERY_TIMEOUT` | 실행이 3초를 넘김 |
 | 502 | `LLM_ERROR` | AI 서비스가 대답하지 않음 |
 
+## ⑧ 게임 검색: `GET /games?q=검색어`
+
+게임 이름으로 찾는다. ⑤ 할인 목록의 `q`는 지금 할인 중인 게임 안에서만 찾지만, 이 API는 할인 여부와 상관없이 찾는다. 먼저 우리 DB의 게임 목록(`game`)에서 찾고(`source: "db"`), 하나도 없으면 ITAD에서 제목으로 찾는다(`source: "itad"`). `source=itad`를 보내면 DB에서 찾지 않고 바로 ITAD에서 찾는다(화면의 "더 찾기").
+
+리뷰 기준(검증된 게임)은 보지 않는다. 그 기준은 ③ 맞춤 추천 후보를 고르는 기준이다. 리뷰가 적은 게임도 검색에는 나오고, 기준을 넘었는지는 항목의 `verified`로 알려 준다.
+
+검색은 찾아서 보여 주기만 하고 DB에 아무것도 저장하지 않는다. 결과를 눌러 ⑥ 게임 상세를 열면, 그때 ⑥이 DB에 없는 게임을 ITAD에서 받아 넣고, 받은 지 7일이 넘은 정보는 다시 받는다. 그래서 DB의 정보가 7일이 넘었어도 검색에서는 다시 받지 않는다.
+
+**보낼 것** (모두 쿼리. `q`만 꼭 보낸다)
+
+| 쿼리 | 뜻 | 기본값 | 예 |
+| --- | --- | --- | --- |
+| `q` | 찾을 이름. 대소문자를 가리지 않고, `%`·`_`도 글자 그대로 찾는다. 앞뒤 공백을 뗀 뒤 1~100자 (⑤의 `q`와 같은 규칙) | 없음 (꼭) | `portal` |
+| `limit` | 한 번에 받을 개수, 1~100 (⑤와 같은 규칙) | `20` | `10` |
+| `offset` | 앞에서 건너뛸 개수 (⑤와 같은 규칙) | `0` | `20` |
+| `all` | `true`면 DLC 등까지 `game` 표 전체에서 찾는다. 기본은 종류가 `game`이거나 모르는 게임 전체이고, 리뷰 기준은 보지 않는다. `source=itad`일 때는 쓰지 않는다 | `false` | `true` |
+| `source` | `itad`면 DB에서 찾지 않고 바로 ITAD에서 찾는다. `itad`만 받는다 | 없음 | `itad` |
+| `userId` | 보내면 항목마다 그 사용자가 가진 게임인지 `owned`로 알려 준다 | 없음 | `1` |
+
+**순서**: DB에서 찾은 결과는 제목이 검색어로 시작하는 게임이 먼저, 그다음 리뷰가 많은 순, 마지막으로 Steam 게임 번호 순이다. ITAD에서 찾은 결과는 ITAD가 준 순서(이름이 가까운 순) 그대로다.
+
+**받는 것** (200). 모양은 `{ total, source, items }`이고, `source`에 따라 항목 모양이 다르다.
+
+DB에서 찾았을 때(`source: "db"`). 항목은 ⑤ 할인 목록과 같은 게임 정보에 `verified`, `storeUrl`, `owned`가 붙는다. 할인 중이 아니면 `deal`이 `null`이다. 아래는 더미 DB에서 `/games?q=gambit&userId=1`의 결과다. Rune Gambit은 리뷰가 312개뿐이라 `verified: false`지만 검색에는 나온다.
+
+```json
+{
+  "total": 2,
+  "source": "db",
+  "items": [
+    {
+      "appId": 9000340,
+      "itadId": "019085ad-d7b1-7b53-b225-0000035e2982",
+      "title": "Gambit Spire",
+      "type": "game",
+      "bannerUrl": null,
+      "review": {"score": 85, "count": 3897},
+      "tags": ["Deckbuilding", "Fantasy", "Indie", "Replay Value", "Roguelike", "Turn-Based Tactics"],
+      "deal": {"regularPrice": 27000, "salePrice": 21600, "discountRate": 20, "isLowest": false, "expiresAt": null, "dealUrl": "https://example.com/deals/kr/019085ad-d7b1-7b53-b225-0000035e2982"},
+      "verified": true,
+      "storeUrl": "https://store.steampowered.com/app/9000340/",
+      "owned": false
+    },
+    {
+      "appId": 9000370,
+      "itadId": "0190fe5f-f6a2-743e-811e-0000de049695",
+      "title": "Rune Gambit",
+      "type": "game",
+      "bannerUrl": null,
+      "review": {"score": 91, "count": 312},
+      "tags": ["Action", "Card Game", "Indie", "Replay Value", "Roguelike", "Turn-Based Tactics"],
+      "deal": {"regularPrice": 43000, "salePrice": 25800, "discountRate": 40, "isLowest": false, "expiresAt": "2026-11-11T08:26:19.000Z", "dealUrl": "https://example.com/deals/kr/0190fe5f-f6a2-743e-811e-0000de049695"},
+      "verified": false,
+      "storeUrl": "https://store.steampowered.com/app/9000370/",
+      "owned": false
+    }
+  ]
+}
+```
+
+DB에 하나도 없거나 `source=itad`를 보냈을 때(`source: "itad"`). 아래는 Portal(400)을 ⑥으로 열어 DB에 들어간 뒤 "더 찾기"로 부른 `/games?q=portal&source=itad&userId=1&limit=2`의 결과다. ITAD가 준 8개 중 종류가 비어 있는 사운드트랙 3개를 빼서 5개이고, 그중 앞의 2개다. 이미 DB에 있는 Portal은 `inDb: true`다. Portal 2는 ITAD가 Steam 앱 번호 659와 620을 함께 주는데, DB에 둘 다 없어서 작은 번호 620을 썼다.
+
+```json
+{
+  "total": 5,
+  "source": "itad",
+  "items": [
+    {
+      "appId": 620,
+      "title": "Portal 2",
+      "bannerUrl": "https://assets.isthereanydeal.com/018d937f-21e1-728e-86d7-9acb3c59f2bb/banner400.jpg",
+      "inDb": false,
+      "storeUrl": "https://store.steampowered.com/app/620/",
+      "owned": false
+    },
+    {
+      "appId": 400,
+      "title": "Portal",
+      "bannerUrl": "https://assets.isthereanydeal.com/018d937f-1749-73f8-bf5a-8e0aa3cdd9ff/banner400.jpg",
+      "inDb": true,
+      "storeUrl": "https://store.steampowered.com/app/400/",
+      "owned": false
+    }
+  ]
+}
+```
+
+| 칸 | 뜻 |
+| --- | --- |
+| `total` | 찾은 전체 개수. ITAD에서 찾았을 때는 최대 20 |
+| `source` | `"db"`: 우리 DB에서 찾음. `"itad"`: DB에 없었거나 `source=itad`를 보내서 ITAD에서 찾음 |
+| `items` (db) | ⑤ 할인 목록 항목과 같은 칸(`appId`, `itadId`, `title`, `type`, `bannerUrl`, `review`, `tags`, `deal`)에 `verified`, `storeUrl`, `owned` |
+| `items` (itad) | `appId`, `title`, `bannerUrl`(ITAD 검색 결과에 그림이 있으면), `inDb`, `storeUrl`, `owned`. 가격·태그·평가는 없다 (상세를 열면 나온다) |
+| `verified` | 리뷰 긍정 80% 이상이고 리뷰가 500개 이상이면 `true` (⑥ 게임 상세의 `verified`와 같은 규칙). `false`인 게임은 ③ 맞춤 추천에 나오지 않는다 |
+| `storeUrl` | Steam 상점 페이지 주소. 항상 있다 |
+| `inDb` | 우리 게임 목록(`game`)에 이미 있는 게임이면 `true`. `source=itad`로 찾으면 화면에 이미 나온 DB 결과가 여기서 `inDb: true`로 다시 나올 수 있다 |
+| `owned` | ⑤와 같은 규칙. `userId`를 안 보냈으면 `null`, 없는 사용자면 `false` |
+
+**서버가 하는 일** (백엔드용)
+
+1. `q`, `limit`, `offset`은 ⑤와 같은 함수로 검사한다(`shapes.ts`). `source`는 `itad`만 받는다.
+2. `source=itad`면 DB에서 찾지 않고 아래 5로 바로 간다.
+3. `game`에서 제목으로 찾는다. 기본은 `type`이 `game`이거나 `NULL`인 게임 전체이고, 리뷰 기준은 보지 않는다. `all=true`면 `game` 표 전체다. 할인 표는 `LEFT JOIN`으로 붙여서 할인 중이 아닌 게임도 나온다. 태그와 보유 여부는 한 쪽의 게임을 쿼리 한 번씩으로 읽는다.
+4. 1개 이상이면 `source: "db"`로 답한다. 항목마다 리뷰 기준을 넘었는지(`verified`)를 붙인다.
+5. 0개면(또는 `source=itad`면) ITAD 제목 검색(`GET /games/search/v1`, 50개)으로 찾는다. 종류가 `game`인 것만 남긴다(DLC, 묶음 상품, 종류가 비어 있는 사운드트랙 등은 뺀다). 그 게임들의 ITAD 게임 ID로 Steam 앱 번호를 한 번에 찾고(`POST /lookup/shop/61/id/v1`), Steam 앱 번호가 없는 게임(다른 상점에만 있는 게임)은 뺀다. Steam 앱 번호가 여러 개면 우리 DB에 있는 번호를, 없으면 가장 작은 번호를 쓴다. 최대 20개.
+6. ITAD 단계는 DB에 아무것도 쓰지 않고, ITAD 게임 정보(태그·회사)도 받지 않는다.
+7. 같은 검색어(앞뒤 공백을 떼고 대소문자를 무시)의 ITAD 결과는 결과가 있든 없든 서버 메모리에 10분 동안 기억하고 다시 묻지 않는다. DB 결과가 0개여서 간 검색과 `source=itad` 검색이 이 기억을 함께 쓴다. 같은 검색어가 동시에 두 번 오면 ITAD에는 한 번만 묻는다. ITAD 요청은 다른 ITAD 요청과 같은 간격(0.32초)을 지킨다.
+8. 서버에 `ITAD_API_KEY`가 없거나 ITAD가 실패하면 오류로 막지 않고 빈 결과(`{"total": 0, "source": "db", "items": []}`)를 준다. `source=itad`일 때도 같다. 실패는 서버 창에 남기고, 실패한 결과는 기억하지 않는다.
+
+**안 될 때**
+
+| 상태 | error | 언제 |
+| --- | --- | --- |
+| 400 | `BAD_SEARCH` | `q`가 없거나, 비었거나, 공백뿐이거나, 앞뒤 공백을 뗀 뒤 100자를 넘음 |
+| 400 | `BAD_SOURCE` | `source`가 `itad`가 아님 (빈 값, 대문자 `ITAD` 포함) |
+| 400 | `BAD_USER_ID` | `userId`가 숫자가 아님 |
+
+`/games/abc`처럼 `/games/` 뒤에 무엇이 붙으면 ⑥ 게임 상세로 간다(숫자가 아니면 ⑥의 `BAD_APP_ID`).
+
+**화면 팁**
+
+- 검색 창에서는 Enter나 검색 버튼을 누를 때 부른다. 글자를 칠 때마다 부르면 DB에 없는 이름일 때 ITAD에 요청이 몰린다.
+- `deal`이 있으면 할인 표시를 하고, 할인 중이 아니면(`deal: null`, 또는 ITAD 결과) "Steam에서 보기" 버튼으로 `storeUrl`을 연다.
+- `owned`가 `true`면 "보유" 배지를 단다.
+- `verified`가 `false`면 "평가 적음"을 표시한다. 이런 게임은 맞춤 추천에는 나오지 않는다.
+- "더 찾기": `source`가 `"db"`인 결과 맨 아래에 "더 찾기" 버튼을 두고, 누르면 같은 `q`에 `source=itad`를 붙여 부른다. 이미 화면에 있는 `appId`는 빼고 이어 붙인다. DB 결과가 0개면 서버가 알아서 ITAD 결과(`source: "itad"`)를 주므로 버튼이 필요 없다.
+- `source`가 `"itad"`인 항목을 눌러 ⑥ 상세를 열면 서버가 ITAD에서 정보를 받느라 1~2초 걸릴 수 있다. "불러오는 중"을 보여준다. 한 번 열면 그 게임은 DB에 들어가서, 다음 검색부터는 `source: "db"`로 나온다.
+- `total`이 0이면 "찾는 게임이 없어요"를 보여준다.
+
+**직접 해보기**: 브라우저 주소창에 아래를 넣는다. 더미 DB에서는 3개가 나오고, Paper Lanterns는 할인 중이 아니라서 `deal`이 `null`이다. 더미 DB에 없는 이름(예: `portal`)은 서버에 ITAD 키가 있을 때만 ITAD에서 찾는다.
+
+```
+http://localhost:3000/games?q=lantern&userId=1
+```
+
+"더 찾기"처럼 DB에 있는 이름을 ITAD에서 찾으려면 `source=itad`를 붙인다. 서버에 ITAD 키가 없으면 빈 결과가 나온다.
+
+```
+http://localhost:3000/games?q=lantern&source=itad
+```
+
 ## 오류 코드 전체
 
-오류 코드는 아래 18개가 전부다(⑦의 초안 제외). 화면은 상태 코드보다 `error` 코드를 보고 판단한다.
+오류 코드는 아래 19개가 전부다(⑦의 초안 제외). 화면은 상태 코드보다 `error` 코드를 보고 판단한다.
 
 | 상태 | error | 뜻 | 나오는 API | 화면에서 할 일 |
 | --- | --- | --- | --- | --- |
 | 400 | `BAD_JSON` | 요청 본문이 올바른 JSON이 아님 | ①⑦ | 화면 코드를 고친다 |
 | 400 | `STEAM_ID_REQUIRED` | `steamId`가 비었음 | ① | "Steam 주소를 넣어 주세요" |
-| 400 | `BAD_USER_ID` | 사용자 번호가 숫자가 아님 | ①-1 ②③④⑤⑥ | 기억한 번호를 지우고 입장 화면으로 |
+| 400 | `BAD_USER_ID` | 사용자 번호가 숫자가 아님 | ①-1 ②③④⑤⑥⑧ | 기억한 번호를 지우고 입장 화면으로 |
 | 400 | `BAD_PRIORITY` | 추천 정렬 기준이 정해진 값이 아님 | ③ | 화면 코드를 고친다 |
 | 400 | `BAD_PAGE` | 추천 쪽 번호가 1 이상의 정수가 아님 | ③ | 화면 코드를 고친다 |
 | 400 | `BAD_SORT` | 할인 목록 순서가 정해진 값이 아님 | ⑤ | 화면 코드를 고친다 |
-| 400 | `BAD_SEARCH` | 검색어가 비었거나 100자를 넘음 | ⑤ | "검색어를 1~100자로 넣어 주세요" |
+| 400 | `BAD_SEARCH` | 검색어가 없거나 비었거나 100자를 넘음 | ⑤⑧ | "검색어를 1~100자로 넣어 주세요" |
+| 400 | `BAD_SOURCE` | 검색의 `source`가 `itad`가 아님 | ⑧ | 화면 코드를 고친다 |
 | 400 | `BAD_MAX_PRICE` | `maxPrice`가 숫자가 아님 | ⑤ | 가격 입력 칸을 확인한다 |
 | 400 | `BAD_MIN_DISCOUNT` | `minDiscount`가 0~100 숫자가 아님 | ⑤ | 할인율 입력 칸을 확인한다 |
 | 400 | `BAD_APP_ID` | 게임 번호가 숫자가 아님 | ⑥ | 화면 코드를 고친다 |
@@ -712,6 +866,8 @@ const res2 = await fetch(`${API_BASE}/enter`, {
 - [x] ① `/enter`와 ② `/users/{userId}`
 - [x] ①-1 새로고침 `/users/{userId}/refresh`: ①의 불러오기를 5분 규칙 없이 한다. 같은 사용자는 10초에 한 번, 진행 중인 불러오기는 함께 기다린다
 - [x] ⑥ `/games/{appId}`와 ④ `/users/{userId}/wishlist`
+- [x] ⑤ 할인 목록에 `userId` → 항목마다 `owned`. 한 쪽의 게임을 쿼리 한 번으로 본다
+- [x] ⑧ 게임 검색 `/games?q=`: DB에서 찾고(기본은 종류가 game이거나 모르는 게임 전체, 리뷰 기준은 보지 않고 `verified`로 알림), 0개이거나 `source=itad`면 ITAD 제목 검색(게임만, Steam 앱 번호가 있는 것만, 최대 20개). DB에 쓰지 않는다. ITAD 결과는 검색어별로 10분 기억
 - [x] ③ 추천
 - [ ] ⑦ 질문하기 `/ask`. 지금은 501만 돌려준다
 - [x] 주기 작업 ① 게임 정보 대기열: 게임 정보를 아직 받지 않은 게임(`itad_checked_at`이 빔)을 보유 플레이시간이 긴 순으로 ITAD에서 받고, 그다음 받은 지 7일이 넘은 보유 게임(플레이시간이 긴 순)과 위시리스트 게임을 다시 받는다. 서버를 켤 때 한 번, 그다음 1분마다, ① 입장과 ①-1 새로고침 뒤 바로
