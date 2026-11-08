@@ -9,6 +9,10 @@
  * 4. 처음 보는 게임은 이름, 평가, ITAD 게임 ID를 받아 game 표에 먼저 넣는다.
  * 5. 사용자 요약을 돌려준다. 처음 온 사람이면 201, 다시 온 사람이면 200으로 답한다.
  *
+ * 3번과 4번처럼 Steam에서 다시 받아 DB를 바꾸는 일을 "불러오기"라고 부르고, syncLibrary 함수 하나에 모았다.
+ * 화면의 새로고침(docs/api.md ①-1 새로고침, refresh.ts)도 이 함수를 그대로 쓴다. 다른 점은 5분 규칙이 없다는 것뿐이다.
+ * 같은 사람의 불러오기가 이미 진행 중이면 Steam에 또 묻지 않고 그 결과를 함께 기다린다.
+ *
  * 아래 주석의 "명세서 1단계"부터 "6단계"까지는 docs/api.md ① 입장하기의 "서버가 하는 일" 순서다.
  */
 import { Router } from 'express';
@@ -64,26 +68,12 @@ enterRouter.post('/enter', async (req, res) => {
   // 명세서 3단계: Steam에서 다시 불러올지 정한다.
   // 처음 왔거나, 한 번도 불러오지 못했거나, 마지막으로 불러온 지 5분이 지났으면 다시 불러온다.
   // 서버에 Steam API 키가 없으면 건너뛴다. 키 없이 더미 DB로 연습할 수 있게 하려는 것이다
+  // 불러오기는 아래 syncLibrary가 한다. 명세서 4단계부터 6단계까지가 그 안에 있다
   let synced = false; // 이번에 Steam에서 새로 불러왔는지다
   let isPrivate = false; // Steam이 게임 목록을 주지 않았는지다
   if (hasSteamKey() && needsSync) {
-    const owned = await getOwnedGames(steamId);
-    if (owned === null) {
-      // 명세서 6단계: 프로필이 비공개라서 게임 목록을 주지 않으면, 있던 보유 게임과 위시리스트를 지우지 않는다.
-      // 잠깐 비공개로 바꿨다고 지금까지 모은 기록을 모두 잃지 않게 하려는 것이다
-      isPrivate = true;
-    } else {
-      const wishlist = await getWishlist(steamId);
-      // 처음 보는 게임은 이름과 평가를 여기서 미리 받아 둔다. 명세서 5단계의 준비다.
-      // DB에 넣는 단계(트랜잭션)는 "전부 성공, 아니면 전부 취소"로 묶여 있어서,
-      // 그 안에서 느린 Steam 응답을 기다리면 DB가 오래 붙잡힌다. 그래서 밖에서 먼저 받는다
-      const newGames = await prepareNewGames(owned, wishlist);
-      await replaceLibrary(userId, owned, wishlist, newGames); // 명세서 4단계와 5단계: DB에 저장한다
-      synced = true;
-      // 새로 넣은 게임의 태그와 회사는 게임 정보 대기열이 채운다. 지금 바로 시작하라고 깨운다.
-      // 그 일이 끝나기를 기다리지 않고 바로 답한다. 게임이 많으면 태그 채우기에 몇 분이 걸리기 때문이다
-      wakeInfoQueue();
-    }
+    // { synced, isPrivate } = ...는 돌려받은 묶음의 두 칸을 위의 두 변수에 나눠 담는다는 뜻이다
+    ({ synced, isPrivate } = await syncLibrary(userId, steamId));
   }
 
   // 방금 찾았거나 만든 사용자라 늘 있어야 한다. 없으면 예상하지 못한 상황이라 오류를 내고, 화면에는 500이 간다
@@ -101,6 +91,60 @@ enterRouter.post('/enter', async (req, res) => {
     lastSyncedAt: user.lastSyncedAt,
   });
 });
+
+/**
+ * 불러오기의 결과다.
+ * - synced: 이번에 Steam에서 받아 보유 게임과 위시리스트를 새로 바꿨으면 true다
+ * - isPrivate: 프로필이 비공개라서 Steam이 게임 목록을 주지 않았으면 true다. 그때는 아무것도 바꾸지 않는다
+ */
+export type SyncResult = { synced: boolean; isPrivate: boolean };
+
+// 지금 Steam에서 불러오고 있는 사용자들이다. 사용자 번호마다 진행 중인 불러오기를 담는다.
+// 예를 들어 입장하자마자 "Steam에서 찜하기"로 상점 탭에 갔다가 바로 돌아오면,
+// 입장의 불러오기가 끝나기 전에 새로고침이 온다. 그때 Steam에 두 번 묻지 않고,
+// 늦게 온 쪽은 먼저 시작한 불러오기의 결과를 함께 기다린다.
+// Map은 열쇠로 값을 바로 찾는 상자다. Promise는 "나중에 끝날 일"을 나타내는 값이다
+const syncing = new Map<number, Promise<SyncResult>>();
+
+/** 이 사용자의 불러오기가 지금 진행 중인지 알려 준다. ①-1 새로고침이 10초 규칙을 보기 전에 쓴다. */
+export const isSyncing = (userId: number) => syncing.has(userId);
+
+/**
+ * 사용자 한 명의 보유 게임과 위시리스트를 Steam에서 다시 받아 DB를 바꾼다. 명세서 4단계부터 6단계까지다.
+ * 화면의 입장 버튼(①)과 새로고침(①-1, refresh.ts)이 함께 쓴다.
+ * 언제 부를지(①의 5분 규칙, ①-1의 10초 규칙)와 서버에 Steam API 키가 있는지는 부르는 쪽이 먼저 정한다.
+ * 같은 사용자의 불러오기가 이미 진행 중이면 Steam에 또 묻지 않고, 진행 중인 일을 그대로 돌려줘서 함께 기다리게 한다.
+ * Steam이 실패하면 502 STEAM_ERROR 오류를 던진다. DB를 바꾸기 전에 실패하므로 아무것도 지워지지 않는다.
+ */
+export function syncLibrary(userId: number, steamId: string): Promise<SyncResult> {
+  const running = syncing.get(userId);
+  if (running) return running;
+  // 끝나면 성공이든 실패든 진행 중 목록에서 뺀다. finally는 성공과 실패 어느 쪽이든 마지막에 하는 일이다
+  const job = loadFromSteam(userId, steamId).finally(() => syncing.delete(userId));
+  syncing.set(userId, job);
+  return job;
+}
+
+// 불러오기의 실제 순서다. syncLibrary가 같은 사용자를 한 번만 부르도록 감싸서 쓴다
+async function loadFromSteam(userId: number, steamId: string): Promise<SyncResult> {
+  const owned = await getOwnedGames(steamId);
+  if (owned === null) {
+    // 명세서 6단계: 프로필이 비공개라서 게임 목록을 주지 않으면, 있던 보유 게임과 위시리스트를 지우지 않는다.
+    // 잠깐 비공개로 바꿨다고 지금까지 모은 기록을 모두 잃지 않게 하려는 것이다
+    return { synced: false, isPrivate: true };
+  }
+  const wishlist = await getWishlist(steamId);
+  // 처음 보는 게임은 이름과 평가를 여기서 미리 받아 둔다. 명세서 5단계의 준비다.
+  // DB에 넣는 단계(트랜잭션)는 "전부 성공, 아니면 전부 취소"로 묶여 있어서,
+  // 그 안에서 느린 Steam 응답을 기다리면 DB가 오래 붙잡힌다. 그래서 밖에서 먼저 받는다
+  const newGames = await prepareNewGames(owned, wishlist);
+  await replaceLibrary(userId, owned, wishlist, newGames); // 명세서 4단계와 5단계: DB에 저장한다
+  // 새로 넣은 게임의 태그와 회사는 게임 정보 대기열이 채운다. 지금 바로 시작하라고 깨운다.
+  // 그 일이 끝나기를 기다리지 않고 바로 답한다. 게임이 많으면 태그 채우기에 몇 분이 걸리기 때문이다.
+  // 새 게임이 없을 때 깨워도 대기열은 고를 게임이 없으면 바로 끝난다
+  wakeInfoQueue();
+  return { synced: true, isPrivate: false };
+}
 
 // SteamID로 사용자를 찾는다. 없으면 null이다.
 // needs_sync는 Steam에서 다시 불러와야 하면 1이다. 한 번도 불러오지 못했거나 5분이 지났을 때다.

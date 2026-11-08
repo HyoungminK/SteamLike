@@ -14,17 +14,18 @@
  * 4. db.ts: DB 연결을 설정한다.
  * 5. enter.ts: docs/api.md ① 입장하기를 맡는다. Steam에서 보유 게임과 위시리스트를 가져온다.
  * 6. steam.ts: Steam에 묻는 일을 모아 둔다. enter.ts가 쓴다.
- * 7. users.ts: docs/api.md ② 내 정보를 맡는다.
- * 8. recommendations.ts: docs/api.md ③ 맞춤 추천을 맡는다.
- * 9. recommend.ts: 추천 점수를 계산하는 SQL을 실행한다. ③ 맞춤 추천과 ⑥ 게임 상세가 함께 쓴다.
- * 10. wishlist.ts: docs/api.md ④ 위시리스트를 맡는다.
- * 11. deals.ts: docs/api.md ⑤ 할인 게임 목록을 맡는다.
- * 12. games.ts: docs/api.md ⑥ 게임 상세를 맡는다.
- * 13. itad.ts: ITAD에 묻는 일을 모아 둔다. 게임 정보, Lookup, 할인 목록을 받는다.
- * 14. infoQueue.ts: 게임 정보 대기열이다. 뒤에서 게임 정보를 채운다.
- * 15. dealRefresh.ts: 할인 갱신이다. 뒤에서 1시간마다 할인을 새로 받는다.
- * 16. throttle.ts: Steam과 ITAD에 요청을 너무 빨리 보내지 않게 간격을 지킨다.
- * 17. ask.ts: docs/api.md ⑦ 질문하기를 맡는다. 아직 준비 중이다.
+ * 7. refresh.ts: docs/api.md ①-1 새로고침을 맡는다. enter.ts의 불러오기를 5분 규칙 없이 다시 쓴다.
+ * 8. users.ts: docs/api.md ② 내 정보를 맡는다.
+ * 9. recommendations.ts: docs/api.md ③ 맞춤 추천을 맡는다.
+ * 10. recommend.ts: 추천 점수를 계산하는 SQL을 실행한다. ③ 맞춤 추천과 ⑥ 게임 상세가 함께 쓴다.
+ * 11. wishlist.ts: docs/api.md ④ 위시리스트를 맡는다.
+ * 12. deals.ts: docs/api.md ⑤ 할인 게임 목록을 맡는다.
+ * 13. games.ts: docs/api.md ⑥ 게임 상세를 맡는다.
+ * 14. itad.ts: ITAD에 묻는 일을 모아 둔다. 게임 정보, Lookup, 할인 목록을 받는다.
+ * 15. infoQueue.ts: 게임 정보 대기열이다. 뒤에서 게임 정보를 채운다.
+ * 16. dealRefresh.ts: 할인 갱신이다. 뒤에서 1시간마다 할인을 새로 받는다.
+ * 17. throttle.ts: Steam과 ITAD에 요청을 너무 빨리 보내지 않게 간격을 지킨다.
+ * 18. ask.ts: docs/api.md ⑦ 질문하기를 맡는다. 아직 준비 중이다.
  */
 import 'dotenv/config'; // .env 파일의 설정을 읽어 둔다. 아래에서 HOST를 읽기 전에 먼저 해야 한다
 import cors from 'cors';
@@ -37,6 +38,7 @@ import { errorHandler, notFound } from './errors';
 import { gamesRouter } from './games';
 import { startInfoQueue } from './infoQueue';
 import { recommendationsRouter } from './recommendations';
+import { refreshRouter } from './refresh';
 import { usersRouter } from './users';
 import { wishlistRouter } from './wishlist';
 
@@ -53,6 +55,7 @@ app.get('/health', (_req, res) => {
 });
 
 app.use(enterRouter); // docs/api.md ① 입장하기를 맡는다
+app.use(refreshRouter); // docs/api.md ①-1 새로고침을 맡는다
 app.use(usersRouter); // docs/api.md ② 내 정보를 맡는다
 app.use(recommendationsRouter); // docs/api.md ③ 맞춤 추천을 맡는다
 app.use(wishlistRouter); // docs/api.md ④ 위시리스트를 맡는다

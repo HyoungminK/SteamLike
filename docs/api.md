@@ -95,12 +95,13 @@
 
 ## 한눈에 보기
 
-API는 모두 8개이고, 그중 화면이 지금 쓰는 것은 ①~⑥ 6개다.
+API는 모두 9개이고, 그중 화면이 지금 쓰는 것은 ①~⑥과 ①-1, 7개다.
 
 | 번호 | 하는 일 | 방식 | 주소 | 쓰는 화면 |
 | --- | --- | --- | --- | --- |
 | ⓪ | 서버가 켜져 있는지 확인 | GET | `/health` | 개발 중 확인용 |
 | ① | 입장하기: Steam 계정 등록·불러오기 | POST | `/enter` | 첫 화면 |
+| ①-1 | 새로고침: 보유 게임·위시리스트 다시 불러오기 | POST | `/users/{userId}/refresh` | 새로고침 버튼, 우리 탭으로 돌아올 때 |
 | ② | 내 정보 | GET | `/users/{userId}` | 위쪽 내 정보 |
 | ③ | 맞춤 추천 | GET | `/users/{userId}/recommendations` | 추천 화면 |
 | ④ | 위시리스트 | GET | `/users/{userId}/wishlist` | 위시리스트 화면 |
@@ -112,7 +113,7 @@ API는 모두 8개이고, 그중 화면이 지금 쓰는 것은 ①~⑥ 6개다.
 
 (그림: 스팀조아 화면 흐름 · 입장 후 화면 5개 — 원본 문서에서 볼 수 있음)
 
-입장(①)에서 받은 `userId`를 브라우저에 저장해 두고, ②~⑤ 화면을 부를 때 주소에 넣는다. 추천·위시리스트·할인 목록에서 게임을 누르면 ⑥ 상세로 간다.
+입장(①)에서 받은 `userId`를 브라우저에 저장해 두고, ①-1 새로고침과 ②~⑤ 화면을 부를 때 주소에 넣는다. 추천·위시리스트·할인 목록에서 게임을 누르면 ⑥ 상세로 간다.
 
 ## ① 입장하기: `POST /enter`
 
@@ -175,6 +176,81 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d "{\"steamId\":\"76561198000000001\"}"
 ```
 
+## ①-1 새로고침: `POST /users/{userId}/refresh`
+
+입장한 사용자의 보유 게임과 위시리스트를 Steam에서 지금 다시 불러온다. ① 입장하기는 마지막으로 불러온 지 5분이 지나야 다시 불러오지만, 이 API는 5분을 기다리지 않는다. 새로고침 버튼과, "Steam에서 찜하기"로 연 Steam 상점 탭에서 우리 탭으로 돌아올 때 부른다.
+
+보유 게임과 위시리스트는 늘 함께 불러온다. 찜한 게임을 사면 Steam이 위시리스트에서 빼는데, 위시리스트만 다시 받으면 보유 게임에는 아직 없어서 그 게임이 화면에서 사라지기 때문이다.
+
+**보낼 것**
+
+| 자리 | 꼭? | 뜻 | 예 |
+| --- | --- | --- | --- |
+| `{userId}` (주소 안) | 꼭 | 입장할 때 받은 사용자 번호 | `1` |
+
+요청 본문은 없다.
+
+**받는 것** (200). 앞의 다섯 칸은 ② 내 정보와 같고, 새로고침한 뒤의 값이다.
+
+```json
+{"userId": 1, "steamId": "76561198000000001", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-08T07:41:09.000Z", "refreshed": true, "isPrivate": false}
+```
+
+같은 사용자가 10초 안에 다시 부르면 Steam에 묻지 않고 지금 정보를 이렇게 돌려준다.
+
+```json
+{"userId": 1, "steamId": "76561198000000001", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-08T07:41:09.000Z", "refreshed": false, "isPrivate": false, "retryAfterSeconds": 10}
+```
+
+| 칸 | 뜻 |
+| --- | --- |
+| `userId`, `steamId`, `ownedCount`, `wishlistCount`, `lastSyncedAt` | ② 내 정보와 같다 |
+| `refreshed` | 이번에 Steam에서 보유 게임·위시리스트를 새로 불러왔으면 `true`. ①의 `synced`와 같은 뜻 |
+| `isPrivate` | Steam 프로필의 게임 정보가 비공개라서 못 불러왔으면 `true`. Steam에 묻지 않았을 때(10초 규칙, 서버에 키 없음)는 `false` |
+| `retryAfterSeconds` | 10초 규칙에 걸렸을 때만 있다. 몇 초 뒤에 다시 부르면 되는지 (1~10) |
+
+**서버가 하는 일** (백엔드용)
+
+1. `userId`를 검사하고 사용자를 찾는다. 오류는 ② 내 정보와 같다.
+2. 서버에 `STEAM_API_KEY`가 없으면 Steam에 묻지 않고 지금 정보를 돌려준다 (`refreshed: false`). ①과 같은 태도다.
+3. 같은 사용자의 불러오기가 이미 진행 중이면(① 입장 포함) Steam에 또 묻지 않고 그 결과를 함께 기다린다. 이것을 10초 규칙보다 먼저 본다.
+4. 진행 중이 아닌데 같은 사용자가 10초 안에 다시 불렀으면 Steam에 묻지 않고 `refreshed: false`와 `retryAfterSeconds`를 돌려준다. 마지막 시각은 서버 메모리에 두므로 서버를 다시 켜면 비워진다. ① 입장하기의 불러오기는 이 10초에 넣지 않는다.
+5. 불러오기는 ① 입장하기의 4~6단계와 같은 코드다. 보유 게임과 위시리스트를 통째로 바꾸고, `game`에 없는 게임은 먼저 넣고, 비공개면 있던 것을 지우지 않는다 (`isPrivate: true`, `refreshed: false`). `lastSyncedAt`도 ①처럼 바뀐다. 다 끝나면 게임 정보 대기열을 깨운다.
+6. Steam이 실패하면 아무것도 지우지 않고 502 `STEAM_ERROR`로 답한다.
+
+**안 될 때**
+
+| 상태 | error | 언제 |
+| --- | --- | --- |
+| 400 | `BAD_USER_ID` | `userId`가 숫자가 아님 |
+| 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 |
+| 502 | `STEAM_ERROR` | Steam이 대답하지 않거나 Steam API 키가 틀림. 있던 보유 게임·위시리스트는 그대로다 |
+
+**화면 팁**
+
+- "Steam에서 찜하기" 버튼은 ⑥ 게임 상세의 `storeUrl`을 새 탭으로 연다. 사용자가 Steam에서 찜하고 우리 탭으로 돌아오면 이 API로 바로 반영한다.
+- 우리 탭으로 돌아올 때(`visibilitychange`)와 새로고침 버튼에서 이 API를 부른 뒤, 위시리스트(④)와 내 정보를 다시 그린다. 내 정보는 이 응답에 같은 칸이 있어서 ②를 다시 부르지 않아도 된다.
+- `retryAfterSeconds`가 오면 새로 불러오지 않은 것이다. 새로고침 버튼은 그 시간 동안 막아 두고, 탭으로 돌아올 때는 그냥 넘어가면 된다.
+- `isPrivate`가 `true`면 ① 입장하기의 화면 팁과 같은 안내를 보여준다.
+
+```js
+// 우리 탭으로 돌아올 때마다 새로고침한다
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible') return;
+  const res = await fetch(`${API_BASE}/users/${userId}/refresh`, { method: 'POST' });
+  const me = await res.json();
+  if (res.ok) {
+    // me로 내 정보를 다시 그리고, ④ 위시리스트를 다시 불러 그린다
+  }
+});
+```
+
+**직접 해보기**: POST라서 cmd 창에서 아래 줄을 실행한다. 서버에 Steam API 키가 없으면 Steam에 묻지 않아서 `"refreshed":false`가 나온다.
+
+```
+curl -X POST http://localhost:3000/users/1/refresh
+```
+
 ## ② 내 정보: `GET /users/{userId}`
 
 입장한 사용자의 요약(보유 게임 수, 위시리스트 수, 마지막으로 불러온 시각)을 준다. 화면 위쪽 내 정보와, 새로고침 때 기억해 둔 `userId`가 아직 맞는지 확인할 때 쓴다.
@@ -191,7 +267,7 @@ curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d 
 {"userId": 1, "steamId": "76561198000000001", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-02T05:54:34.000Z"}
 ```
 
-이 API는 Steam에서 다시 불러오지 않는다. 다시 불러오려면 ①을 부른다.
+이 API는 Steam에서 다시 불러오지 않는다. 다시 불러오려면 ①-1 새로고침을 부른다.
 
 **안 될 때**
 
@@ -566,7 +642,7 @@ http://localhost:3000/deals?tag=Strategy&maxPrice=20000&minDiscount=50&excludeOw
 | --- | --- | --- | --- | --- |
 | 400 | `BAD_JSON` | 요청 본문이 올바른 JSON이 아님 | ①⑦ | 화면 코드를 고친다 |
 | 400 | `STEAM_ID_REQUIRED` | `steamId`가 비었음 | ① | "Steam 주소를 넣어 주세요" |
-| 400 | `BAD_USER_ID` | 사용자 번호가 숫자가 아님 | ②③④⑤⑥ | 기억한 번호를 지우고 입장 화면으로 |
+| 400 | `BAD_USER_ID` | 사용자 번호가 숫자가 아님 | ①-1 ②③④⑤⑥ | 기억한 번호를 지우고 입장 화면으로 |
 | 400 | `BAD_PRIORITY` | 추천 정렬 기준이 정해진 값이 아님 | ③ | 화면 코드를 고친다 |
 | 400 | `BAD_PAGE` | 추천 쪽 번호가 1 이상의 정수가 아님 | ③ | 화면 코드를 고친다 |
 | 400 | `BAD_SORT` | 할인 목록 순서가 정해진 값이 아님 | ⑤ | 화면 코드를 고친다 |
@@ -575,12 +651,12 @@ http://localhost:3000/deals?tag=Strategy&maxPrice=20000&minDiscount=50&excludeOw
 | 400 | `BAD_MIN_DISCOUNT` | `minDiscount`가 0~100 숫자가 아님 | ⑤ | 할인율 입력 칸을 확인한다 |
 | 400 | `BAD_APP_ID` | 게임 번호가 숫자가 아님 | ⑥ | 화면 코드를 고친다 |
 | 404 | `STEAM_ID_NOT_FOUND` | Steam 계정을 못 찾음 | ① | "Steam 계정을 찾지 못했어요" |
-| 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 | ②③④ | 기억한 번호를 지우고 입장 화면으로 |
+| 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 | ①-1 ②③④ | 기억한 번호를 지우고 입장 화면으로 |
 | 404 | `GAME_NOT_FOUND` | 그런 게임이 없음 | ⑥ | "게임 정보를 찾을 수 없어요" |
 | 404 | `NOT_FOUND` | 그런 주소가 없음 | 모두 | 주소 오타를 고친다 |
 | 500 | `SERVER_ERROR` | 서버 안에서 오류가 남 | 모두 | "잠시 후 다시 시도해 주세요". 백엔드에 알린다 |
 | 501 | `NOT_IMPLEMENTED` | 아직 안 만든 기능 | ⑦ | "준비 중" |
-| 502 | `STEAM_ERROR` | Steam이 대답하지 않거나 Steam API 키가 틀림 | ① | "Steam 연결에 실패했어요. 잠시 후 다시" |
+| 502 | `STEAM_ERROR` | Steam이 대답하지 않거나 Steam API 키가 틀림 | ① ①-1 | "Steam 연결에 실패했어요. 잠시 후 다시" |
 | 502 | `ITAD_ERROR` | DB에 없는 게임을 ITAD에서 받다가 ITAD가 대답하지 않음 | ⑥ | "게임 정보를 불러오지 못했어요. 잠시 후 다시" |
 
 서버가 아예 꺼져 있으면 응답 자체가 오지 않는다. 이때는 화면이 "서버에 연결할 수 없어요"를 보여준다.
@@ -634,10 +710,11 @@ const res2 = await fetch(`${API_BASE}/enter`, {
 - [x] CORS 허용과 JSON 본문 읽기를 켜고, 오류를 `{error, message}` 모양으로 돌려주는 공통 처리를 만든다
 - [x] ⑤ `/deals`를 명세 모양으로 바꾼다
 - [x] ① `/enter`와 ② `/users/{userId}`
+- [x] ①-1 새로고침 `/users/{userId}/refresh`: ①의 불러오기를 5분 규칙 없이 한다. 같은 사용자는 10초에 한 번, 진행 중인 불러오기는 함께 기다린다
 - [x] ⑥ `/games/{appId}`와 ④ `/users/{userId}/wishlist`
 - [x] ③ 추천
 - [ ] ⑦ 질문하기 `/ask`. 지금은 501만 돌려준다
-- [x] 주기 작업 ① 게임 정보 대기열: 게임 정보를 아직 받지 않은 게임(`itad_checked_at`이 빔)을 보유 플레이시간이 긴 순으로 ITAD에서 받고, 그다음 받은 지 7일이 넘은 보유 게임(플레이시간이 긴 순)과 위시리스트 게임을 다시 받는다. 서버를 켤 때 한 번, 그다음 1분마다, ① 입장 뒤 바로
+- [x] 주기 작업 ① 게임 정보 대기열: 게임 정보를 아직 받지 않은 게임(`itad_checked_at`이 빔)을 보유 플레이시간이 긴 순으로 ITAD에서 받고, 그다음 받은 지 7일이 넘은 보유 게임(플레이시간이 긴 순)과 위시리스트 게임을 다시 받는다. 서버를 켤 때 한 번, 그다음 1분마다, ① 입장과 ①-1 새로고침 뒤 바로
 - [x] 주기 작업 ② 할인 갱신: 1시간마다(`DEAL_REFRESH_MINUTES`, 0이면 끔) ITAD에서 한국 Steam 할인을 끝까지 받아 `discounted_game`에 덮어쓴다. 종료 시각이 지난 할인은 매번 지우고, 이번에 안 온 할인은 끝까지 받았을 때만 지운다. 서버를 켤 때 마지막 갱신이 1시간보다 오래됐거나 할인이 없으면 바로 한 번
 
 **백엔드가 꼭 지킬 것**
