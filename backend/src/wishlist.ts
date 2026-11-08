@@ -47,7 +47,7 @@ wishlistRouter.get('/users/:userId/wishlist', async (req, res) => {
     [COUNTRY, userId],
   );
 
-  // 명세서 ④의 항목 모양으로 옮긴다
+  // 명세서 ④ 위시리스트의 항목 모양으로 옮긴다
   const items = rows.map((r) => ({
     appId: r.steam_app_id,
     title: r.title,

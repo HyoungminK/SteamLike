@@ -50,7 +50,7 @@ async function readGame(appId: number): Promise<RowDataPacket | null> {
 
 // 이 사용자에게 이 게임의 매칭 포인트를 계산한다. 추천 SQL을 이 게임 하나만으로(@app) 실행한다.
 // ③ 맞춤 추천의 항목과 이름도 계산 규칙도 같다.
-// 다만 이미 가진 게임이나 검증 기준에 못 미치는 게임도 점수를 준다.
+// 다만 이미 가진 게임이나 검증된 게임이 아닌 게임도 점수를 준다.
 // 다음 경우에는 null이다.
 // - 없는 사용자다
 // - 취향 태그가 0개, 곧 아직 취향을 알 수 없는 사용자다. 게임 정보가 덜 채워졌거나 플레이 기록이 없을 때다
@@ -125,7 +125,7 @@ gamesRouter.get('/games/:appId', async (req, res) => {
   ]);
   const flags = mine === null ? null : mine[0][0];
 
-  // 명세서 ⑥의 응답 모양으로 옮긴다
+  // 명세서 ⑥ 게임 상세의 응답 모양으로 옮긴다
   const review = toReview(g);
   res.json({
     appId: g.steam_app_id,

@@ -1,12 +1,12 @@
 /**
- * 화면에서 할인 목록, 맞춤 추천, 위시리스트, 게임 상세를 열면 게임마다 평가와 할인 정보가 붙는다.
+ * 화면에서 할인 목록, 맞춤 추천, 위시리스트, 게임 상세, 게임 검색을 열면 게임마다 평가와 할인 정보가 붙는다.
  * 그 모양과 기준을 이 파일이 정한다.
  *
  * 하는 일
  * 1. 여러 API가 함께 쓰는 기준을 한곳에 둔다. 할인을 볼 나라와 "검증된 게임"의 기준이다.
  * 2. 주소나 쿼리로 들어온 사용자 번호와 Steam 앱 번호가 숫자인지 검사한다.
  * 3. DB에서 읽은 줄을 명세서의 review 묶음과 deal 묶음 모양으로 바꾼다.
- * 4. 할인 목록(⑤)과 게임 검색(⑧)이 함께 쓰는 규칙을 둔다. 검색어 검사, 쪽 나누기, 게임 항목 모양이다.
+ * 4. ⑤ 할인 게임 목록과 ⑧ 게임 검색이 함께 쓰는 규칙을 둔다. 검색어 검사, 쪽 나누기, 게임 항목 모양이다.
  * 5. 한 쪽에 나온 게임들의 태그와, 그 사용자가 가졌는지를 쿼리 한 번씩으로 읽는다.
  *
  * 기준과 모양은 docs/api.md의 "모든 API에 공통인 약속"을 따른다.
@@ -21,13 +21,16 @@ export const COUNTRY = 'KR';
 /**
  * 검증된 게임의 기준이다. Steam 리뷰 긍정 비율이 80% 이상이고 리뷰가 500개 이상이어야 한다.
  * 리뷰가 몇 개뿐이면 비율이 우연히 높게 나올 수 있어서 개수도 함께 본다.
+ * 맞춤 추천 후보와 할인 목록의 기본 목록은 이 기준으로 거른다.
+ * 게임 상세와 게임 검색은 거르지 않고, 기준을 넘었는지만 verified로 알려 준다.
  */
 export const MIN_SCORE = 80;
 export const MIN_REVIEWS = 500;
 
 /**
  * 평가(review 묶음)가 검증된 게임의 기준을 넘는지 알려 준다. 평가를 모르면 false다.
- * 게임 검색(⑧)의 verified 칸이 쓴다. ⑥ 게임 상세의 verified와 같은 규칙이다
+ * ⑧ 게임 검색의 verified 칸이 쓴다. ⑥ 게임 상세의 verified와 같은 규칙이다.
+ * (review) => ...는 review를 받아 =>의 오른쪽 값을 돌려주는 짧은 함수다
  */
 export const isVerified = (review: { score: number; count: number } | null) =>
   review !== null && review.score >= MIN_SCORE && review.count >= MIN_REVIEWS;
@@ -38,8 +41,9 @@ const INTEGER = /^\d+$/;
 
 /**
  * 주소나 쿼리로 들어온 값이 0 이상의 정수인지 검사하고, 숫자로 바꿔 돌려준다.
- * 숫자가 아니면 그 API에 정해진 오류 코드로 400을 낸다.
+ * 숫자가 아니면 그 API에 정해진 오류 코드로 400을 낸다. 400은 요청이 잘못됐다는 HTTP 상태 코드다.
  * 예를 들어 GET /games/abc 는 BAD_APP_ID, GET /users/abc 는 BAD_USER_ID로 답한다.
+ * throw로 오류를 던지면 errors.ts가 받아서 오류 응답을 만든다.
  */
 export function parseId(value: unknown, code: string, message: string): number {
   if (typeof value !== 'string' || !INTEGER.test(value)) throw new ApiError(400, code, message);
@@ -85,7 +89,7 @@ export function toDeal(r: RowDataPacket) {
   };
 }
 
-// ---- 할인 목록(⑤)과 게임 검색(⑧)이 함께 쓰는 규칙
+// ---- ⑤ 할인 게임 목록과 ⑧ 게임 검색이 함께 쓰는 규칙
 
 /**
  * 검색 칸에 넣은 글자(q)를 검사하고, 앞뒤 공백을 뗀 검색어를 돌려준다.
@@ -130,12 +134,15 @@ export const storeUrlOf = (appId: number) => `https://store.steampowered.com/app
 
 /**
  * 한 쪽에 나온 게임들의 태그를 쿼리 한 번으로 모두 읽는다. 게임마다 따로 읽으면 게임 수만큼 DB에 물어야 한다.
- * Map은 열쇠로 값을 바로 찾는 상자다. Steam 앱 번호마다 태그 목록을 가나다 순으로 담는다
+ * Map은 열쇠로 값을 바로 찾는 상자다. Steam 앱 번호마다 태그 목록을 태그 이름 순으로 담는다.
+ * async와 await: DB 응답처럼 시간이 걸리는 일을 기다렸다가 다음 줄로 넘어가게 한다.
+ * 그래서 async 함수는 값을 바로 주지 않고 Promise, 곧 "나중에 끝날 일"을 돌려준다
  */
 export async function tagsByApp(appIds: number[]): Promise<Map<number, string[]>> {
   const tags = new Map<number, string[]>();
   if (appIds.length === 0) return tags;
-  // IN (?) 자리에는 목록이 통째로 들어간다
+  // SQL의 ?는 값이 들어갈 빈자리다. IN (?) 자리에는 목록이 통째로 들어간다.
+  // db.query는 [읽은 줄 목록, 칸 정보]를 돌려준다. [rows]는 그중 읽은 줄 목록만 꺼내 담는다는 뜻이다
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT gt.steam_app_id, t.tag_name
        FROM game_tag gt JOIN tag t ON t.tag_id = gt.tag_id
@@ -173,7 +180,7 @@ export const ownedFlag = (owned: Set<number> | null, appId: number | null) =>
   owned === null ? null : appId !== null && owned.has(appId);
 
 /**
- * DB의 게임 한 줄을 할인 목록(⑤)과 게임 검색(⑧)의 게임 항목 모양으로 바꾼다.
+ * DB의 게임 한 줄을 ⑤ 할인 게임 목록과 ⑧ 게임 검색의 게임 항목 모양으로 바꾼다.
  * 줄에는 steam_app_id, itad_game_id, title, type, banner_url, 평가 칸, 할인 칸(DEAL_COLUMNS)이 있어야 한다.
  * tags는 tagsByApp으로 미리 읽어 둔 태그다. 태그가 없으면 빈 목록이다
  */

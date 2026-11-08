@@ -38,9 +38,12 @@ const ORDER_BY = {
   // 평가가 없는 상품은 all=true일 때만 나온다. 높은 순(DESC)으로 정렬하면 비어 있는 값(NULL)은 맨 뒤로 간다
   rating: 'g.steam_review_score DESC, g.steam_review_count DESC, d.itad_game_id ASC',
 } as const;
+// Sort는 discount, price, ending, rating 네 이름 중 하나만 될 수 있는 값의 모양이다
 type Sort = keyof typeof ORDER_BY;
 
-// 보낸 sort 값이 위 네 가지 중 하나인지 확인한다
+// 보낸 sort 값이 위 네 가지 중 하나인지 확인한다.
+// (v) => ...는 v를 받아 =>의 오른쪽 값을 돌려주는 짧은 함수다.
+// v is Sort는 true를 돌려주면 그 뒤로 v를 정렬 이름으로 믿고 써도 된다는 표시다
 const isSort = (v: unknown): v is Sort => typeof v === 'string' && Object.hasOwn(ORDER_BY, v);
 // 정규식은 글자의 모양을 검사하는 식이다. NUMBER는 "1000"이나 "1000.5" 같은 0 이상의 숫자를 통과시킨다
 const NUMBER = /^\d+(\.\d+)?$/;
@@ -58,7 +61,8 @@ dealsRouter.get('/deals', async (req, res) => {
     throw new ApiError(400, 'BAD_SORT', 'sort는 discount, price, ending, rating 중 하나여야 합니다.');
   }
 
-  // 한 쪽에 몇 개를 줄지(limit)와 앞에서 몇 개를 건너뛸지(offset)다. 규칙은 shapes.ts의 parsePage에 있다
+  // 한 쪽에 몇 개를 줄지(limit)와 앞에서 몇 개를 건너뛸지(offset)다. 규칙은 shapes.ts의 parsePage에 있다.
+  // { limit, offset } = ...는 돌려받은 묶음의 두 칸을 같은 이름의 변수 두 개에 나눠 담는다는 뜻이다
   const { limit, offset } = parsePage(q);
 
   // 보유 표시를 붙일 사용자다. 보내지 않아도 된다. 숫자가 아니면 excludeOwnedBy와 같은 400 BAD_USER_ID로 답한다
@@ -72,7 +76,8 @@ dealsRouter.get('/deals', async (req, res) => {
   const params: unknown[] = [COUNTRY];
 
   // 기본은 검증된 게임만 보여 준다. 리뷰 긍정 80% 이상이고 리뷰가 500개 이상인 게임이다.
-  // all=true면 기준에 못 미치는 게임과 DLC, 묶음 상품까지 모두 보여 준다
+  // 맞춤 추천 후보와 같은 기준이다. ⑧ 게임 검색은 이 기준으로 거르지 않는다.
+  // all=true면 검증된 게임이 아닌 게임과 DLC, 묶음 상품까지 모두 보여 준다
   const all = q.all === 'true';
   if (!all) {
     where.push('g.steam_review_score >= ? AND g.steam_review_count >= ?');
@@ -80,7 +85,8 @@ dealsRouter.get('/deals', async (req, res) => {
   }
 
   if (q.tag !== undefined) {
-    // 태그 필터다. 명세서에 이 값의 오류 코드가 없어서, 없는 태그를 보내면 오류 대신 빈 목록이 된다
+    // 태그 필터다. 명세서에 이 값의 오류 코드가 없어서, 없는 태그를 보내면 오류 대신 빈 목록이 된다.
+    // EXISTS는 괄호 안 쿼리에 맞는 줄이 하나라도 있으면 참이다. 이 게임에 그 태그가 붙어 있는지 본다
     where.push(`EXISTS (SELECT 1 FROM game_tag gt JOIN tag t ON t.tag_id = gt.tag_id
                          WHERE gt.steam_app_id = g.steam_app_id AND t.tag_name = ?)`);
     params.push(String(q.tag));
@@ -89,7 +95,8 @@ dealsRouter.get('/deals', async (req, res) => {
   if (q.q !== undefined) {
     // 제목 검색이다. 응답의 title과 같은 값에서 찾는다.
     // game 표의 이름이 있으면 그 이름이고, 없으면 할인 정보에 붙은 이름이다.
-    // 검색어 검사(1~100자)와 %, _ 를 글자 그대로 찾는 방법은 게임 검색(⑧)과 같은 shapes.ts의 함수를 쓴다
+    // COALESCE는 앞의 값이 비어 있으면 뒤의 값을 쓴다.
+    // 검색어 검사(1~100자)와 %, _ 를 글자 그대로 찾는 방법은 ⑧ 게임 검색과 같은 shapes.ts의 함수를 쓴다
     const search = parseSearch(q.q);
     where.push(`COALESCE(g.title, d.title) LIKE ? ESCAPE '!'`);
     params.push(likeContains(search));
@@ -123,14 +130,16 @@ dealsRouter.get('/deals', async (req, res) => {
 
   // ---- DB 읽기
   // 할인 표(d)에 게임 표(g)를 ITAD 게임 ID로 잇는다. 할인 중인지는 할인 표의 한국 줄로만 정한다.
-  // 기본은 JOIN이라 game 표에 있는 게임만 남는다. 검증 기준도 game 표의 평가로 거른다.
-  // all=true면 LEFT JOIN이라, game 표에 없는 DLC나 묶음 상품도 할인 정보만으로 나온다
+  // 기본은 JOIN이라 game 표에 있는 게임만 남는다. 검증된 게임인지도 game 표의 평가로 거른다.
+  // LEFT JOIN은 짝이 없어도 왼쪽 표의 줄을 남기는 연결 방식이다.
+  // 그래서 all=true면 game 표에 없는 DLC나 묶음 상품도 할인 정보만으로 나온다
   const from = `FROM discounted_game d
                 ${all ? 'LEFT JOIN' : 'JOIN'} game g ON g.itad_game_id = d.itad_game_id
                WHERE ${where.join(' AND ')}`;
 
   // Promise.all은 여러 일을 동시에 시작하고, 모두 끝날 때까지 기다린다.
-  // 전체 개수 세기와 이번 쪽 읽기는 서로 기다릴 필요가 없어서 함께 보낸다
+  // 전체 개수 세기와 이번 쪽 읽기는 서로 기다릴 필요가 없어서 함께 보낸다.
+  // [[countRows], [rows]]는 두 쿼리 결과에서 각각 첫 칸, 곧 읽은 줄 목록만 꺼내 담는다는 뜻이다
   const [[countRows], [rows]] = await Promise.all([
     db.query<RowDataPacket[]>(`SELECT COUNT(*) AS total ${from}`, params),
     db.query<RowDataPacket[]>(
@@ -151,7 +160,8 @@ dealsRouter.get('/deals', async (req, res) => {
   const appIds = rows.map((r) => r.steam_app_id).filter((id) => id !== null);
   const [tags, owned] = await Promise.all([tagsByApp(appIds), ownedAmong(userId, appIds)]);
 
-  // ---- 명세서 ⑤의 응답 모양으로 옮기기. 게임 항목 모양은 shapes.ts의 toGameItem이 정한다
+  // ---- 명세서 ⑤ 할인 게임 목록의 응답 모양으로 옮기기. 게임 항목 모양은 shapes.ts의 toGameItem이 정한다.
+  // ...toGameItem(r, tags)는 toGameItem이 만든 칸을 그대로 펼쳐 넣는다는 뜻이다. 그 뒤에 owned를 더한다
   res.json({
     total: countRows[0].total,
     limit,

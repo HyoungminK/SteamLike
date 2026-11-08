@@ -6,7 +6,7 @@
  * 1. GET /users/{userId}/recommendations 요청의 정렬 기준(priority)과 쪽(page)을 검사한다.
  * 2. 추천 점수 계산은 db/03_recommend.sql이 모두 한다. 이 파일은 recommend.ts로 실행만 맡긴다.
  * 3. 계산 결과에 없는 배너, 정가, 할인 페이지 주소를 DB에서 한 번 더 읽어 붙인다.
- * 4. 명세서 ③의 응답 모양으로 옮겨 돌려준다.
+ * 4. 명세서 ③ 맞춤 추천의 응답 모양으로 옮겨 돌려준다.
  */
 import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
@@ -84,7 +84,7 @@ recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => 
       tagPoint: r.tag_pt,
       companyPoint: r.company_pt,
       reasons: toReasons(r),
-      // 추천 후보는 검증 기준을 넘은 게임만이라 평가가 늘 있다
+      // 추천 후보는 검증된 게임만이라 평가가 늘 있다
       review: { score: r.review, count: r.reviews, adjusted: r.adj_rating },
       // deal은 다른 API와 같은 모양(shapes.ts의 toDeal)으로 만든다.
       // 할인가, 할인율, 최저가 여부, 종료 시각은 추천 결과에서 가져온다.

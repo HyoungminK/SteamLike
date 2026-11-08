@@ -1,5 +1,5 @@
 /**
- * 화면에서 입장 버튼을 누르면 enter.ts가 이 파일을 통해 Steam에 묻는다.
+ * 화면에서 입장 버튼이나 새로고침 버튼을 누르면 enter.ts가 이 파일을 통해 Steam에 묻는다.
  *
  * 하는 일
  * 1. 입력한 글자가 17자리 SteamID인지, 프로필 주소인지, 프로필 이름인지 알아본다.
@@ -22,7 +22,7 @@ const steamKey = () => (process.env.STEAM_API_KEY ?? '').trim();
 
 /**
  * 서버에 Steam API 키가 있는지 알려 준다. 없으면 Steam에 묻는 일을 모두 건너뛴다.
- * docs/api.md ① 입장하기에 정한 규칙이다.
+ * docs/api.md ① 입장하기와 ①-1 새로고침에 정한 규칙이다.
  * 키 없이도 더미 DB로 연습할 수 있게 하려는 것이다.
  */
 export const hasSteamKey = () => steamKey() !== '';
@@ -31,7 +31,7 @@ export const hasSteamKey = () => steamKey() !== '';
 // 짧은 시간에 요청을 몰아 보내면 Steam이 429로 막을 수 있어서 간격을 둔다.
 // 429는 "요청이 너무 많다"는 HTTP 상태 코드다
 const GAP_MS = 400;
-// 한 번만 시도하고 10초 안에 답이 없으면 실패로 본다. 입장 화면이 너무 오래 멈춰 있지 않게 하려는 것이다
+// 한 번만 시도하고 10초 안에 답이 없으면 실패로 본다. 입장이나 새로고침이 너무 오래 멈춰 있지 않게 하려는 것이다
 const TIMEOUT_MS = 10000;
 
 // Steam 쪽 문제를 화면에 알릴 오류다.
@@ -164,7 +164,7 @@ const STORE_CONTEXT = { language: 'english', country_code: 'KR', steam_realm: 1 
  * 결과는 Map이다. Map은 열쇠로 값을 바로 찾는 상자로, 여기서는 Steam 앱 번호마다 받은 정보를 담는다.
  * 찾은 게임만 담는다. 상점에 없는 게임이나 실패한 묶음의 게임은 빠진다.
  * 부르는 쪽은 빠진 게임을 "Steam App 123456"이라는 이름과 평가 없음으로 넣는다.
- * 이름을 못 받았다고 입장을 막을 수는 없으므로 여기서는 오류를 내지 않는다.
+ * 이름을 못 받았다고 불러오기를 막을 수는 없으므로 여기서는 오류를 내지 않는다.
  */
 export async function getStoreItems(appids: number[]): Promise<Map<number, StoreItem>> {
   const found = new Map<number, StoreItem>();

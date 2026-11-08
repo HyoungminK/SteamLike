@@ -4,7 +4,7 @@
  * 하는 일
  * 1. GET /users/{userId} 요청을 받는다.
  * 2. 보유 게임 수, 위시리스트 수, 마지막으로 Steam에서 불러온 시각을 DB에서 읽어 돌려준다.
- * 3. DB에 저장된 값만 읽고, Steam에서 다시 불러오지는 않는다. 다시 불러오려면 입장을 다시 한다.
+ * 3. DB에 저장된 값만 읽고, Steam에서 다시 불러오지는 않는다. 다시 불러오는 일은 입장하기와 새로고침이 한다.
  * 4. 없는 사용자면 404 USER_NOT_FOUND로 답한다.
  */
 import { Router } from 'express';
@@ -21,7 +21,7 @@ export const usersRouter = Router();
 
 /**
  * 사용자 한 명의 요약을 DB에서 읽는다. 없는 사용자면 null을 돌려준다.
- * ② 내 정보와 ① 입장하기가 같은 모양으로 답하려고 이 함수를 함께 쓴다.
+ * ② 내 정보, ① 입장하기, ①-1 새로고침이 같은 모양으로 답하려고 이 함수를 함께 쓴다.
  * async 함수는 DB 응답처럼 시간이 걸리는 일을 기다리는 함수다. 안에서 await로 결과를 기다린다.
  */
 export async function findUserSummary(userId: number) {

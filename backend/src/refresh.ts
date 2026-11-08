@@ -5,7 +5,7 @@
  * 하는 일
  * 1. POST /users/{userId}/refresh 요청을 받는다. 없는 사용자면 404 USER_NOT_FOUND로 답한다.
  * 2. ① 입장하기와 같은 불러오기(enter.ts의 syncLibrary)로 Steam에서 보유 게임과 위시리스트를 다시 받는다.
- *    ①과 달리 5분 규칙이 없어서, 방금 불러왔어도 다시 받는다.
+ *    ① 입장하기와 달리 5분 규칙이 없어서, 방금 불러왔어도 다시 받는다.
  * 3. 같은 사용자의 불러오기가 이미 진행 중이면(입장 포함) Steam에 또 묻지 않고 그 결과를 함께 기다린다.
  * 4. 그렇지 않은데 같은 사용자가 10초 안에 다시 불렀으면 Steam에 묻지 않고 지금 정보를 돌려준다.
  * 5. ② 내 정보와 같은 모양에 refreshed와 isPrivate를 더해 답한다. 10초 규칙에 걸리면 retryAfterSeconds도 더한다.
@@ -36,6 +36,7 @@ const COOLDOWN_MS = 10_000;
 // Map은 열쇠로 값을 바로 찾는 상자다
 const lastRefreshAt = new Map<number, number>();
 
+// async (req, res) => { ... }는 이 주소로 요청이 올 때마다 실행할 함수다. =>의 왼쪽이 받는 값이다.
 // req는 화면이 보낸 요청, res는 돌려줄 응답이다. req.params.userId에는 주소의 {userId} 자리 값이 들어 있다.
 // async와 await: Steam이나 DB의 답처럼 시간이 걸리는 일을 기다렸다가 다음 줄로 넘어가게 한다
 refreshRouter.post('/users/:userId/refresh', async (req, res) => {
@@ -77,7 +78,8 @@ refreshRouter.post('/users/:userId/refresh', async (req, res) => {
   lastRefreshAt.set(userId, now);
 
   // 불러오기는 ① 입장하기와 같은 함수다. 비공개면 아무것도 지우지 않고 isPrivate가 true로 온다.
-  // Steam이 실패하면 syncLibrary가 502 STEAM_ERROR를 던지고, DB는 그대로다
+  // Steam이 실패하면 syncLibrary가 502 STEAM_ERROR를 던지고, DB는 그대로다.
+  // { synced, isPrivate } = ...는 돌려받은 묶음의 두 칸을 같은 이름의 변수 두 개에 나눠 담는다는 뜻이다
   const { synced, isPrivate } = await syncLibrary(userId, before.steamId);
 
   // 바뀐 개수와 불러온 시각을 다시 읽어서 답한다.

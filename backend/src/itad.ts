@@ -1,5 +1,5 @@
 /**
- * 화면에서 게임 상세를 열거나 할인 목록을 볼 때 쓰이는 게임 정보와 할인 정보를, 이 파일이 ITAD에서 받아 온다.
+ * 화면에서 게임 상세를 열거나, 할인 목록을 보거나, 게임을 검색할 때 쓰이는 정보를 이 파일이 ITAD에서 받아 온다.
  * ITAD(IsThereAnyDeal)는 게임 가격과 정보를 모아 주는 외부 서비스다.
  *
  * 하는 일
@@ -19,7 +19,9 @@ import { spacer } from './throttle';
 
 // ITAD 주소와 키는 환경 변수(process.env)에서만 읽는다. 환경 변수는 .env 파일처럼 코드 밖에서 정하는 설정 값이다.
 // ITAD_API_BASE를 비우면 진짜 ITAD에 묻는다. 시험할 때만 가짜 서버 주소로 바꾼다.
-// 정규식 /\/$/는 주소 맨 끝의 빗금을 찾는다. 뒤에 경로를 붙일 때 빗금이 두 번 겹치지 않게 지운다
+// () => ...는 =>의 오른쪽 값을 돌려주는 짧은 함수다. 그래서 부를 때마다 환경 변수를 새로 읽는다.
+// 정규식은 글자의 모양을 검사하는 식이다. /\/$/는 주소 맨 끝의 빗금을 찾는다.
+// 뒤에 경로를 붙일 때 빗금이 두 번 겹치지 않게 지운다
 const itadBase = () => (process.env.ITAD_API_BASE || 'https://api.isthereanydeal.com').replace(/\/$/, '');
 const itadKey = () => (process.env.ITAD_API_KEY ?? '').trim();
 
@@ -34,7 +36,7 @@ const LOOKUP_BATCH = 200; // Lookup 한 번에 묶어 묻는 게임 수다
 const GAP_MS = 320;
 const TIMEOUT_MS = 10000; // 10초 안에 답이 없으면 실패로 본다
 // ITAD 게임 ID의 모양이다. 8-4-4-4-12자리의 영문과 숫자로 된 36자 고유값(UUID)이고, DB 칸도 36자다.
-// 정규식은 글자의 모양을 검사하는 식이다. 대소문자는 가리지 않는다
+// 끝의 i 때문에 대소문자는 가리지 않는다
 const ITAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // 모든 ITAD 요청이 이 한 줄에 선다.
@@ -45,6 +47,7 @@ const waitTurn = spacer(GAP_MS);
 // body가 있으면 POST로, 없으면 GET으로 보낸다.
 // 연결이 안 되거나 10초가 지나 답이 없으면 오류를 내지 않고 null을 돌려준다. 부르는 쪽이 일시적 실패로 처리한다.
 // async와 await: 응답처럼 시간이 걸리는 일을 기다렸다가 다음 줄로 넘어가게 한다.
+// 그래서 async 함수는 값을 바로 주지 않고 Promise, 곧 "나중에 끝날 일"을 돌려준다.
 // try와 catch: try 안에서 오류가 나면 멈추지 않고 catch로 넘어간다
 async function itadFetch(path: string, body?: unknown): Promise<Response | null> {
   await waitTurn();
@@ -68,13 +71,14 @@ async function itadFetch(path: string, body?: unknown): Promise<Response | null>
 // - found: 찾았다. value에 받은 값이 있다
 // - missing: ITAD가 그런 게임이 없다고 했다
 // - failed: 일시적으로 실패했다. 답이 없거나, 429나 서버 오류처럼 200이 아닌 답이었다. why에 까닭이 있다
+// Got<T>의 T 자리에는 받은 값의 모양이 들어간다. 예를 들어 Got<string>이면 value가 글자다
 export type Got<T> = { kind: 'found'; value: T } | { kind: 'missing' } | { kind: 'failed'; why: string };
 const MISSING = { kind: 'missing' } as const;
 const failed = (why: string) => ({ kind: 'failed', why }) as const;
 
 // ---- Lookup: Steam 앱 번호로 ITAD 게임 ID 찾기
 // 여러 게임을 한 번에 묻는다. 결과는 Map으로, Steam 앱 번호마다 ITAD 게임 ID를 담는다.
-// Map은 열쇠로 값을 바로 찾는 상자다. ITAD가 모르는 게임은 null이고, ID 모양이 이상한 값은 결과에서 뺀다
+// Map은 열쇠로 값을 바로 찾는 상자다. ITAD가 모르는 게임은 null이고, ITAD 게임 ID 모양이 이상한 값은 뺀다
 async function lookupBatch(appids: number[]): Promise<Got<Map<number, string | null>>> {
   const res = await itadFetch(`/lookup/id/shop/${STEAM_SHOP_ID}/v1`, appids.map((appid) => `app/${appid}`));
   if (res === null) return failed('응답 없음');
@@ -88,7 +92,7 @@ async function lookupBatch(appids: number[]): Promise<Got<Map<number, string | n
   if (typeof body !== 'object' || body === null) return failed('알 수 없는 응답');
 
   // ITAD는 {"app/123456": "ITAD 게임 ID" 또는 null} 모양으로 답한다.
-  // ID는 소문자로 맞춘다. 같은 ID가 대소문자만 달리 와도 같은 ID로 다루려는 것이다
+  // ITAD 게임 ID는 소문자로 맞춘다. 대소문자만 다르게 와도 같은 ITAD 게임 ID로 다루려는 것이다
   const ids = new Map<number, string | null>();
   for (const appid of appids) {
     const itadId = body[`app/${appid}`];
@@ -99,10 +103,10 @@ async function lookupBatch(appids: number[]): Promise<Got<Map<number, string | n
 }
 
 /**
- * ① 입장하기에서 처음 보는 게임들의 ITAD 게임 ID를 200개씩 묶어 찾는다.
+ * 불러오기에서 처음 보는 게임들의 ITAD 게임 ID를 200개씩 묶어 찾는다. 입장하기와 새로고침이 모두 여기를 거친다.
  * 찾은 게임만 결과에 담는다. 키가 없거나, 묶음이 실패했거나, ITAD가 모르는 게임은 빠진다.
  * 부르는 쪽은 빠진 게임을 ITAD 게임 ID 없이 넣고, 나중에 게임 정보 대기열이 다시 찾아본다.
- * ITAD 문제로 입장 자체가 막히지 않게 여기서는 오류를 내지 않는다.
+ * ITAD 문제로 불러오기 자체가 막히지 않게 여기서는 오류를 내지 않는다.
  */
 export async function lookupItadIds(appids: number[]): Promise<Map<number, string>> {
   const found = new Map<number, string>();
@@ -129,7 +133,7 @@ async function lookupOne(appId: number): Promise<Got<string>> {
   return itadId === null ? MISSING : { kind: 'found', value: itadId };
 }
 
-// ---- 게임 검색 (docs/api.md ⑧). 화면의 검색 창에서 찾는 게임이 우리 DB에 없을 때 search.ts가 쓴다
+// ---- docs/api.md ⑧ 게임 검색. 찾는 게임이 우리 DB에 없거나 화면에서 "더 찾기"를 누르면 search.ts가 쓴다
 
 /**
  * ITAD에서 제목으로 게임을 찾는다. results는 받을 개수(1~100)다.
@@ -304,7 +308,8 @@ function readInfo(info: any): GameInfo {
 
 // 태그 이름으로 tag 표의 태그 ID를 찾고, 없으면 새로 넣는다.
 // 대소문자와 악센트는 DB의 비교 규칙대로 가리지 않는다. "Indie"와 "indie"는 같은 태그다.
-// SQL의 ?는 값이 들어갈 빈자리다. 값을 글자로 이어 붙이지 않아서, 태그 이름에 따옴표가 있어도 쿼리가 망가지지 않는다
+// SQL의 ?는 값이 들어갈 빈자리다. 값을 글자로 이어 붙이지 않아서, 태그 이름에 따옴표가 있어도 쿼리가 망가지지 않는다.
+// conn.query는 [읽은 줄 목록, 칸 정보]를 돌려준다. [found]는 그중 읽은 줄 목록만 꺼내 담는다는 뜻이다
 async function tagIdOf(conn: PoolConnection, name: string): Promise<number> {
   const [found] = await conn.query<RowDataPacket[]>('SELECT tag_id FROM tag WHERE tag_name = ?', [name]);
   if (found.length > 0) return found[0].tag_id;
@@ -344,7 +349,7 @@ async function saveInfo(
       );
     }
     if (linkFrom !== undefined) {
-      // ① 입장하기와 같은 규칙이다. 다른 게임이 이미 쓰는 ID면 IGNORE가 이 줄을 건너뛰어 ID가 그대로 남는다.
+      // 불러오기(enter.ts)와 같은 규칙이다. 다른 게임이 이미 쓰는 ID면 IGNORE가 이 줄을 건너뛰어 ID가 그대로 남는다.
       // itad_game_id <=> ? 조건: 우리가 확인했던 값 그대로일 때만 바꾼다.
       // <=>는 비어 있는 값(NULL)끼리도 같다고 보는 비교다. 보통의 =는 NULL끼리 같다고 보지 않는다
       await conn.query('UPDATE IGNORE game SET itad_game_id = ? WHERE steam_app_id = ? AND itad_game_id <=> ?', [
@@ -371,7 +376,8 @@ async function saveInfo(
       [f.title, f.type, f.releaseDate, f.banner, ...(f.review ? [f.review.score, f.review.count] : []), appId],
     );
 
-    // 태그: 이 게임의 태그를 모두 지우고 새로 넣는다. 같은 태그 ID가 두 번 들어가지 않게 Set에 모은다
+    // 태그: 이 게임의 태그를 모두 지우고 새로 넣는다. 같은 태그 ID가 두 번 들어가지 않게 Set에 모은다.
+    // VALUES ?에는 넣을 줄 여러 개가 한꺼번에 들어간다
     await conn.query('DELETE FROM game_tag WHERE steam_app_id = ?', [appId]);
     const tagIds = new Set<number>();
     for (const name of f.tags) tagIds.add(await tagIdOf(conn, name));
@@ -381,8 +387,7 @@ async function saveInfo(
 
     // 회사: 이 게임의 회사를 모두 지우고 새로 넣는다.
     // 회사는 ITAD 회사 ID로 company 표에서 찾고, 없으면 새로 넣는다. 이미 있던 회사의 이름은 바꾸지 않는다.
-    // 같은 회사가 개발사와 배급사로 두 번 와도 company 표에는 한 번만 넣으려고, 회사 ID마다 이름 하나를 Map에 모은다.
-    // Map은 열쇠로 값을 바로 찾는 상자다
+    // 같은 회사가 개발사와 배급사로 두 번 와도 company 표에는 한 번만 넣으려고, 회사 ID마다 이름 하나를 Map에 모은다
     await conn.query('DELETE FROM game_company WHERE steam_app_id = ?', [appId]);
     if (f.companies.length > 0) {
       const names = new Map<number, string>();
@@ -403,7 +408,7 @@ async function saveInfo(
     await conn.rollback();
     throw e;
   } finally {
-    conn.release(); // 성공하든 실패하든 빌린 연결을 돌려준다
+    conn.release(); // finally 안은 성공하든 실패하든 마지막에 한다. 빌린 연결을 돌려준다
   }
 }
 
@@ -426,14 +431,14 @@ export const INFO_DAYS = 7;
 
 // 지금 받고 있는 게임들이다. 같은 게임을 동시에 부르면 ITAD에는 한 번만 묻는다.
 // 예를 들어 게임 정보 대기열이 받고 있는 게임을 누가 상세 화면으로 열면, 새로 묻지 않고 그 결과를 함께 기다린다.
-// Map은 열쇠로 값을 바로 찾는 상자다. Steam 앱 번호마다 진행 중인 일을 담는다
+// Steam 앱 번호마다 진행 중인 일을 담는다
 const inFlight = new Map<number, Promise<InfoResult>>();
 
 /**
  * 게임 하나의 정보를 ITAD에서 받아 DB에 저장하고, 결과(saved, missing, failed)를 돌려준다.
  * 같은 게임을 이미 받고 있으면 그 일이 끝나기를 함께 기다린다.
  * ITAD 게임 ID가 없는 게임은 Lookup으로 먼저 찾는다.
- * 정보를 받은 적이 있는 게임은 7일 갱신 때 Lookup으로 ITAD 게임 ID를 다시 확인한다.
+ * 정보를 받은 지 7일이 지나 다시 받을 때는 Lookup으로 ITAD 게임 ID를 다시 확인한다.
  */
 export function fetchGameInfo(appId: number): Promise<InfoResult> {
   const running = inFlight.get(appId);
@@ -445,7 +450,7 @@ export function fetchGameInfo(appId: number): Promise<InfoResult> {
 }
 
 // ITAD가 준 ITAD 게임 ID를 다른 게임이 이미 쓸 때 서버 창에 남기는 기록이다. 세 곳에서 같은 모양으로 남긴다.
-// - 7일 갱신에서 ID를 다시 확인했더니 다른 게임과 겹쳤다
+// - 7일이 지나 다시 받을 때 ID를 다시 확인했더니 다른 게임과 겹쳤다
 // - ID가 비어 있던 게임의 Lookup 결과가 다른 게임과 겹쳤다
 // - 저장 직전에 ID를 붙이지 못했다. 확인한 뒤 그사이 다른 게임이 그 ID를 가져갔다
 // 어떻게 처리할지는 실제 데이터를 보고 정하기로 했다. 지금은 ID를 붙이지 않고 기록만 남긴다
@@ -453,7 +458,7 @@ function warnTaken(appId: number, ours: string | null, given: string, owner: num
   console.warn(`ITAD 번호 겹침: 게임 ${appId}(우리 번호 ${ours ?? '없음'})에 ITAD가 ${given}를 줌, ${given}는 게임 ${owner}가 씀`);
 }
 
-// 7일 갱신 때 있던 ITAD 게임 ID를 다시 확인한다. Lookup을 다시 해서 앞으로 쓸 ID를 돌려준다.
+// 7일이 지나 다시 받을 때 있던 ITAD 게임 ID를 다시 확인한다. Lookup을 다시 해서 앞으로 쓸 ID를 돌려준다.
 // - 같은 ID, ITAD가 모름(null), Lookup 실패, 다른 게임이 쓰는 ID: 있던 ID를 그대로 쓴다
 // - 아무도 안 쓰는 다른 ID: 새 ID를 쓴다. 실제로 바꾸는 일은 saveInfo가 정보 저장과 같은 트랜잭션에서 한다
 async function recheckItadId(appId: number, current: string): Promise<string> {
@@ -495,8 +500,8 @@ async function fetchGameInfoOnce(appId: number): Promise<InfoResult> {
   // 1단계: 어떤 ITAD 게임 ID로 정보를 받을지 정한다.
   // - ID가 비어 있으면(대기열에 들어온 게임이나 처음 보는 게임) Lookup으로 찾는다.
   //   찾은 ID를 다른 게임이 이미 쓰면 붙이지 않고 겹침 기록만 남긴다.
-  //   ① 입장하기가 ID가 겹쳐서 비운 채로 넣은 게임도, 대기열이 여기서 다시 찾아보므로 이 기록에 잡힌다
-  // - ID가 있고 정보를 받은 적도 있으면(7일 갱신) Lookup으로 ID를 다시 확인한다
+  //   불러오기가 ID가 겹쳐서 비운 채로 넣은 게임도, 대기열이 여기서 다시 찾아보므로 이 기록에 잡힌다
+  // - ID가 있고 정보를 받은 적도 있으면, 곧 7일이 지나 다시 받는 것이면 Lookup으로 ID를 다시 확인한다
   // - ID는 있지만 정보를 받은 적이 없으면 그 ID로 바로 받는다
   let itadId: string | null = exists ? rows[0].itad_game_id : null;
   let linkFrom: string | null | undefined; // ID를 어떻게 할지다. saveInfo 설명을 본다. 그대로 두면 undefined다
