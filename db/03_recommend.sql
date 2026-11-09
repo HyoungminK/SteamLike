@@ -26,7 +26,7 @@ mine AS (
   SELECT steam_app_id,
          LN(1 + playtime_minutes / 60) + LN(1 + playtime_2weeks_minutes / 60) AS w
   FROM owned_game
-  WHERE user_id = @uid AND playtime_minutes > 0
+  WHERE user_id = @uid
 ),
 -- ② 태그 희소도: 붙은 게임이 많은 흔한 태그일수록 작음
 rarity AS (
