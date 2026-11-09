@@ -11,7 +11,7 @@
 //   1) Steam  GetOwnedGames, GetWishlist   사용자마다 보유 게임·플레이 시간·위시리스트
 //   2) ITAD   Lookup (Steam AppID → ITAD 번호)
 //   3) ITAD   Deals  (나라별 Steam 할인, 쪽마다 최대 200개)
-//   4) ITAD   Game Info (태그·개발사·배급사·리뷰) — 보유(플레이한 것)·위시·할인 게임
+//   4) ITAD   Game Info (태그·개발사·배급사·리뷰) — 전체 보유(0분 포함)·위시 게임
 //   5) 게임 목록 채우기: 기준(긍정 비율·리뷰 수)을 넘는 Steam 게임 전부를 실행할 때마다 CATALOG_MINUTES분씩 이어서 받음
 //      Steam  GetAppList (모든 게임 번호) → GetItems (200개씩 리뷰 수·긍정 비율 확인)
 //      ITAD   Lookup → Game Info (리뷰가 많은 게임부터 하나씩)
@@ -115,6 +115,9 @@ async function main() {
   const wishApps = new Set(users.flatMap((u) => u.wish));
   const allApps = [...new Set([...appNames.keys(), ...wishApps])];
   const lookup = await lookupItadIds(allApps, 'itad_lookup.json');
+  const infos = loadJson('itad_info.json', {}); // 매핑 보완 시 검증한 정보도 재사용
+  await recoverMissingItadMappings(appNames, lookup, infos);
+  save('itad_lookup.json', lookup);
   log(`  ITAD Lookup: ${allApps.length}개 중 ${Object.values(lookup).filter(Boolean).length}개 찾음`);
 
   // 3) ITAD Deals: 나라별 Steam 할인
@@ -124,18 +127,17 @@ async function main() {
     log(`  ITAD 할인 ${cc}: ${deals[cc].length}개`);
   }
 
-  // 4) ITAD Game Info: 플레이한 보유 게임(많이 한 순) → 위시 순으로, 최대 INFO_MAX개
-  //    할인 게임의 정보는 따로 받지 않는다. game 테이블(게임 목록)에 있는 게임이면 ITAD 번호로 이어진다
+  // 4) ITAD Game Info: 모든 보유 게임(플레이 시간이 긴 순, 0분 포함) → 위시 순
+  //    보유 기록 자체는 GameInfo 성공 여부와 무관하게 아래 buildRows에서 모두 저장한다.
   const maxPlay = new Map();
   for (const u of users) for (const g of u.owned || []) {
-    if ((g.playtime_forever || 0) > 0) maxPlay.set(g.appid, Math.max(maxPlay.get(g.appid) || 0, g.playtime_forever));
+    maxPlay.set(g.appid, Math.max(maxPlay.get(g.appid) || 0, g.playtime_forever || 0));
   }
   const want = [];
   const push = (id) => { if (id && !want.includes(id)) want.push(id); };
   [...maxPlay.entries()].sort((a, b) => b[1] - a[1]).forEach(([appid]) => push(lookup[`app/${appid}`]));
   [...wishApps].forEach((appid) => push(lookup[`app/${appid}`]));
   if (want.length > cfg.infoMax) warn(`게임 정보가 필요한 게임 ${want.length}개 중 INFO_MAX=${cfg.infoMax}개만 받음 (나머지는 대기열로 남음)`);
-  const infos = loadJson('itad_info.json', {}); // ITAD 번호 → { fetchedAt, info } (게임 목록과 함께 씀)
   await getInfos(want.slice(0, cfg.infoMax), infos);
 
   // 5) 게임 목록 채우기 (기준을 넘는 Steam 게임 전부, 시간 한도 안에서 이어서)
@@ -182,7 +184,9 @@ async function getOwnedGames(steamId) {
     warn(`${steamId}: 보유 게임을 못 받음 (프로필 또는 '게임 세부 정보'가 비공개). 이 사용자는 보유 0개로 들어감`);
     return null;
   }
-  return games.filter((g) => Number.isInteger(g.appid) && g.appid > 0);
+  const valid = games.filter((g) => Number.isInteger(g.appid) && g.appid > 0);
+  log(`    Steam 원본 ${steamId}: 0분 보유 게임 ${valid.filter((g) => (g.playtime_forever || 0) === 0).length}개`);
+  return valid;
 }
 
 async function getWishlist(steamId) {
@@ -264,6 +268,38 @@ async function lookupItadIds(appids, rawName) {
   }
   if (rawName) save(rawName, result);
   return result;
+}
+
+// Steam AppID 조회 실패 시 제목으로 재조회한다.
+// 제목이 같아도 다른 에디션일 수 있으므로 GameInfo의 Steam AppID까지 같을 때만 연결한다.
+// 검증할 수 없으면 ITAD ID를 비워 두되 기본 보유 게임 기록은 반드시 남긴다.
+async function recoverMissingItadMappings(appNames, lookup, infos) {
+  const missing = [...appNames.entries()].filter(([appid, name]) =>
+    !lookup[`app/${appid}`] && typeof name === 'string' && name.trim());
+  let recovered = 0, ambiguous = 0;
+  for (const [appid, name] of missing) {
+    const r = await itad('GET', '/games/lookup/v1', { title: name });
+    if (r.status !== 200 || !r.json?.found || !r.json.game?.id) continue;
+    const candidate = r.json.game;
+    const equalName = (a, b) => String(a).normalize('NFKC').trim().toLocaleLowerCase('en') ===
+      String(b).normalize('NFKC').trim().toLocaleLowerCase('en');
+    if (!equalName(candidate.title, name)) { ambiguous++; continue; }
+    const id = candidate.id;
+    if (!(id in infos) || infos[id]?.info === null) {
+      // 검증용 상세 데이터: 조회 실패 시 다음 수집에서 재시도
+      await fetchInfo(id, infos);
+    }
+    const info = infos[id]?.info;
+    if (Number(info?.appid) !== Number(appid) || !equalName(info?.title, name)) {
+      ambiguous++;
+      continue;
+    }
+    lookup[`app/${appid}`] = id;
+    recovered++;
+  }
+  if (missing.length) log(`  ITAD 제목 재조회: 대상 ${missing.length}개 · AppID 검증 성공 ${recovered}개 · 미검증 ${ambiguous}개`);
+  if (missing.length > recovered) warn(`ITAD에서 확인되지 않은 보유 게임 ${missing.length - recovered}개: Steam 보유 기록은 유지하고 ITAD 상세 정보만 비워 둠`);
+  saveJson('itad_info.json', infos);
 }
 
 // 나라별 Steam 할인. 할인 여부는 discounted_game에 행이 있느냐로 정하고, 평가 거르기는 추천 쿼리가 game 테이블로 한다.
