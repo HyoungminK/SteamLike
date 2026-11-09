@@ -1,3 +1,6 @@
+/* ==========================================
+   1. 전역 리셋 & 기본 스타일
+   ========================================== */
 * {
   box-sizing: border-box;
   margin: 0;
@@ -12,14 +15,9 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-.proto-note {
-  background-color: #2b3035;
-  color: #d1d5db;
-  font-size: 12px;
-  text-align: center;
-  padding: 6px 12px;
-}
-
+/* ==========================================
+   2. 상단 헤더 GNB & 내 정보
+   ========================================== */
 header.top {
   background-color: #ffffff;
   border-bottom: 1px solid #e5e7eb;
@@ -93,6 +91,8 @@ header.top {
 .header-login-input,
 .sync-form input[type="text"],
 .ffields input[type="search"],
+.ffields input[type="text"],
+.ffields input[type="number"],
 .ask-form input[type="text"] {
   color: #1a1a1a;
   background-color: #ffffff;
@@ -100,23 +100,6 @@ header.top {
   border-radius: 6px;
   padding: 8px 12px;
   font-size: 14px;
-}
-
-.header-login-input::placeholder,
-.sync-form input[type="text"]::placeholder,
-.ffields input[type="search"]::placeholder,
-.ask-form input[type="text"]::placeholder {
-  color: #8c959f;
-  opacity: 1;
-}
-
-.header-login-input:focus,
-.sync-form input[type="text"]:focus,
-.ffields input[type="search"]:focus,
-.ask-form input[type="text"]:focus {
-  outline: none;
-  border-color: #0b7f63;
-  box-shadow: 0 0 0 3px rgba(11, 127, 99, 0.15);
 }
 
 .who {
@@ -138,6 +121,13 @@ header.top {
   font-size: 14px;
 }
 
+.avatar-img {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
 .who-text {
   display: flex;
   flex-direction: column;
@@ -149,6 +139,9 @@ header.top {
 
 .who-actions { display: flex; gap: 6px; }
 
+/* ==========================================
+   3. 공통 버튼 & 칩 & 뱃지 & 커버 이미지
+   ========================================== */
 .btn {
   background-color: #0b7f63;
   color: #ffffff;
@@ -172,6 +165,18 @@ header.top {
   cursor: pointer;
 }
 .btn-ghost:hover { background-color: #f3f4f6; }
+
+.btn-more {
+  width: 100%;
+  padding: 12px;
+  background-color: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  color: #374151;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-more:hover { background-color: #f9fafb; }
 
 .link {
   background: none;
@@ -208,13 +213,70 @@ header.top {
   font-weight: 700;
 }
 .pill.low { background-color: #d1fae5; color: #065f46; }
+.pill.wish { background-color: #fef3c7; color: #92400e; }
+.pill.own { background-color: #e0e7ff; color: #3730a3; }
 
+/* 5. 비율 고정 배너 커버 및 Fallback 박스 */
+.cover-btn {
+  width: 140px;
+  height: 80px;
+  border-radius: 8px;
+  border: none;
+  background-color: #1e293b;
+  overflow: hidden;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cover-fallback {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(135deg, #334155, #0f172a);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  text-align: center;
+}
+
+.fallback-char {
+  font-size: 24px;
+  font-weight: 800;
+  color: #0b7f63;
+}
+
+.fallback-title {
+  font-size: 10px;
+  opacity: 0.8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* ==========================================
+   4. 메인 콘텐츠 & 각 레이아웃
+   ========================================== */
 main {
   max-width: 1200px;
   margin: 24px auto;
   padding: 0 20px;
 }
 
+/* 첫 시작 화면 */
 .start {
   display: flex;
   justify-content: center;
@@ -286,6 +348,7 @@ main {
   margin-top: 4px;
 }
 
+/* 맞춤 추천 & 목록 */
 .rec-main { flex: 1; }
 .sec-head { margin-bottom: 16px; }
 .sec-head h1 { font-size: 22px; font-weight: 800; }
@@ -302,23 +365,6 @@ main {
   gap: 20px;
   position: relative;
 }
-
-.cover {
-  width: 140px;
-  height: 80px;
-  border-radius: 8px;
-  border: none;
-  background: linear-gradient(135deg, #1e293b, #0f172a);
-  color: #ffffff;
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  text-align: left;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-.cover-title { font-weight: 700; font-size: 13px; line-height: 1.2; }
 
 .rc-body { flex: 1; }
 .rc-rank { font-size: 12px; font-weight: 700; color: #6b7280; margin-bottom: 2px; }
@@ -344,7 +390,7 @@ main {
 .r-main { font-weight: 700; color: #111827; }
 
 .score {
-  width: 100px;
+  width: 120px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -359,6 +405,7 @@ main {
 .ring-val b { font-size: 24px; font-weight: 800; color: #0b7f63; }
 .ring-val small { font-size: 11px; color: #6b7280; }
 
+/* 할인 목록 레이아웃 */
 .deals-layout { display: flex; gap: 24px; }
 .filters { width: 240px; flex-shrink: 0; }
 .filters-card {
@@ -394,8 +441,6 @@ main {
   font-weight: 700;
 }
 
-.check { font-size: 13px; display: flex; align-items: center; gap: 6px; cursor: pointer; }
-
 .deals-main { flex: 1; }
 .deals-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 16px; }
 .deals-head h1 { font-size: 22px; font-weight: 800; }
@@ -411,7 +456,7 @@ main {
   flex-direction: column;
 }
 
-.dc .cover {
+.dc .cover-btn {
   width: 100%;
   height: 110px;
   border-radius: 0;
@@ -445,7 +490,17 @@ main {
 
 .rating { font-size: 12px; font-weight: 700; color: #0b7f63; }
 
-.wishlist-page { width: 100%; }
+/* 위시리스트 & 내 게임 & 자연어 질문 */
+.wishlist-page, .library-page, .ask { width: 100%; }
+
+.taste-card .taste {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  padding: 12px 16px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.sum-title { font-weight: 700; color: #374151; }
 
 .ask-head h1 { font-size: 22px; font-weight: 800; margin-bottom: 4px; }
 .ask-form { display: flex; gap: 8px; margin: 16px 0 24px; }
@@ -456,9 +511,17 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid #f3f4f6; }
 th { background: #f9fafb; font-weight: 700; }
 
+/* 모달 Drawer & 토스트 */
 .drawer-wrap { position: fixed; inset: 0; z-index: 200; display: flex; justify-content: flex-end; }
 .drawer-back { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.4); }
 .drawer { position: relative; width: 420px; height: 100%; background: #fff; padding: 24px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; }
+
+.dr-banner {
+  width: 100%;
+  height: 160px;
+  object-fit: cover;
+  border-radius: 8px;
+}
 
 .toast {
   position: fixed; bottom: 20px; right: 20px;
@@ -468,6 +531,9 @@ th { background: #f9fafb; font-weight: 700; }
 }
 .toast.show { opacity: 1; }
 
+/* ==========================================
+   5. 다크 모드 (Dark Mode) 수정 스타일
+   ========================================== */
 .theme-toggle-btn {
   padding: 6px 10px !important;
   font-size: 12px !important;
@@ -495,6 +561,7 @@ th { background: #f9fafb; font-weight: 700; }
 .dark-mode .rc,
 .dark-mode .dc,
 .dark-mode .filters-card,
+.dark-mode .taste-card .taste,
 .dark-mode .drawer {
   background-color: #1e293b !important;
   border-color: #334155 !important;
@@ -510,7 +577,8 @@ th { background: #f9fafb; font-weight: 700; }
 .dark-mode .sec-head h1,
 .dark-mode .deals-head h1,
 .dark-mode .ask-head h1,
-.dark-mode .sync-form label {
+.dark-mode .sync-form label,
+.dark-mode .sum-title {
   color: #f8fafc !important;
 }
 
@@ -534,6 +602,8 @@ th { background: #f9fafb; font-weight: 700; }
 .dark-mode .header-login-input,
 .dark-mode .sync-form input[type="text"],
 .dark-mode .ffields input[type="search"],
+.dark-mode .ffields input[type="text"],
+.dark-mode .ffields input[type="number"],
 .dark-mode .ask-form input[type="text"] {
   background-color: #0f172a !important;
   color: #f8fafc !important;
