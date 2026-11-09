@@ -1,6 +1,16 @@
-# frontend
+# React + Vite
 
-React 화면 (담당: 프론트엔드)
+This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
-화면 구성은 체험판을 기준으로 한다: 맞춤 추천(매칭 포인트와 이유, 우선순위 고르기), 할인 목록, 게임 상세, 질문하기(NL2SQL), 시작 화면(SteamID 입력).
-태그는 DB에 영어(ITAD 이름)로 들어 있으므로 화면에서 한국어 이름으로 바꿔 보여 준다.
+Currently, two official plugins are available:
+
+- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
+- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+
+## React Compiler
+
+The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+
+## Expanding the ESLint configuration
+
+If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
