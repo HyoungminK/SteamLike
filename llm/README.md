@@ -1,0 +1,135 @@
+# llm
+
+NL2SQL: 질문 → SQL 만들기 → 검사 → 실행 (담당: LLM)
+
+- 실행 전 검사: 문장 하나, SELECT(또는 WITH … SELECT)만, 허용한 8개 테이블·뷰만, `@`가 있으면 거부, LIMIT이 없으면 붙임
+- 허용 목록: my_owned_game, my_wishlist, game, discounted_game, tag, game_tag, company, game_company
+- 기준 SQL 11개(Level 1·2·3)는 `db/05_tests.sql`의 45~55번에 있다. LLM이 만든 SQL의 결과 행 수를 이것과 비교한다
+
+설정은 `.env.example`을 `.env`로 복사해서 채운다. `.env`는 저장소에 올리지 않는다.
+
+## 처음 한 번
+
+Node.js 18.18 이상이 필요하다.
+
+```bash
+cd llm
+npm install
+cp .env.example .env      # LLM_API_KEY, NL2SQL_DB_PASSWORD 채우기
+npm test                  # DB·키 없이 도는 테스트 (검사기 + 흐름)
+npm run ask -- "친구랑 같이 할 만한 2만원 이하 게임"
+npm run eval              # 기준 SQL 11개와 비교 → eval/results/ 에 표 저장
+```
+
+DB는 `db/README.md` 순서대로 01 → 02(더미) → 04를 넣어 둔다. LLM 쪽은 **nl2sql 읽기 전용 계정만** 쓴다.
+
+## 흐름
+
+```
+질문 ─▶ ① LLM: 시스템 프롬프트(스키마·규칙·용어) + 질문 → {answerable, sql, reason}
+          │ answerable=false → "DB로 답할 수 없음"과 이유를 돌려줌
+          ▼
+       ② 검사기 validateSql ── 거부 ─▶ 오류를 LLM에게 알려 주고 한 번 더 (최대 1회)
+          ▼ LIMIT 붙인 SQL
+       ③ nl2sql 계정으로 실행 (SET @app_uid → 3초 제한 → SQL → SET @app_uid = NULL)
+          │ MySQL 오류 ─▶ 오류를 LLM에게 알려 주고 한 번 더
+          ▼
+       결과 표 + LLM의 한 줄 설명
+```
+
+## 파일
+
+| 파일 | 하는 일 |
+| --- | --- |
+| `src/index.ts` | 백엔드가 가져다 쓰는 입구 |
+| `src/nl2sql.ts` | `askQuestion()`: 위 흐름 전체 |
+| `src/validate.ts` | 실행 전 SQL 검사기 |
+| `src/run.ts` | nl2sql 계정 연결 풀, `@app_uid` 순서대로 실행, 태그 목록 읽기 |
+| `src/prompt.ts` | 시스템 프롬프트 `basic`(DDL만) · `full`(열 의미·용어·태그·예시) |
+| `src/llm-client.ts` | Gemini · Claude · OpenAI 호출 (fetch, SDK 없음) |
+| `src/schema.ts` | 허용 8개 객체와 열 설명 (04의 GRANT와 같아야 함) |
+| `src/tag-ko.ts` | 영어 태그 → 한국어 이름, 한국어 표현 → 태그 힌트 (화면에서도 쓸 수 있음) |
+| `eval/questions.json` | 기준 SQL 11개 (05_tests.sql에서 옮김) |
+| `eval/eval.ts` | Level 1·2·3 × 프롬프트 정확도 평가 |
+| `eval/ask.ts` | 질문 하나 해 보기 (시연용) |
+| `test/` | 검사기 테스트, 흐름 테스트 |
+
+## 모델 바꾸기
+
+`.env`의 세 줄만 바꾼다. 코드는 그대로다.
+
+```bash
+LLM_PROVIDER=gemini     LLM_MODEL=gemini-3.8-flash    # 기본. 안정판, 무료 등급 있음
+LLM_PROVIDER=anthropic  LLM_MODEL=claude-sonnet-5-5   # 비교용. 유료 ($2 / $10 per 1M 토큰)
+LLM_PROVIDER=openai     LLM_MODEL=gpt-4.1-mini        # 비교용. 이름은 OpenAI 문서에서 확인
+```
+
+**기본 모델을 gemini-3.8-flash로 고른 이유** (2026년 11월 기준)
+
+- **무료 등급으로 개발, 평가, 시연을 모두 할 수 있다.** 팀원 누구나 카드 없이 키를 받을 수 있다.
+- **안정판이다.** `-latest` 별칭이나 preview 모델은 중간에 바뀔 수 있어, 평가 결과를 다시 재면 숫자가 달라질 수 있다.
+- **충분히 강하다.** 우리 스키마는 8개 객체뿐이라 최상위 모델이 필요하지 않다. 정확도는 `npm run eval`로 직접 확인한다.
+- **주의:** 무료 등급에서는 입력과 출력이 Google의 모델 개선에 쓰일 수 있다. 더미 데이터와 게임 질문만 다루므로 괜찮지만, 실제 SteamID 같은 개인 정보는 질문에 넣지 않는다.
+
+**비교 모델로 claude-sonnet-5-5를 둔 이유**
+
+- 평가 한 번(질문 11개 × 프롬프트 2종, 고치기 포함)에 몇백 원 수준이다.
+- Gemini보다 정확도가 높게 나오면, 보고서에 "정확도와 비용의 트레이드오프"로 쓸 수 있다.
+
+모델마다 평가를 돌리면 `eval/results/`에 모델 이름이 붙은 표가 따로 남는다. 이 표들로 모델을 비교할 수 있다.
+
+## 백엔드에서 쓰기
+
+`backend/`에서 이 폴더를 가져다 쓴다. 예: `backend/package.json`에 `"steamjoa-llm": "file:../llm"`을 넣거나, tsx로 상대 경로를 import 한다.
+
+```ts
+import { askQuestion, createGenerator, configFromEnv, createNl2SqlPool, dbConfigFromEnv, loadTagNames } from 'steamjoa-llm';
+
+const nl2sqlPool = createNl2SqlPool(dbConfigFromEnv());   // NL2SQL_DB_USER / NL2SQL_DB_PASSWORD
+const generator = createGenerator(configFromEnv());        // LLM_PROVIDER / LLM_MODEL / LLM_API_KEY
+const tagNames = await loadTagNames(nl2sqlPool);           // 서버 켤 때 한 번 (태그가 바뀌면 다시)
+
+// POST /api/ask  { question }
+app.post('/api/ask', async (req, res) => {
+  const result = await askQuestion({
+    question: req.body.question,
+    uid: req.session.userId,            // 로그인한 사용자 번호. 절대 요청 본문에서 받지 않는다
+    country: req.session.country ?? 'KR',
+    pool: nl2sqlPool, generator, tagNames,
+  });
+  res.json(result); // { status: 'ok' | 'unanswerable' | 'failed', message, sql, columns, rows, attempts }
+});
+```
+
+- `pool`에는 **반드시 nl2sql 계정 풀**을 넘긴다. root 풀을 넘기면 권한 방어가 사라진다.
+- 화면에는 `rows`를 표로, `message`(LLM의 한 줄 설명)와 `sql`을 함께 보여 주면 "어떻게 답을 찾았는지"가 드러난다.
+
+## 보안: 세 겹 방어
+
+| 겹 | 어디서 | 막는 것 |
+| --- | --- | --- |
+| ① 검사기 | `src/validate.ts` | 여러 문장, 조회가 아닌 문장, 8개 밖 테이블, `@` 변수 조작, `/*! */`·`/*+ */`, SLEEP 등, 무제한 결과 |
+| ② DB 계정 | `db/04_nl2sql_setup.sql` | nl2sql 계정은 8개 객체에 SELECT만. 남의 데이터 테이블(owned_game 등)은 권한 없음 |
+| ③ 뷰·실행 제한 | 04 + `src/run.ts` | `my_*` 뷰는 `@app_uid` 사용자 것만 보임. 3초 넘는 쿼리 중단. 연결을 돌려주기 전 `@app_uid = NULL` |
+
+`@`는 ②③으로 막을 수 없는 유일한 구멍이다(`06_nl2sql_account_check.sql`의 10번). 그래서 ①에서 반드시 거부한다. `/*+ MAX_EXECUTION_TIME(…) */` 힌트는 세션의 3초 제한을 덮어쓸 수 있어서 함께 막는다.
+
+## 평가
+
+```bash
+npm run eval                          # basic · full 프롬프트 둘 다
+npm run eval -- --variant full --repeat 3
+npm run eval -- --only L3
+```
+
+- 정답 기준: 결과 **행 수**가 기준 SQL과 같고, 기준 결과 **첫 열 값**(게임 제목, 개수 등)이 LLM 결과에 모두 들어 있으면 PASS. 열 이름과 순서는 상관없다.
+- 결과: `eval/results/<시각>_<모델>.md`에 다음이 저장된다.
+  - 난이도 × 프롬프트 정확도
+  - 첫 시도 성공률
+  - 실패 유형 (검사기 거부, 실행 오류, 답할 수 없다고 함, 결과 다름)
+  - 틀린 SQL과 기준 SQL 비교
+- 보고서용 비교 예:
+  - 프롬프트: basic과 full 비교 (용어 정의와 태그 힌트의 효과)
+  - 모델: Gemini, Claude, GPT 비교
+  - 난이도: L1, L2, L3 비교
+- 더미 데이터가 아니면 기준 SQL 행 수가 05의 값과 달라 경고가 뜬다. 비교는 그 DB의 기준 SQL 결과로 그대로 진행한다.
