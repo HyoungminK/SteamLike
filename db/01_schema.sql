@@ -14,6 +14,8 @@ DROP TABLE IF EXISTS game_tag, tag, game_company, company,
 CREATE TABLE steam_user (
   user_id                 INT UNSIGNED  NOT NULL  AUTO_INCREMENT,
   steam_id                CHAR(17)      NOT NULL,
+  nickname				  VARCHAR(30)	NOT NULL,
+  profile_url			  VARCHAR(500)  NOT NULL,
   preferred_country       CHAR(2)       NOT NULL  DEFAULT 'KR',
   last_library_synced_at  DATETIME      NULL,
   PRIMARY KEY (user_id),
