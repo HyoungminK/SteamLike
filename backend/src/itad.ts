@@ -10,6 +10,8 @@
  * 5. 모든 ITAD 요청 사이에 0.32초 간격을 둔다.
  *
  * 게임 정보 받기는 게임 정보 대기열(infoQueue.ts)과 docs/api.md ⑥ 게임 상세가 함께 쓴다.
+ * 매칭 점수에 쓰이는 값(태그, 개발사·배급사, 평점, 종류)이 실제로 바뀐 때만 ⑨ 내 게임의 점수와 취향 기억을 지운다.
+ * 게임 상세는 바로 지우고, 대기열은 한 차례가 끝날 때 한 번 지운다.
  */
 import 'dotenv/config';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
@@ -318,21 +320,36 @@ async function tagIdOf(conn: PoolConnection, name: string): Promise<number> {
   return r.insertId;
 }
 
+// 두 목록이 순서와 상관없이 같은 값들을 담고 있는지 본다. 태그 ID 목록과 회사 목록을 비교할 때 쓴다.
+// 넣는 쪽에서 같은 값이 두 번 들어가지 않게 이미 거르므로, 개수와 값만 보면 된다
+function sameItems<T>(a: T[], b: T[]): boolean {
+  const set = new Set(a);
+  return a.length === b.length && b.every((x) => set.has(x));
+}
+
+// saveInfo의 결과다.
+// - notLinked: ITAD 게임 ID를 붙이지 못해 모두 되돌렸다
+// - changed: 저장했고, 매칭 점수에 쓰이는 값(태그, 개발사·배급사, 평점, 종류)이 하나라도 바뀌었다
+// - unchanged: 저장했지만 그 값들은 그대로다. 이름, 출시일, 배너만 바뀌었거나 아무것도 안 바뀌었다
+type SaveResult = 'notLinked' | 'changed' | 'unchanged';
+
 // 받은 게임 정보를 DB에 저장한다. 아래 일을 한 트랜잭션 안에서 한다.
 // 1. game 표에 없던 게임이면 먼저 넣는다
 // 2. ITAD 게임 ID를 붙이거나 바꾼다
 // 3. 이름, 종류, 출시일, 배너, 평가를 고친다
 // 4. 태그와 회사를 모두 지우고 새로 넣는다
 // 중간에 실패하면 모두 되돌린다. 태그는 지워졌는데 새 태그는 없는 상태 같은 것이 남지 않는다.
+// 고치기 전 값을 읽어 두었다가, 매칭 점수에 쓰이는 값이 바뀌었는지 결과로 알려 준다.
+// 기억한 점수를 지우는 일은 부르는 쪽이 한다(fetchGameInfo, 게임 정보 대기열)
 //
 // linkFrom은 ITAD 게임 ID를 어떻게 할지 알려 준다.
 // - undefined: 그대로 둔다
 // - null: 비어 있던 ID를 itadId로 채운다
 // - 글자: 있던 ID(linkFrom)를 itadId로 바꾼다
-// ID를 붙이지 못하면 모두 되돌리고 false를 돌려준다. 확인한 뒤 그사이 다른 게임이 그 ID를 가져간 경우다
+// ID를 붙이지 못하면 모두 되돌리고 notLinked를 돌려준다. 확인한 뒤 그사이 다른 게임이 그 ID를 가져간 경우다
 async function saveInfo(
   appId: number, itadId: string, exists: boolean, linkFrom: string | null | undefined, f: GameInfo,
-): Promise<boolean> {
+): Promise<SaveResult> {
   const conn = await db.getConnection(); // 트랜잭션은 연결 하나 안에서만 묶이므로 연결 하나를 빌린다
   try {
     await conn.beginTransaction();
@@ -356,9 +373,21 @@ async function saveInfo(
       const [rows] = await conn.query<RowDataPacket[]>('SELECT itad_game_id FROM game WHERE steam_app_id = ?', [appId]);
       if (rows[0]?.itad_game_id !== itadId) {
         await conn.rollback();
-        return false;
+        return 'notLinked';
       }
     }
+
+    // 고치기 전의 종류, 평가, 태그, 회사를 읽어 둔다. 맨 아래에서 새 값과 비교해 매칭 점수가 달라질 수 있는지 본다.
+    // 이 게임의 줄은 이 트랜잭션이 고치는 중이고, 같은 게임의 정보 받기는 fetchGameInfo가 하나씩만 하므로 읽은 뒤 바뀌지 않는다
+    const [[old]] = await conn.query<RowDataPacket[]>(
+      'SELECT type, steam_review_score, steam_review_count FROM game WHERE steam_app_id = ?',
+      [appId],
+    );
+    const [oldTags] = await conn.query<RowDataPacket[]>('SELECT tag_id FROM game_tag WHERE steam_app_id = ?', [appId]);
+    const [oldCompanies] = await conn.query<RowDataPacket[]>(
+      'SELECT company_id, role FROM game_company WHERE steam_app_id = ?',
+      [appId],
+    );
 
     // 평가는 ITAD가 Steam 리뷰를 줄 때만 덮어쓴다. 안 주면 Steam에서 받아 둔 평가를 지우지 않는다.
     // COALESCE(?, title)은 새 이름이 비어 있으면 있던 이름을 그대로 둔다는 뜻이다.
@@ -397,10 +426,16 @@ async function saveInfo(
     }
 
     await conn.commit(); // 여기까지 모두 성공했으면 한꺼번에 확정한다
-    // 태그나 회사가 바뀌었다. 태그 희소도는 모든 게임의 태그로 계산하므로, 이 게임을 갖지 않은 사람의 매칭 점수도
-    // 달라질 수 있다. ⑨ 내 게임이 기억해 둔 매칭 점수를 모두 지운다
-    forgetAllMatchPoints();
-    return true;
+
+    // 매칭 점수에 쓰이는 값이 바뀌었는지 본다. 태그, 개발사·배급사, 평점, 종류다.
+    // 이름, 출시일, 배너는 점수에 쓰이지 않으므로 바뀌어도 changed로 보지 않는다.
+    // 태그는 태그 ID로, 회사는 "회사 ID:역할" 글자로 비교한다. 평가는 ITAD가 Steam 리뷰를 줘서 덮어쓴 때만 비교한다
+    const changed =
+      old.type !== f.type
+      || (f.review !== null && (old.steam_review_score !== f.review.score || old.steam_review_count !== f.review.count))
+      || !sameItems(oldTags.map((r) => r.tag_id as number), [...tagIds])
+      || !sameItems(oldCompanies.map((r) => `${r.company_id}:${r.role}`), f.companies.map((c) => `${c.id}:${c.role}`));
+    return changed ? 'changed' : 'unchanged';
   } catch (e) {
     // 중간에 오류가 나면 모두 되돌리고 오류를 위로 올린다
     await conn.rollback();
@@ -427,24 +462,49 @@ export type InfoResult = 'saved' | 'missing' | 'failed';
  */
 export const INFO_DAYS = 7;
 
+/**
+ * 게임 정보 받기의 결과(result)와, 매칭 점수에 쓰이는 값(태그, 개발사·배급사, 평점, 종류)이 바뀌었는지(scoresChanged)다.
+ * scoresChanged는 result가 saved일 때만 true일 수 있다.
+ */
+export type InfoDone = { result: InfoResult; scoresChanged: boolean };
+
 // 지금 받고 있는 게임들이다. 같은 게임을 동시에 부르면 ITAD에는 한 번만 묻는다.
 // 예를 들어 게임 정보 대기열이 받고 있는 게임을 누가 상세 화면으로 열면, 새로 묻지 않고 그 결과를 함께 기다린다.
 // Steam 앱 번호마다 진행 중인 일을 담는다
-const inFlight = new Map<number, Promise<InfoResult>>();
+const inFlight = new Map<number, Promise<InfoDone>>();
 
-/**
- * 게임 하나의 정보를 ITAD에서 받아 DB에 저장하고, 결과(saved, missing, failed)를 돌려준다.
- * 같은 게임을 이미 받고 있으면 그 일이 끝나기를 함께 기다린다.
- * ITAD 게임 ID가 없는 게임은 Lookup으로 먼저 찾는다.
- * 정보를 받은 지 7일이 지나 다시 받을 때는 Lookup으로 ITAD 게임 ID를 다시 확인한다.
- */
-export function fetchGameInfo(appId: number): Promise<InfoResult> {
+// 게임 하나의 정보를 받는다. 같은 게임을 이미 받고 있으면 그 일이 끝나기를 함께 기다린다.
+// 아래 두 함수가 이것을 함께 쓰고, 기억한 점수를 언제 지울지만 다르다
+function fetchShared(appId: number): Promise<InfoDone> {
   const running = inFlight.get(appId);
   if (running) return running;
   // 끝나면 성공이든 실패든 받고 있는 목록에서 뺀다
   const job = fetchGameInfoOnce(appId).finally(() => inFlight.delete(appId));
   inFlight.set(appId, job);
   return job;
+}
+
+/**
+ * 게임 하나의 정보를 ITAD에서 받아 DB에 저장하고, 결과(saved, missing, failed)를 돌려준다. ⑥ 게임 상세가 쓴다.
+ * 같은 게임을 이미 받고 있으면 그 일이 끝나기를 함께 기다린다.
+ * ITAD 게임 ID가 없는 게임은 Lookup으로 먼저 찾는다.
+ * 정보를 받은 지 7일이 지나 다시 받을 때는 Lookup으로 ITAD 게임 ID를 다시 확인한다.
+ * 매칭 점수에 쓰이는 값이 바뀌었으면 ⑨ 내 게임이 기억해 둔 점수와 취향을 바로 모두 지운다.
+ * 태그 희소도는 모든 게임의 태그로 계산하므로, 이 게임을 갖지 않은 사람의 점수와 취향도 달라질 수 있기 때문이다.
+ * 바뀐 게 없으면 지우지 않는다.
+ */
+export async function fetchGameInfo(appId: number): Promise<InfoResult> {
+  const done = await fetchShared(appId);
+  if (done.scoresChanged) forgetAllMatchPoints();
+  return done.result;
+}
+
+/**
+ * 게임 정보 대기열(infoQueue.ts)이 쓰는 게임 정보 받기다. fetchGameInfo와 같지만 기억한 점수를 지우지 않고,
+ * 바뀌었는지(scoresChanged)만 알려 준다. 대기열은 여러 게임을 연달아 받으므로, 한 차례가 끝날 때 한 번만 지운다.
+ */
+export function fetchGameInfoForQueue(appId: number): Promise<InfoDone> {
+  return fetchShared(appId);
 }
 
 // ITAD가 준 ITAD 게임 ID를 다른 게임이 이미 쓸 때 서버 창에 남기는 기록이다. 세 곳에서 같은 모양으로 남긴다.
@@ -476,9 +536,10 @@ async function recheckItadId(appId: number, current: string): Promise<string> {
   return found.value;
 }
 
-// 게임 정보 받기의 실제 순서다. fetchGameInfo가 같은 게임을 한 번만 부르도록 감싸서 쓴다
-async function fetchGameInfoOnce(appId: number): Promise<InfoResult> {
-  if (!hasItadKey()) return 'failed';
+// 게임 정보 받기의 실제 순서다. fetchShared가 같은 게임을 한 번만 부르도록 감싸서 쓴다.
+// missing과 failed는 DB의 게임 정보를 바꾸지 않으므로(확인한 시각만 적음) scoresChanged가 늘 false다
+async function fetchGameInfoOnce(appId: number): Promise<InfoDone> {
+  if (!hasItadKey()) return { result: 'failed', scoresChanged: false };
   const [rows] = await db.query<RowDataPacket[]>(
     'SELECT itad_game_id, itad_checked_at FROM game WHERE steam_app_id = ?',
     [appId],
@@ -486,14 +547,14 @@ async function fetchGameInfoOnce(appId: number): Promise<InfoResult> {
   const exists = rows.length > 0; // 우리 game 표에 이미 있는 게임인지다
 
   // ITAD에 없는 게임일 때: game 표에 있으면 확인한 시각만 지금으로 적어서, 7일 동안은 다시 묻지 않는다
-  const missing = async (): Promise<InfoResult> => {
+  const missing = async (): Promise<InfoDone> => {
     if (exists) await db.query('UPDATE game SET itad_checked_at = NOW() WHERE steam_app_id = ?', [appId]);
-    return 'missing';
+    return { result: 'missing', scoresChanged: false };
   };
   // 일시적으로 실패했을 때: 서버 창에 까닭을 남기고 아무것도 바꾸지 않는다. 다음에 다시 한다
-  const fail = (why: string): InfoResult => {
+  const fail = (why: string): InfoDone => {
     console.warn(`ITAD 게임 정보 받기 실패 (${why}): 게임 ${appId}는 다음에 다시`);
-    return 'failed';
+    return { result: 'failed', scoresChanged: false };
   };
 
   // 1단계: 어떤 ITAD 게임 ID로 정보를 받을지 정한다.
@@ -536,9 +597,10 @@ async function fetchGameInfoOnce(appId: number): Promise<InfoResult> {
 
   // 3단계: 한 트랜잭션 안에서 저장한다.
   // ID를 붙이거나 바꾸는 일도 여기서 함께 하므로, 실패하면 game 표가 그대로 남는다
-  if (await saveInfo(appId, itadId, exists, linkFrom, readInfo(got.value))) {
+  const saved = await saveInfo(appId, itadId, exists, linkFrom, readInfo(got.value));
+  if (saved !== 'notLinked') {
     if (typeof linkFrom === 'string') console.log(`ITAD 번호 바꿈: 게임 ${appId} ${linkFrom} → ${itadId}`);
-    return 'saved';
+    return { result: 'saved', scoresChanged: saved === 'changed' };
   }
   // ID를 붙이지 못했다. 위에서 확인한 뒤 저장하기 전에 다른 게임이 그 ID를 가져갔거나, 이 게임의 ID가 그사이 바뀌었다.
   // 어느 쪽인지 찾아 기록을 남기고, ITAD에 없는 게임처럼 확인한 시각만 적는다

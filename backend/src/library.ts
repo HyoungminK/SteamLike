@@ -10,13 +10,14 @@
  * 3. 게임마다 매칭 점수(matchPoint)를 붙인다. ⑥ 게임 상세와 같은 계산이고, matchPoints.ts가 구해서 기억해 둔다.
  *    매칭 높은 순(MATCH)은 모든 보유 게임의 점수를 구한 뒤 줄 세우고, 다른 정렬은 이번 쪽의 게임만 구한다.
  * 4. 플레이 기록으로 내 취향 태그 1~5위를 계산한다. 맞춤 추천(db/03_recommend.sql)의 취향 계산과 같은 규칙이다.
+ *    계산한 취향은 matchPoints.ts가 점수와 함께 사용자마다 기억한다. 사이드바와 내 게임 탭이 연달아 불러도 한 번만 계산한다.
  * 5. 명세서의 응답 모양으로 옮겨 돌려준다.
  */
 import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
-import { matchPointsOf } from './matchPoints';
+import { matchPointsOf, tasteTagsRemembered } from './matchPoints';
 import { parsePageNumber, parseUserId } from './shapes';
 import { requireUser } from './users';
 
@@ -100,10 +101,15 @@ SELECT tg.tag_name
 /**
  * 내 취향 태그 이름 1~5위를 순서대로 돌려준다. 플레이 기록이 없으면 빈 목록이다.
  * 플레이 기록은 있어도 그 게임들의 태그를 아직 받지 못했으면(게임 정보 대기열이 채우는 중) 빈 목록일 수 있다.
+ * 기억(matchPoints.ts의 tasteTagsRemembered): 사용자마다 10분 동안 기억하고, 매칭 점수 기억과 같은 때 지운다.
+ * 그 사용자의 보유 게임이나 플레이 시간이 바뀌었을 때, 어느 게임이든 태그나 회사 같은 게임 정보가 바뀌었을 때,
+ * 추천 SQL 파일이 바뀌었을 때다. 기억이 없을 때만 아래 취향 SQL을 실행한다.
  */
-export async function tasteTagsOf(userId: number): Promise<string[]> {
-  const [rows] = await db.query<RowDataPacket[]>(TASTE_SQL, [userId]);
-  return rows.map((r) => r.tag_name as string);
+export function tasteTagsOf(userId: number): Promise<string[]> {
+  return tasteTagsRemembered(userId, async () => {
+    const [rows] = await db.query<RowDataPacket[]>(TASTE_SQL, [userId]);
+    return rows.map((r) => r.tag_name as string);
+  });
 }
 
 // req는 화면이 보낸 요청, res는 돌려줄 응답이다. req.params.userId에는 주소의 {userId} 자리 값이 들어 있다

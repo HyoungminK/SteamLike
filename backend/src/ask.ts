@@ -7,6 +7,8 @@
  * 3. AI가 만든 SQL은 읽기 전용 nl2sql 계정의 연결로만 실행한다.
  * 4. 모듈의 결과를 명세서의 응답 모양으로 바꾼다. 표의 줄은 칸 순서대로 값이 든 목록으로 바꾼다.
  * 5. 서버에 AI 설정이 없거나 llm 폴더를 불러오지 못하면 501로 답한다. 요청마다 서버 창에 한 줄을 남긴다.
+ * 6. 같은 사용자의 같은 질문은 AI를 다시 부르지 않는다. 처리하는 동안 또 오면 진행 중인 결과를 함께 주고,
+ *    성공한 결과는 1분 동안 기억해 그대로 준다. 오류는 기억하지 않는다.
  *
  * llm 폴더는 LLM 팀이 맡는다. 이 파일은 llm/src/index.ts가 내보내는 것만 가져다 쓴다.
  * llm 폴더는 서버를 켤 때가 아니라 질문하기를 처음 쓸 때 불러온다(아래 loadLlm).
@@ -130,6 +132,56 @@ async function tagNames(llm: Llm, pool: Nl2SqlPool): Promise<string[]> {
     tagCache = { names: await llm.loadTagNames(pool), at: Date.now() };
   }
   return tagCache.names;
+}
+
+// ---- 같은 질문 기억
+// 같은 사용자의 같은 질문에 대한 성공한 결과를 기억하는 시간이다. 1분(60,000밀리초)이다.
+// 질문하기 버튼을 두 번 누르거나 같은 질문을 바로 다시 보내도 AI를 다시 부르지 않게 하려는 것이다.
+// 그래서 1분 안에는 그사이 DB가 바뀌었어도(입장으로 보유 게임이 바뀌는 등) 기억한 표를 그대로 준다
+const ANSWER_CACHE_MS = 60_000;
+// 기억해 둘 질문 수의 한도다. 넘으면 가장 오래된 것부터 잊는다. 서버 메모리가 끝없이 커지지 않게 하려는 것이다
+const ANSWER_CACHE_MAX = 200;
+
+// 성공한 결과의 기억이다.
+// - 열쇠: "사용자 번호, 줄바꿈, 앞뒤 공백을 뗀 질문"이다. 사용자마다 따로 기억한다. 내 보유 게임처럼 사람마다 답이 다르기 때문이다
+// - 값: 모듈의 결과(status가 ok인 것만)와 기억한 시각이다
+// - 언제 지우나: 1분이 지나면 쓰지 않고, 새로 기억할 때 1분이 지난 것과 한도를 넘은 것을 앞에서부터 지운다.
+//   답할 수 없는 질문(422)과 실패(422, 502, 504, 500)는 기억하지 않아서, 다시 보내면 AI에 다시 묻는다
+// Map은 넣은 순서를 기억해서, 맨 앞이 가장 오래된 것이다
+const answers = new Map<string, { at: number; result: AskResult }>();
+// 지금 처리 중인 질문이다. 열쇠는 위와 같다. 같은 질문이 또 오면 AI를 다시 부르지 않고 이 결과를 함께 기다린다.
+// 처리가 끝나면 성공이든 실패든 지운다. 함께 기다린 요청은 실패도 같은 실패를 받는다
+const asking = new Map<string, Promise<AskResult>>();
+
+// 성공한 결과를 기억한다. 1분이 지난 것과 한도를 넘은 것은 앞(오래된 것)부터 지운다
+function rememberAnswer(key: string, result: AskResult): void {
+  const now = Date.now();
+  answers.delete(key); // 다시 넣어서 맨 뒤(가장 최근)로 보낸다
+  answers.set(key, { at: now, result });
+  for (const [k, v] of answers) {
+    if (answers.size <= ANSWER_CACHE_MAX && now - v.at < ANSWER_CACHE_MS) break;
+    answers.delete(k);
+  }
+}
+
+// 이 질문의 결과를 얻는다. 어떻게 얻었는지(how)도 함께 돌려준다. 서버 창의 한 줄에 쓴다.
+// 1. 1분 안에 성공한 같은 질문이 있으면 그 결과를 그대로 쓴다. AI에 묻지 않는다
+// 2. 같은 질문을 처리하는 중이면 그 결과를 함께 기다린다. AI에 묻지 않는다
+// 3. 그 밖에는 ask로 새로 묻고, 성공했으면 기억한다
+async function answerOnce(key: string, ask: () => Promise<AskResult>): Promise<{ result: AskResult; how: string | null }> {
+  const saved = answers.get(key);
+  if (saved && Date.now() - saved.at < ANSWER_CACHE_MS) return { result: saved.result, how: '1분 안 같은 질문의 기억한 결과 · AI 0번' };
+  const running = asking.get(key);
+  if (running) return { result: await running, how: '처리 중인 같은 질문의 결과를 함께 받음 · AI 0번' };
+  const job = ask();
+  asking.set(key, job);
+  try {
+    const result = await job;
+    if (result.status === 'ok') rememberAnswer(key, result);
+    return { result, how: null };
+  } finally {
+    asking.delete(key);
+  }
 }
 
 /** 화면의 표 한 칸에 들어갈 값이다. 글자, 숫자, null만 보낸다. */
@@ -267,16 +319,18 @@ export function createAskRouter(
       // llm 모듈에 질문을 넘긴다. 모듈이 하는 일은 이렇다.
       // AI에게 SQL을 받고, 검사기로 검사하고, nl2sql 계정으로 이 사용자의 것만 보이게 실행한다.
       // 검사나 실행에 실패하면 오류를 알려 주고 AI에게 한 번 더 고치게 한다.
-      // DB에 연결하지 못하는 것처럼 모듈이 다룰 수 없는 오류는 그대로 던지고, 화면에는 500이 간다
-      const result = await llm.askQuestion({
-        question,
-        uid: userId, // 내 보유 게임과 위시리스트를 보여 주는 뷰(my_owned_game, my_wishlist)가 이 사용자 것만 보인다
-        country: COUNTRY, // 할인은 한국(KR) 것만 다룬다고 AI에게 알려 준다
-        pool: p.pool,
-        generator: p.generator,
-        tagNames: await tagNames(llm, p.pool),
-      });
-      detail = resultLog(result);
+      // DB에 연결하지 못하는 것처럼 모듈이 다룰 수 없는 오류는 그대로 던지고, 화면에는 500이 간다.
+      // 같은 사용자의 같은 질문(앞뒤 공백을 뗀 글자가 같음)이 처리 중이거나 1분 안에 성공했으면 모듈을 다시 부르지 않는다(answerOnce)
+      const { result, how } = await answerOnce(`${userId}\n${question}`, async () =>
+        llm.askQuestion({
+          question,
+          uid: userId, // 내 보유 게임과 위시리스트를 보여 주는 뷰(my_owned_game, my_wishlist)가 이 사용자 것만 보인다
+          country: COUNTRY, // 할인은 한국(KR) 것만 다룬다고 AI에게 알려 준다
+          pool: p.pool,
+          generator: p.generator,
+          tagNames: await tagNames(llm, p.pool),
+        }));
+      detail = how === null ? resultLog(result) : [how, ...resultLog(result)];
 
       if (result.status === 'unanswerable') {
         // AI가 이 DB로는 답할 수 없는 질문이라고 했다. message는 AI가 준 까닭이다

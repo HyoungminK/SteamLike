@@ -75,12 +75,15 @@ dealsRouter.get('/deals', async (req, res) => {
     params.push(MIN_SCORE, MIN_REVIEWS);
   }
 
-  if (q.tag !== undefined) {
-    // 태그 필터다. 명세서에 이 값의 오류 코드가 없어서, 없는 태그를 보내면 오류 대신 빈 목록이 된다.
+  // 태그 필터다. ?tag= 처럼 비었거나 공백뿐인 값은 보내지 않은 것으로 본다.
+  // 화면의 태그 칸을 비웠는데 0개가 나오지 않게 하려는 것이다. 다른 쿼리의 빈 값은 이렇게 다루지 않는다(docs/api.md 공통 약속)
+  const tag = typeof q.tag === 'string' && q.tag.trim() === '' ? undefined : q.tag;
+  if (tag !== undefined) {
+    // 명세서에 이 값의 오류 코드가 없어서, 없는 태그를 보내면 오류 대신 빈 목록이 된다.
     // 이 게임에 그 태그가 붙어 있는지 EXISTS로 본다
     where.push(`EXISTS (SELECT 1 FROM game_tag gt JOIN tag t ON t.tag_id = gt.tag_id
                          WHERE gt.steam_app_id = g.steam_app_id AND t.tag_name = ?)`);
-    params.push(String(q.tag));
+    params.push(String(tag));
   }
 
   if (q.q !== undefined) {

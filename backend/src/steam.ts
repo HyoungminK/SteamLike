@@ -4,8 +4,9 @@
  * 하는 일
  * 1. 입력한 글자가 17자리 SteamID인지, 프로필 주소인지, 프로필 이름인지 알아본다.
  * 2. 프로필 이름이면 Steam에 물어 17자리 SteamID로 바꾼다.
- * 3. 그 사용자의 닉네임과 프로필 주소, 프로필 사진, 보유 게임 목록과 위시리스트를 받는다.
- *    프로필 사진은 없어도 되는 값이라, 못 받아도 오류를 내지 않고 주소를 null로 둔다.
+ * 3. 그 사용자의 닉네임과 프로필 사진 주소, 보유 게임 목록과 위시리스트를 받는다.
+ *    프로필 사진은 없어도 되는 값이라, 쓸 수 없는 값이 와도 오류를 내지 않고 빈 글자('')로 둔다.
+ *    사진 주소는 steam_user.profile_url(프로필 사진 주소 칸)에 저장된다.
  * 4. 처음 보는 위시리스트 게임의 이름과 평가를 Steam 상점에서 받는다.
  * 5. 이름 찾기, 닉네임, 보유 게임, 위시리스트 요청이 실패하면 502 STEAM_ERROR로 알린다.
  */
@@ -38,6 +39,13 @@ const TIMEOUT_MS = 10000;
 // 502는 "이 서버가 다른 서비스에서 제대로 된 답을 받지 못했다"는 상태 코드다
 const steamError = (why: string) =>
   new ApiError(502, 'STEAM_ERROR', `Steam 연결에 실패했습니다 (${why}). 잠시 후 다시 시도해 주세요.`);
+
+/**
+ * Steam 쪽 문제로 난 502 STEAM_ERROR인지 본다.
+ * 오류, 10초 시간 초과, 키가 틀림(401, 403), 이상한 응답이 모두 여기에 든다.
+ * ① 입장하기는 이미 있는 사용자의 불러오기가 이 오류로 실패하면 DB에 있는 값으로 입장시킨다.
+ */
+export const isSteamError = (e: unknown): e is ApiError => e instanceof ApiError && e.code === 'STEAM_ERROR';
 
 // 요청 간격을 지킨다. 요청을 줄 세워 하나씩 보내고, 앞 요청이 실제로 나간 뒤 0.4초가 지나야 다음을 보낸다.
 // 두 사람이 동시에 입장해도 Steam에는 0.4초씩 떨어져 도착한다
@@ -116,51 +124,47 @@ export async function resolveVanity(name: string): Promise<string | null> {
 }
 
 /**
- * Steam 프로필 사진이다. 화면 위쪽 동그라미에 보인다.
- * url은 사진 주소이고, 쓸 수 없으면 null이며 why에 까닭이 있다. 까닭은 서버 창의 경고 한 줄에만 쓴다.
- */
-export type Avatar = { url: string; why: null } | { url: null; why: string };
-
-/**
  * Steam 프로필에서 받는 값이다.
- * - nickname: Steam 닉네임이다. Steam 응답의 personaname 칸이다. steam_user 표에 꼭 있어야 하는 칸이다
- * - profileUrl: Steam 프로필 주소다. Steam 응답의 profileurl 칸이다. steam_user 표에 꼭 있어야 하는 칸이다
- * - avatar: Steam 프로필 사진이다. Steam 응답의 avatarfull 칸이다(가장 큰 크기). DB에는 저장하지 않고 입장 응답에만 넣는다.
- *   사진은 없어도 되는 값이라, 이상해도 오류를 내지 않고 url을 null로 둔다
+ * - nickname: Steam 닉네임이다. Steam 응답의 personaname 칸이다. steam_user.nickname에 넣는다. 꼭 있어야 하는 값이다
+ * - avatarUrl: Steam 프로필 사진 주소다. Steam 응답의 avatarfull 칸이다(가장 큰 크기).
+ *   steam_user.profile_url(프로필 사진 주소 칸)에 넣는다. 화면 위쪽 동그라미에 보인다.
+ *   사진은 없어도 되는 값이라, 쓸 수 없는 값이면 오류를 내지 않고 빈 글자('')로 둔다.
+ *   profile_url 칸은 비울 수 없어서(NOT NULL) null 대신 빈 글자를 쓴다
+ * - avatarProblem: 사진을 쓸 수 없을 때 그 까닭이다. 쓸 수 있으면 null이다. 서버 창의 경고 한 줄에만 쓴다
+ * Steam 프로필 페이지 주소(profileurl)는 받지 않는다. 화면에 주는 profileUrl은 users.ts가 SteamID로 만든다.
  */
-export type SteamProfile = { nickname: string; profileUrl: string; avatar: Avatar };
+export type SteamProfile = { nickname: string; avatarUrl: string; avatarProblem: string | null };
 
-// 사진 주소의 최대 길이다. 프로필 주소 칸과 같은 500자로 맞춘다. 이보다 길면 이상한 값으로 보고 쓰지 않는다
+// 사진 주소의 최대 길이다. 사진 주소를 넣는 profile_url 칸이 500자까지라서 같은 500자로 맞춘다.
+// 이보다 길면 이상한 값으로 보고 쓰지 않는다. 주소는 잘리면 열리지 않으므로 자르지 않는다
 const AVATAR_URL_MAX = 500;
 
-// Steam이 준 avatarfull 값을 검사한다. 오류를 내지 않고, 쓸 수 없으면 url을 null로 두고 까닭을 적는다.
+// Steam이 준 avatarfull 값을 검사한다. 오류를 내지 않고, 쓸 수 없으면 빈 글자('')와 까닭을 돌려준다.
 // 화면이 이 주소를 그대로 <img>에 넣으므로, 암호화된 https 주소만 쓴다. http 주소나 다른 모양의 글자는 쓰지 않는다
-function readAvatar(value: unknown): Avatar {
-  if (typeof value !== 'string' || value.trim() === '') return { url: null, why: 'avatarfull이 비어 있음' };
-  if (value.length > AVATAR_URL_MAX) return { url: null, why: `사진 주소가 ${AVATAR_URL_MAX}자를 넘음` };
+function readAvatar(value: unknown): { url: string; problem: string | null } {
+  const unusable = (problem: string) => ({ url: '', problem });
+  if (typeof value !== 'string' || value.trim() === '') return unusable('avatarfull이 비어 있음');
+  if (value.length > AVATAR_URL_MAX) return unusable(`사진 주소가 ${AVATAR_URL_MAX}자를 넘음`);
   let parsed: URL;
   // new URL은 주소 모양이 아니면 오류를 낸다
   try {
     parsed = new URL(value);
   } catch {
-    return { url: null, why: '사진 주소 모양이 아님' };
+    return unusable('사진 주소 모양이 아님');
   }
-  if (parsed.protocol !== 'https:') return { url: null, why: 'https 주소가 아님' };
-  return { url: value, why: null };
+  if (parsed.protocol !== 'https:') return unusable('https 주소가 아님');
+  return { url: value, problem: null };
 }
 
-// DB의 닉네임 칸은 64자, 프로필 주소 칸은 500자까지다.
-// Steam 닉네임은 32자까지라서 실제로 넘칠 일은 없지만, 넘치면 닉네임은 자르고 주소는 이상한 응답으로 본다.
-// 주소는 잘리면 열리지 않으므로 자르지 않는다
+// DB의 닉네임 칸은 64자까지다. Steam 닉네임은 32자까지라서 실제로 넘칠 일은 없지만, 넘치면 자른다
 const NICKNAME_MAX = 64;
-const PROFILE_URL_MAX = 500;
 
 /**
- * 닉네임, 프로필 주소, 프로필 사진을 받는다. Steam의 GetPlayerSummaries다.
- * 게임 세부 정보가 비공개인 프로필도 이 셋은 준다.
+ * 닉네임과 프로필 사진 주소를 받는다. Steam의 GetPlayerSummaries다.
+ * 게임 세부 정보가 비공개인 프로필도 이 둘은 준다.
  * Steam이 그 SteamID의 사용자를 주지 않으면 null이다. Steam에 없는 SteamID일 때 그렇다.
- * 사용자는 줬는데 닉네임이나 프로필 주소가 비었거나 너무 길면 이상한 응답으로 보고 502를 낸다.
- * 사진은 이상해도 오류를 내지 않고 avatar.url을 null로 둔다(readAvatar).
+ * 사용자는 줬는데 닉네임이 비었으면 이상한 응답으로 보고 502를 낸다. 꼭 있어야 하는 값은 닉네임 하나다.
+ * 사진은 이상해도 오류를 내지 않고 avatarUrl을 빈 글자로 둔다(readAvatar). 사진이 없어도 사용자는 만든다.
  */
 export async function getPlayerSummary(steamId: string): Promise<SteamProfile | null> {
   // 이 API는 SteamID 여러 개를 쉼표로 이어 한 번에 물을 수 있어서, 답이 players라는 목록으로 온다
@@ -170,27 +174,9 @@ export async function getPlayerSummary(steamId: string): Promise<SteamProfile | 
   if (p === undefined) return null;
   // [...글자]로 글자 단위로 나눠 자르므로 한글이나 이모지가 중간에 깨지지 않는다
   const nickname = typeof p.personaname === 'string' ? [...p.personaname].slice(0, NICKNAME_MAX).join('') : '';
-  const profileUrl = typeof p.profileurl === 'string' ? p.profileurl : '';
-  if (nickname === '' || profileUrl === '' || profileUrl.length > PROFILE_URL_MAX) throw steamError('알 수 없는 응답');
-  return { nickname, profileUrl, avatar: readAvatar(p.avatarfull) };
-}
-
-/**
- * 프로필 사진만 받는다. 입장하기(enter.ts)가 이번 입장에서 아직 프로필을 받지 않았을 때 한 번 부른다.
- * 사진은 없어도 입장할 수 있으므로 오류를 던지지 않는다. 다음 경우에는 url이 null이고 why에 까닭이 있다.
- * - 서버에 Steam API 키가 없다
- * - Steam이 대답하지 않았거나(10초 시간 초과 포함) 오류를 줬다. getPlayerSummary가 던진 502를 여기서 받는다
- * - Steam이 그 사용자를 주지 않았다
- * - avatarfull이 비었거나, https 주소가 아니거나, 500자를 넘는다(readAvatar)
- */
-export async function getAvatar(steamId: string): Promise<Avatar> {
-  if (!hasSteamKey()) return { url: null, why: 'STEAM_API_KEY가 없음' };
-  try {
-    const profile = await getPlayerSummary(steamId);
-    return profile === null ? { url: null, why: 'Steam이 이 사용자를 주지 않음' } : profile.avatar;
-  } catch (e) {
-    return { url: null, why: `Steam 오류: ${(e as Error).message}` };
-  }
+  if (nickname === '') throw steamError('알 수 없는 응답');
+  const avatar = readAvatar(p.avatarfull);
+  return { nickname, avatarUrl: avatar.url, avatarProblem: avatar.problem };
 }
 
 /**
