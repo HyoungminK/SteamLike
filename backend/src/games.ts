@@ -13,7 +13,7 @@ import { db } from './db';
 import { ApiError } from './errors';
 import { fetchGameInfo, hasItadKey, INFO_DAYS } from './itad';
 import { runRecommendQuery, toReasons } from './recommend';
-import { COUNTRY, DEAL_COLUMNS, MIN_REVIEWS, MIN_SCORE, parseId, parseUserId, toDeal, toReview } from './shapes';
+import { DEAL_COLUMNS, MIN_REVIEWS, MIN_SCORE, ON_SALE, parseId, parseUserId, toDeal, toReview } from './shapes';
 
 /**
  * 게임 상세 주소를 맡는 묶음이다.
@@ -28,7 +28,8 @@ const MAX_APP_ID = 4294967295;
 // 게임이 없을 때 낼 오류다. 404는 찾는 것이 없다는 HTTP 상태 코드다
 const gameNotFound = () => new ApiError(404, 'GAME_NOT_FOUND', '그런 게임이 없습니다.');
 
-// 게임 한 줄과 그 게임의 한국 할인을 읽는다. 없으면 null이다.
+// 게임 한 줄과, 지금 할인 중이면 그 게임의 한국 할인을 읽는다. 게임이 없으면 null이다.
+// 할인 중인지는 다른 API와 같은 기준(shapes.ts의 ON_SALE)으로 정한다. 할인 중이 아니면 할인 칸이 비어서 온다.
 // info_fresh는 게임 정보를 받은 지 7일(INFO_DAYS)이 안 됐으면 1이다. 받은 적이 없으면 비어 있다.
 // 시각 비교는 DB의 NOW()로 한다. 받은 시각도 DB 시계로 적었으므로, 서버 컴퓨터 시계와 어긋나도 맞게 비교된다.
 // 게임 정보 대기열(infoQueue.ts)은 이것의 반대, 곧 7일이 지난 게임을 고른다. 그래서 두 곳의 기준이 같다.
@@ -41,16 +42,17 @@ async function readGame(appId: number): Promise<RowDataPacket | null> {
             g.itad_checked_at > NOW() - INTERVAL ${INFO_DAYS} DAY AS info_fresh,
             ${DEAL_COLUMNS}
        FROM game g
-       LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id AND d.country_code = ?
+       LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id AND ${ON_SALE}
       WHERE g.steam_app_id = ?`,
-    [COUNTRY, appId],
+    [appId],
   );
   return rows.length > 0 ? rows[0] : null;
 }
 
 // 이 사용자에게 이 게임의 매칭 포인트를 계산한다. 추천 SQL을 이 게임 하나만으로(@app) 실행한다.
 // ③ 맞춤 추천의 항목과 이름도 계산 규칙도 같다.
-// 다만 이미 가진 게임이나 검증 기준에 못 미치는 게임도 점수를 준다.
+// 다만 이미 가진 게임이나 검증된 게임이 아닌 게임도 점수를 준다.
+// 할인 조건은 넘기지 않는다. 그래서 맞춤 추천에서 "할인하는 게임만 보기"를 켰는지와 상관없이 같은 점수가 나온다.
 // 다음 경우에는 null이다.
 // - 없는 사용자다
 // - 취향 태그가 0개, 곧 아직 취향을 알 수 없는 사용자다. 게임 정보가 덜 채워졌거나 플레이 기록이 없을 때다
@@ -125,7 +127,7 @@ gamesRouter.get('/games/:appId', async (req, res) => {
   ]);
   const flags = mine === null ? null : mine[0][0];
 
-  // 명세서 ⑥의 응답 모양으로 옮긴다
+  // 명세서 ⑥ 게임 상세의 응답 모양으로 옮긴다
   const review = toReview(g);
   res.json({
     appId: g.steam_app_id,

@@ -877,8 +877,13 @@ CALL t_expect_error('나라 코드가 소문자 (CHECK)',
   "INSERT INTO discounted_game VALUES ('kr', '0190ffff-0000-7000-8000-000000000001', 'x', 'game', 2000, 1000, 50, NULL, 'KRW', NULL, NULL, 'https://example.com/x', NOW())", 3819);
 CALL t_expect_error('같은 나라·같은 ITAD 번호 두 번 (기본키)',
   'INSERT INTO discounted_game SELECT * FROM discounted_game LIMIT 1', 1062);
+-- 사용자 표의 닉네임과 프로필 주소는 꼭 있어야 하는 칸이라, 다른 오류를 보는 테스트에서도 채워 넣는다.
+-- 비워 두면 그 칸 오류(1364)가 먼저 나서 보려던 오류를 못 본다
 CALL t_expect_error('SteamID가 17자리 숫자가 아님 (CHECK)',
-  "INSERT INTO steam_user (steam_id) VALUES ('123')", 3819);
+  "INSERT INTO steam_user (steam_id, nickname, profile_url) VALUES ('123', 'x', 'https://steamcommunity.com/profiles/123/')", 3819);
+-- 1364는 엄격 모드(STRICT_TRANS_TABLES, MySQL 8.0 기본값)일 때 나는 오류다. 엄격 모드가 아니면 빈 글자로 들어가 버린다
+CALL t_expect_error('닉네임 없이 사용자를 넣음 (NOT NULL, 기본값 없음)',
+  "INSERT INTO steam_user (steam_id, profile_url) VALUES ('76561198999999999', 'https://steamcommunity.com/profiles/76561198999999999/')", 1364);
 CALL t_expect_error('회사 역할이 DEVELOPER·PUBLISHER가 아님 (CHECK)',
   CONCAT('INSERT INTO game_company VALUES (', @some_app, ', ', @some_company, ", 'OWNER')"), 3819);
 CALL t_expect_error('같은 태그 이름 두 번 (UNIQUE)',

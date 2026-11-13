@@ -9,7 +9,7 @@
 //
 // 일부러 넣은 상황: 비공개 프로필, 없는 프로필 주소, 쪽 넘김(할인 200개 넘음), 429 한 번(Retry-After: 1),
 // ITAD에 없는 게임, 게임 정보 404, 같은 ITAD 번호에 묶인 Steam 게임 2개, DLC·번들 할인, 종료일·최저가 없는 할인,
-// 작은따옴표·역슬래시·이모지·한국어가 든 이름
+// 작은따옴표·역슬래시·이모지·한국어가 든 게임 이름과 닉네임
 // 실제 응답 하나: ITAD 공식 문서의 게임 정보 예시(Europa Universalis IV)를 그대로 씀
 
 import { createServer } from 'node:http';
@@ -174,6 +174,17 @@ const steamUsers = {
   '76561198000000103': null, // 비공개 프로필
 };
 const vanity = { mockfriend: '76561198000000102' };
+// 닉네임·프로필 주소 (GetPlayerSummaries). 게임 세부 정보가 비공개인 103도 이 둘은 준다 (실제 Steam과 같음)
+const profileOf = (sid, personaname, profileurl, visibility) => ({
+  steamid: sid, communityvisibilitystate: visibility, profilestate: 1, personaname, profileurl,
+  avatar: `${BASE}/assets/avatar/${sid}.svg`, avatarmedium: `${BASE}/assets/avatar/${sid}.svg`,
+  avatarfull: `${BASE}/assets/avatar/${sid}.svg`, personastate: 0,
+});
+const profiles = {
+  '76561198000000101': profileOf('76561198000000101', 'Mock Commander ☕', 'https://steamcommunity.com/profiles/76561198000000101/', 3),
+  '76561198000000102': profileOf('76561198000000102', '모크 친구', 'https://steamcommunity.com/id/mockfriend/', 3),
+  '76561198000000103': profileOf('76561198000000103', "O'Hidden \\ Player", 'https://steamcommunity.com/profiles/76561198000000103/', 1),
+};
 
 // ---------------------------------------------------------------- 서버
 let itadCount = 0;
@@ -207,6 +218,10 @@ const server = createServer(async (req, res) => {
     if (p === '/ISteamUser/ResolveVanityURL/v1/') {
       const id = vanity[url.searchParams.get('vanityurl')];
       return send(200, { response: id ? { steamid: id, success: 1 } : { success: 42, message: 'No match' } });
+    }
+    if (p === '/ISteamUser/GetPlayerSummaries/v2/') { // 없는 SteamID는 빈 목록 (실제 Steam과 같음)
+      const ids = (url.searchParams.get('steamids') || '').split(',');
+      return send(200, { response: { players: ids.filter((id) => profiles[id]).map((id) => profiles[id]) } });
     }
     if (p === '/IPlayerService/GetOwnedGames/v1/') {
       const u = steamUsers[sid];

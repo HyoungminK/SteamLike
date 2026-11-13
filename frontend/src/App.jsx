@@ -94,7 +94,7 @@ export default function App() {
   // 위시리스트 상태 (④)
   const [wishlistItems, setWishlistItems] = useState([]);
 
-  // 내 게임 상태 (⑧)
+  // 내 게임 상태 (⑧ 및 사이드바 연동)
   const [libSort, setLibSort] = useState('PLAYTIME');
   const [libPage, setLibPage] = useState(1);
   const [libTotal, setLibTotal] = useState(0);
@@ -177,6 +177,19 @@ export default function App() {
     }
   }, []);
 
+  // 사이드바 및 라이브러리용 유저 데이터 로드 (로그인 시 자동 호출)
+  useEffect(() => {
+    if (isLoggedIn && userInfo) {
+      getUserLibrary(userInfo.userId, 'PLAYTIME', 1)
+        .then((res) => {
+          setLibItems(res.items || []);
+          setLibTotal(res.total || 0);
+          setLibTasteTags(res.tasteTags || []);
+        })
+        .catch(() => {});
+    }
+  }, [isLoggedIn, userInfo]);
+
   // 15. 검색 디바운스 (0.3초)
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -230,7 +243,6 @@ export default function App() {
           setRecommendItems(res.items || []);
           setRecTotal(res.total || 0);
 
-          // 8. count가 0일 경우 대체 할인 목록 호출
           if ((res.count === 0 || (res.items && res.items.length === 0)) && res.page === 1) {
             getDeals({ sort: 'rating', excludeOwnedBy: userInfo.userId, limit: 20 })
               .then((dealsRes) => setFallbackDeals(dealsRes.items || []))
@@ -271,7 +283,7 @@ export default function App() {
         tag: fTag.trim() || undefined,
         maxPrice: fMaxPrice !== '' ? fMaxPrice : undefined,
         minDiscount: fMinCut > 0 ? fMinCut : undefined,
-        excludeOwnedBy: userInfo.userId, // 14. 항상 유저 보유 게임 제외
+        excludeOwnedBy: userInfo.userId,
       };
 
       getDeals(params)
@@ -432,11 +444,11 @@ export default function App() {
                   <img src={userInfo.avatarUrl} alt="Avatar" className="avatar-img" />
                 ) : (
                   <span className="avatar" style={{ '--h': 214 }}>
-                    {userInfo?.personaName ? userInfo.personaName.charAt(0) : (userInfo?.steamId?.slice(-1) || 'U')}
+                    {userInfo?.nickname ? [...userInfo.nickname][0] : (userInfo?.steamId ? userInfo.steamId.charAt(0) : 'U')}
                   </span>
                 )}
                 <span className="who-text">
-                  <b>{userInfo?.personaName || `Steam 유저 (${userInfo?.userId}번)`}</b>
+                  <b>{userInfo?.nickname || (userInfo?.steamId ? userInfo.steamId : `Steam 유저 (${userInfo?.userId}번)`)}</b>
                   <small>
                     {userInfo?.isPrivate
                       ? '게임 정보 비공개'
@@ -496,182 +508,220 @@ export default function App() {
           </section>
         )}
 
-        {/* VIEW 2: RECOMMEND (③ 맞춤 추천) */}
+        {/* VIEW 2: RECOMMEND (③ 맞춤 추천 - 실데이터 연동 사이드바 포함) */}
         {isLoggedIn && view === 'recommend' && (
-          <div className="rec-main">
-            <div className="sec-head">
-              <h1>맞춤 추천</h1>
-              {/* 10. 안내 문구 변경 */}
-              <p className="muted">내 취향과 잘 맞는 게임이에요. 할인 중이면 점수가 조금 더 올라가요</p>
-            </div>
-
-            {userInfo?.isPrivate ? (
-              <div className="empty">
-                <p>Steam 프로필이 비공개로 설정되어 있어 맞춤 추천을 계산할 수 없습니다.</p>
-              </div>
-            ) : (
-              <>
-                <div className="prio">
-                  {[
-                    { key: 'MATCH', label: '취향 우선' },
-                    { key: 'RATING', label: '평가 우선' },
-                    { key: 'DISCOUNT', label: '할인율 우선' },
-                    { key: 'PRICE', label: '낮은 가격' },
-                    { key: 'ENDING', label: '마감 임박' },
-                  ].map((p) => (
-                    <button
-                      key={p.key}
-                      type="button"
-                      className="chip"
-                      aria-pressed={priority === p.key}
-                      onClick={() => handlePriorityChange(p.key)}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
+          <div className="recommend-layout" style={{ display: 'flex', gap: '24px' }}>
+            {/* 좌측 사이드바 (실제 유저 데이터 연동) */}
+            <aside className="taste-sidebar" style={{ width: '260px', flexShrink: 0 }}>
+              <div className="taste-sidebar-card" style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: '12px', padding: '20px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                <div>
+                  <h3 style={{ fontSize: '16px', fontWeight: '800', marginBottom: '12px' }}>내 취향</h3>
+                  <div style={{ fontSize: '13px', fontWeight: '700', color: '#4b5563', marginBottom: '8px' }}>플레이 시간으로 계산한 태그 Top 5</div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {libTasteTags.length > 0 ? (
+                      libTasteTags.slice(0, 5).map((tagName, i) => (
+                        <div key={tagName} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '13px' }}>
+                          <span style={{ color: '#374151' }}>{i + 1} {tagName}</span>
+                          <span style={{ fontSize: '12px', color: '#0b7f63', fontWeight: '600' }}>Top {i + 1}</span>
+                        </div>
+                      ))
+                    ) : (
+                      <div style={{ fontSize: '12px', color: '#6b7280' }}>태그 정보를 불러오는 중...</div>
+                    )}
+                  </div>
                 </div>
 
-                {loading ? (
-                  <p className="muted" style={{ padding: '40px 0', textAlign: 'center' }}>
-                    맞춤 추천 목록을 불러오는 중입니다...
-                  </p>
-                ) : recommendItems.length > 0 ? (
-                  <>
-                    <div className="rec-list">
-                      {recommendItems.map((item, idx) => (
-                        <article className="rc" key={item.appId}>
-                          <button
-                            type="button"
-                            className="cover-btn"
-                            onClick={() => setSelectedAppId(item.appId)}
-                          >
-                            <GameBanner appId={item.appId} title={item.title} bannerUrl={item.bannerUrl} />
-                          </button>
+                <hr style={{ border: 'none', borderTop: '1px solid #f3f4f6' }} />
 
-                          <div className="rc-body">
-                            <p className="rc-rank">{(recPage - 1) * 20 + idx + 1}위</p>
-                            <h3 className="rc-title">
-                              <button
-                                type="button"
-                                className="link"
-                                onClick={() => setSelectedAppId(item.appId)}
-                              >
-                                {item.title}
-                              </button>
-                            </h3>
-
-                            {item.deal ? (
-                              <div className="price">
-                                <span className="cut">−{item.deal.discountRate}%</span>
-                                <s>{fmtWon(item.deal.regularPrice)}</s>
-                                <b>{fmtWon(item.deal.salePrice)}</b>
-                                {/* 6. deal.isLowest 표시 */}
-                                {item.deal.isLowest && <span className="pill low">역대 최저가</span>}
-                                <span className="ends">{fmtLeftText(item.deal.expiresAt)}</span>
-                              </div>
-                            ) : (
-                              <p className="muted">지금은 할인 중이 아닙니다</p>
-                            )}
-
-                            {/* 9. 이유 및 점수 상세 표시 */}
-                            {item.reasons && (
-                              <ul className="why" style={{ marginTop: '8px' }}>
-                                {item.reasons.matchedTags?.length > 0 && (
-                                  <li>
-                                    <span className="r-label">취향 태그</span>
-                                    <span className="r-main">{item.reasons.matchedTags.join(' · ')}</span>
-                                  </li>
-                                )}
-                                {item.reasons.similarOwned && (
-                                  <li>
-                                    <span className="r-label">비슷한 내 게임</span>
-                                    <span className="r-main">{item.reasons.similarOwned}</span>
-                                  </li>
-                                )}
-                                {item.reasons.recentOwned && (
-                                  <li>
-                                    <span className="r-label">최근 한 게임</span>
-                                    <span className="r-main">{item.reasons.recentOwned}</span>
-                                  </li>
-                                )}
-                                {item.reasons.favoriteCompany && (
-                                  <li>
-                                    <span className="r-label">좋아하는 회사</span>
-                                    <span className="r-main">{item.reasons.favoriteCompany}</span>
-                                  </li>
-                                )}
-                              </ul>
-                            )}
-                          </div>
-
-                          <div className="score">
-                            <div className="ring-val">
-                              <b>{item.recPoint}</b>
-                              <small>추천 점수</small>
-                              <div className="score-breakdown" style={{ fontSize: '11px', color: '#6b7280', marginTop: '4px' }}>
-                                일치 {item.tagPoint + item.companyPoint} + 할인 {item.discountBonus}
-                              </div>
-                            </div>
-                          </div>
-                        </article>
-                      ))}
-                    </div>
-
-                    {/* 7. 다른 게임 보기 (페이지네이션) */}
-                    {recTotal > 20 && (
-                      <div style={{ marginTop: '20px', textAlign: 'center' }}>
-                        <button type="button" className="btn-more" onClick={handleNextRecPage}>
-                          다른 게임 보기 (현재 {recPage}페이지)
-                        </button>
-                      </div>
+                <div>
+                  <h3 style={{ fontSize: '15px', fontWeight: '800', marginBottom: '10px' }}>요즘 하는 게임</h3>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
+                    {libItems.length > 0 ? (
+                      libItems.slice(0, 3).map((game) => (
+                        <div key={game.appId} style={{ display: 'flex', justifyContent: 'space-between', gap: '4px' }}>
+                          <span style={{ color: '#374151', fontWeight: '600', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '150px' }}>{game.title}</span>
+                          <span style={{ color: '#6b7280', flexShrink: '0' }}>{game.playtime2Weeks ? `${Math.round(game.playtime2Weeks / 60)}시간` : '최근 0시간'}</span>
+                        </div>
+                      ))
+                    ) : (
+                      <div style={{ fontSize: '12px', color: '#6b7280' }}>게임 기록이 없습니다.</div>
                     )}
-                  </>
-                ) : (
-                  /* 8. 추천 0개 시 대체 할인 목록 표시 */
-                  <div className="empty-recommend">
-                    <div className="empty" style={{ marginBottom: '24px' }}>
-                      <p>아직 추천할 게임이 없어요. 높은 평가를 받은 할인 게임 목록을 대신 보여드립니다.</p>
-                    </div>
+                  </div>
+                </div>
+              </div>
+            </aside>
 
-                    <div className="grid">
-                      {fallbackDeals.map((item) => (
-                        <article className="dc" key={item.itadId || item.appId}>
-                          <div style={{ position: 'relative' }}>
+            {/* 우측 메인 추천 영역 */}
+            <div className="rec-main" style={{ flex: 1 }}>
+              <div className="sec-head">
+                <h1>맞춤 추천</h1>
+                <p className="muted">지금 할인 중이고 평가가 검증된 게임 가운데, 나와 잘 맞는 게임이에요.</p>
+              </div>
+
+              {userInfo?.isPrivate ? (
+                <div className="empty">
+                  <p>Steam 프로필이 비공개로 설정되어 있어 맞춤 추천을 계산할 수 없습니다.</p>
+                </div>
+              ) : (
+                <>
+                  <div className="prio">
+                    {[
+                      { key: 'MATCH', label: '취향 우선' },
+                      { key: 'RATING', label: '평가 우선' },
+                      { key: 'DISCOUNT', label: '할인율 우선' },
+                      { key: 'PRICE', label: '낮은 가격' },
+                      { key: 'ENDING', label: '마감 임박' },
+                    ].map((p) => (
+                      <button
+                        key={p.key}
+                        type="button"
+                        className="chip"
+                        aria-pressed={priority === p.key}
+                        onClick={() => handlePriorityChange(p.key)}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {loading ? (
+                    <p className="muted" style={{ padding: '40px 0', textAlign: 'center' }}>
+                      맞춤 추천 목록을 불러오는 중입니다...
+                    </p>
+                  ) : recommendItems.length > 0 ? (
+                    <>
+                      <div className="rec-list">
+                        {recommendItems.map((item, idx) => (
+                          <article className="rc" key={item.appId}>
                             <button
                               type="button"
                               className="cover-btn"
-                              onClick={() => item.appId && setSelectedAppId(item.appId)}
+                              onClick={() => setSelectedAppId(item.appId)}
                             >
                               <GameBanner appId={item.appId} title={item.title} bannerUrl={item.bannerUrl} />
                             </button>
-                            {item.deal && <span className="cover-cut">−{item.deal.discountRate}%</span>}
-                          </div>
 
-                          <div className="dc-body">
-                            <h3 className="dc-title">
+                            <div className="rc-body">
+                              <p className="rc-rank">{(recPage - 1) * 20 + idx + 1}위</p>
+                              <h3 className="rc-title">
+                                <button
+                                  type="button"
+                                  className="link"
+                                  onClick={() => setSelectedAppId(item.appId)}
+                                >
+                                  {item.title}
+                                </button>
+                              </h3>
+
+                              {item.deal ? (
+                                <div className="price">
+                                  <span className="cut">−{item.deal.discountRate}%</span>
+                                  <s>{fmtWon(item.deal.regularPrice)}</s>
+                                  <b>{fmtWon(item.deal.salePrice)}</b>
+                                  {item.deal.isLowest && <span className="pill low">역대 최저가</span>}
+                                  <span className="ends">{fmtLeftText(item.deal.expiresAt)}</span>
+                                </div>
+                              ) : (
+                                <p className="muted">지금은 할인 중이 아닙니다</p>
+                              )}
+
+                              {item.reasons && (
+                                <ul className="why" style={{ marginTop: '8px' }}>
+                                  {item.reasons.matchedTags?.length > 0 && (
+                                    <li>
+                                      <span className="r-label">취향 태그</span>
+                                      <span className="r-main">{item.reasons.matchedTags.join(' · ')}</span>
+                                    </li>
+                                  )}
+                                  {item.reasons.similarOwned && (
+                                    <li>
+                                      <span className="r-label">비슷한 내 게임</span>
+                                      <span className="r-main">{item.reasons.similarOwned}</span>
+                                    </li>
+                                  )}
+                                  {item.reasons.recentOwned && (
+                                    <li>
+                                      <span className="r-label">최근 한 게임</span>
+                                      <span className="r-main">{item.reasons.recentOwned}</span>
+                                    </li>
+                                  )}
+                                  {item.reasons.favoriteCompany && (
+                                    <li>
+                                      <span className="r-label">좋아하는 회사</span>
+                                      <span className="r-main">{item.reasons.favoriteCompany}</span>
+                                    </li>
+                                  )}
+                                </ul>
+                              )}
+                            </div>
+
+                            <div className="score">
+                              <div className="ring-val">
+                                <b>{item.recPoint}</b>
+                                <small>추천 점수</small>
+                                <div className="score-breakdown" style={{ fontSize: '11px', color: '#6b7280', marginTop: '4px' }}>
+                                  일치 {item.tagPoint + item.companyPoint} + 할인 {item.discountBonus}
+                                </div>
+                              </div>
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+
+                      {recTotal > 20 && (
+                        <div style={{ marginTop: '20px', textAlign: 'center' }}>
+                          <button type="button" className="btn-more" onClick={handleNextRecPage}>
+                            다른 게임 보기 (현재 {recPage}페이지)
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="empty-recommend">
+                      <div className="empty" style={{ marginBottom: '24px' }}>
+                        <p>아직 추천할 게임이 없어요. 높은 평가를 받은 할인 게임 목록을 대신 보여드립니다.</p>
+                      </div>
+
+                      <div className="grid">
+                        {fallbackDeals.map((item) => (
+                          <article className="dc" key={item.itadId || item.appId}>
+                            <div style={{ position: 'relative' }}>
                               <button
                                 type="button"
-                                className="link"
+                                className="cover-btn"
                                 onClick={() => item.appId && setSelectedAppId(item.appId)}
                               >
-                                {item.title}
+                                <GameBanner appId={item.appId} title={item.title} bannerUrl={item.bannerUrl} />
                               </button>
-                            </h3>
-                            {item.deal && (
-                              <div className="dc-price">
-                                <s>{fmtWon(item.deal.regularPrice)}</s>
-                                <b>{fmtWon(item.deal.salePrice)}</b>
-                                {item.deal.isLowest && <span className="pill low">역대 최저가</span>}
-                              </div>
-                            )}
-                          </div>
-                        </article>
-                      ))}
+                              {item.deal && <span className="cover-cut">−{item.deal.discountRate}%</span>}
+                            </div>
+
+                            <div className="dc-body">
+                              <h3 className="dc-title">
+                                <button
+                                  type="button"
+                                  className="link"
+                                  onClick={() => item.appId && setSelectedAppId(item.appId)}
+                                >
+                                  {item.title}
+                                </button>
+                              </h3>
+                              {item.deal && (
+                                <div className="dc-price">
+                                  <s>{fmtWon(item.deal.regularPrice)}</s>
+                                  <b>{fmtWon(item.deal.salePrice)}</b>
+                                  {item.deal.isLowest && <span className="pill low">역대 최저가</span>}
+                                </div>
+                              )}
+                            </div>
+                          </article>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
-              </>
-            )}
+                  )}
+                </>
+              )}
+            </div>
           </div>
         )}
 
@@ -682,7 +732,6 @@ export default function App() {
               <div className="filters-card">
                 <div className="sum-title" style={{ marginBottom: '12px' }}>필터</div>
                 <div className="ffields">
-                  {/* 15. 검색창 디바운스 및 영어 제목 검색 안내 */}
                   <div>
                     <label className="f-label" htmlFor="f-q">검색</label>
                     <input
@@ -694,7 +743,6 @@ export default function App() {
                     />
                   </div>
 
-                  {/* 16. 태그 및 최대 가격 입력 칸 */}
                   <div>
                     <label className="f-label" htmlFor="f-tag">태그</label>
                     <input
@@ -817,7 +865,6 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* 16. offset 기반 페이지네이션 버튼 */}
                   {dealsTotal > dealsLimit && (
                     <div className="pagination" style={{ marginTop: '24px', display: 'flex', justifyContent: 'center', gap: '12px' }}>
                       <button
@@ -914,7 +961,6 @@ export default function App() {
               <p className="muted">내가 보유한 Steam 게임과 플레이 기록입니다.</p>
             </div>
 
-            {/* 내 취향 태그 1~5위 */}
             {libTasteTags.length > 0 && (
               <div className="taste-card" style={{ width: '100%', marginBottom: '20px' }}>
                 <div className="taste">
@@ -1069,7 +1115,6 @@ export default function App() {
               </button>
             </div>
 
-            {/* 13. 로딩 및 실패 처리 */}
             {detailLoading ? (
               <p className="muted">게임 정보를 불러오는 중입니다...</p>
             ) : detailError ? (
@@ -1087,7 +1132,6 @@ export default function App() {
 
                 <h2 style={{ marginTop: '12px' }}>{selectedGameDetail.title}</h2>
 
-                {/* 11. match 정보 눈에 띄게 표시 */}
                 {selectedGameDetail.match && (
                   <div className="match-box" style={{ background: '#e6f4f1', padding: '12px', borderRadius: '8px', margin: '12px 0', border: '1px solid #0b7f63' }}>
                     <div style={{ fontWeight: 'bold', color: '#0b7f63', fontSize: '15px' }}>
@@ -1103,13 +1147,11 @@ export default function App() {
                   </div>
                 )}
 
-                {/* 12. 소유/위시리스트 뱃지 및 상태 */}
                 <div style={{ display: 'flex', gap: '6px', margin: '8px 0' }}>
                   {selectedGameDetail.owned && <span className="pill own">이미 가진 게임</span>}
                   {selectedGameDetail.wishlisted && <span className="pill wish">위시리스트에 있음</span>}
                 </div>
 
-                {/* 12. 메타 정보 (평가, 출시일, 배급사) */}
                 <div className="dr-meta" style={{ fontSize: '13px', color: '#4b5563', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                   {selectedGameDetail.review && (
                     <div>
@@ -1120,7 +1162,6 @@ export default function App() {
                   {selectedGameDetail.publishers?.length > 0 && <div><b>배급사:</b> {selectedGameDetail.publishers.join(', ')}</div>}
                 </div>
 
-                {/* 가격 정보 */}
                 {selectedGameDetail.deal ? (
                   <div className="dr-price" style={{ margin: '16px 0' }}>
                     <div className="price">
@@ -1140,7 +1181,6 @@ export default function App() {
                   </div>
                 )}
 
-                {/* 12. owned면 사러 가기 버튼 숨김 */}
                 {!selectedGameDetail.owned && (
                   <div style={{ marginTop: 'auto', paddingTop: '20px' }}>
                     <a
