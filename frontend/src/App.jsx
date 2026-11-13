@@ -444,11 +444,11 @@ export default function App() {
                   <img src={userInfo.avatarUrl} alt="Avatar" className="avatar-img" />
                 ) : (
                   <span className="avatar" style={{ '--h': 214 }}>
-                    {userInfo?.steamId ? userInfo.steamId.charAt(0) : 'U'}
+                    {userInfo?.nickname ? [...userInfo.nickname][0] : (userInfo?.steamId ? userInfo.steamId.charAt(0) : 'U')}
                   </span>
                 )}
                 <span className="who-text">
-                  <b>{userInfo?.steamId ? userInfo.steamId : `Steam 유저 (${userInfo?.userId}번)`}</b>
+                  <b>{userInfo?.nickname || (userInfo?.steamId ? userInfo.steamId : `Steam 유저 (${userInfo?.userId}번)`)}</b>
                   <small>
                     {userInfo?.isPrivate
                       ? '게임 정보 비공개'

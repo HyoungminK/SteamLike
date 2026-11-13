@@ -5,26 +5,29 @@
  * 1. 다른 주소에서 도는 프론트 개발 서버의 요청도 받아 준다.
  * 2. 요청 주소마다 담당 파일을 정해 넘긴다. 담당이 없는 주소에는 404로 답한다.
  * 3. 어느 파일에서 오류가 나도 같은 모양의 오류 응답으로 바꾼다.
- * 4. 3000번 포트를 열고, 뒤에서 도는 주기 작업 두 가지를 시작한다.
+ * 4. 3000번 포트를 열고, 뒤에서 도는 게임 정보 대기열과 할인 갱신을 시작한다.
  *
  * 이 폴더 읽는 순서
  * 1. index.ts: 지금 이 파일이다. 요청 주소와 담당 파일의 짝을 본다.
  * 2. errors.ts: 오류 응답의 모양을 정한다. 다른 파일이 오류를 낼 때 모두 이것을 쓴다.
- * 3. shapes.ts: 여러 API가 함께 쓰는 기준과 응답 묶음을 정한다.
+ * 3. shapes.ts: 여러 API가 함께 쓰는 기준과 응답 묶음을 정한다. 검색어 검사와 쪽 나누기도 여기 있다.
  * 4. db.ts: DB 연결을 설정한다.
- * 5. enter.ts: docs/api.md ① 입장하기를 맡는다. Steam에서 보유 게임과 위시리스트를 가져온다.
- * 6. steam.ts: Steam에 묻는 일을 모아 둔다. enter.ts가 쓴다.
- * 7. users.ts: docs/api.md ② 내 정보를 맡는다.
- * 8. recommendations.ts: docs/api.md ③ 맞춤 추천을 맡는다.
- * 9. recommend.ts: 추천 점수를 계산하는 SQL을 실행한다. ③ 맞춤 추천과 ⑥ 게임 상세가 함께 쓴다.
- * 10. wishlist.ts: docs/api.md ④ 위시리스트를 맡는다.
- * 11. deals.ts: docs/api.md ⑤ 할인 게임 목록을 맡는다.
- * 12. games.ts: docs/api.md ⑥ 게임 상세를 맡는다.
- * 13. itad.ts: ITAD에 묻는 일을 모아 둔다. 게임 정보, Lookup, 할인 목록을 받는다.
- * 14. infoQueue.ts: 게임 정보 대기열이다. 뒤에서 게임 정보를 채운다.
- * 15. dealRefresh.ts: 할인 갱신이다. 뒤에서 1시간마다 할인을 새로 받는다.
- * 16. throttle.ts: Steam과 ITAD에 요청을 너무 빨리 보내지 않게 간격을 지킨다.
- * 17. ask.ts: docs/api.md ⑦ 질문하기를 맡는다. 아직 준비 중이다.
+ * 5. enter.ts: docs/api.md ① 입장하기를 맡는다. 입장과 새로고침이 함께 쓰는 불러오기도 여기 있다.
+ * 6. steam.ts: Steam에 묻는 일을 모아 둔다. enter.ts와 refresh.ts가 쓴다.
+ * 7. refresh.ts: docs/api.md ①-1 새로고침을 맡는다. enter.ts의 불러오기를 5분 규칙 없이 부른다.
+ * 8. users.ts: docs/api.md ② 내 정보를 맡는다. 입장하기와 새로고침도 같은 사용자 요약으로 답한다.
+ * 9. recommendations.ts: docs/api.md ③ 맞춤 추천을 맡는다.
+ * 10. recommend.ts: 추천 점수를 계산하는 SQL을 실행한다. ③ 맞춤 추천과 ⑥ 게임 상세가 함께 쓴다.
+ * 11. wishlist.ts: docs/api.md ④ 위시리스트를 맡는다.
+ * 12. deals.ts: docs/api.md ⑤ 할인 게임 목록을 맡는다.
+ * 13. games.ts: docs/api.md ⑥ 게임 상세를 맡는다.
+ * 14. search.ts: docs/api.md ⑧ 게임 검색을 맡는다. game 표에서 제목으로 찾고, 없으면 ITAD에서 찾는다.
+ * 15. itad.ts: ITAD에 묻는 일을 모아 둔다. 게임 정보, Lookup, 할인 목록, 제목 검색을 받는다.
+ * 16. infoQueue.ts: 게임 정보 대기열이다. 뒤에서 게임마다 태그와 회사 같은 게임 정보를 채운다.
+ * 17. dealRefresh.ts: 할인 갱신이다. 뒤에서 기본 1시간마다 할인을 새로 받는다.
+ * 18. throttle.ts: Steam과 ITAD에 요청을 너무 빨리 보내지 않게 간격을 지킨다.
+ * 19. ask.ts: docs/api.md ⑦ 질문하기를 맡는다. 아직 준비 중이다.
+ * 20. library.ts: docs/api.md ⑨ 내 게임을 맡는다. 내 게임 탭과 맞춤 추천 화면의 "내 취향" 사이드바가 쓴다.
  */
 import 'dotenv/config'; // .env 파일의 설정을 읽어 둔다. 아래에서 HOST를 읽기 전에 먼저 해야 한다
 import cors from 'cors';
@@ -36,7 +39,10 @@ import { enterRouter } from './enter';
 import { errorHandler, notFound } from './errors';
 import { gamesRouter } from './games';
 import { startInfoQueue } from './infoQueue';
+import { libraryRouter } from './library';
 import { recommendationsRouter } from './recommendations';
+import { refreshRouter } from './refresh';
+import { searchRouter } from './search';
 import { usersRouter } from './users';
 import { wishlistRouter } from './wishlist';
 
@@ -47,18 +53,23 @@ app.use(cors());
 app.use(express.json()); // 화면이 보낸 JSON 본문을 읽어 req.body에 넣어 준다
 
 // 서버가 살아 있는지 확인하는 주소다. 브라우저로 열면 {"ok":true}가 보인다.
+// (_req, res) => { ... }는 요청이 올 때마다 실행할 함수다. =>의 왼쪽이 받는 값, 오른쪽이 할 일이다.
 // req는 들어온 요청, res는 돌려줄 응답이다. 여기서는 요청 내용이 필요 없어서 이름 앞에 _를 붙였다
 app.get('/health', (_req, res) => {
   res.json({ ok: true });
 });
 
 app.use(enterRouter); // docs/api.md ① 입장하기를 맡는다
+app.use(refreshRouter); // docs/api.md ①-1 새로고침을 맡는다
 app.use(usersRouter); // docs/api.md ② 내 정보를 맡는다
 app.use(recommendationsRouter); // docs/api.md ③ 맞춤 추천을 맡는다
 app.use(wishlistRouter); // docs/api.md ④ 위시리스트를 맡는다
 app.use(dealsRouter); // docs/api.md ⑤ 할인 게임 목록을 맡는다
 app.use(gamesRouter); // docs/api.md ⑥ 게임 상세를 맡는다
+// docs/api.md ⑧ 게임 검색을 맡는다. 주소가 GET /games 하나라서 ⑥ 게임 상세의 GET /games/{appId}와 겹치지 않는다
+app.use(searchRouter);
 app.use(askRouter); // docs/api.md ⑦ 질문하기를 맡는다. 아직 준비 중이라 501로 답한다
+app.use(libraryRouter); // docs/api.md ⑨ 내 게임을 맡는다
 
 // 위의 어느 주소에도 맞지 않으면 여기까지 내려온다. 그래서 순서가 중요하고, 반드시 맨 끝에 둔다.
 // notFound는 404 NOT_FOUND로 답하고, errorHandler는 모든 오류를 {error, message} 모양으로 바꾼다.

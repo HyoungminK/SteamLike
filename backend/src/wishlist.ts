@@ -11,7 +11,7 @@ import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
-import { COUNTRY, DEAL_COLUMNS, parseUserId, toDeal, toReview } from './shapes';
+import { DEAL_COLUMNS, ON_SALE, parseUserId, toDeal, toReview } from './shapes';
 
 /**
  * 위시리스트 주소를 맡는 묶음이다.
@@ -32,7 +32,8 @@ wishlistRouter.get('/users/:userId/wishlist', async (req, res) => {
   }
 
   // 위시리스트 게임은 모두 game 표에 있다. 위시리스트 표가 game 표를 가리키도록(외래키) 묶여 있어서다.
-  // 할인 중인지는 할인 표(discounted_game)에 그 게임의 한국 줄이 있는지로만 정한다.
+  // 할인 중인지는 다른 API와 같은 기준(shapes.ts의 ON_SALE)으로 정한다.
+  // 할인 표에 한국 줄이 있어도 할인율이 0%이거나 이미 끝났으면 할인 중이 아니다.
   // 두 표는 ITAD 게임 ID로 잇는다. 할인 표에는 Steam 앱 번호 칸이 없기 때문이다.
   // 순서는 할인 중인 게임이 먼저이고 그 안에서는 할인율이 높은 순이다.
   // 그다음 할인하지 않는 게임을 이름 순으로 둔다. 이름까지 같으면 Steam 앱 번호 순이다
@@ -41,13 +42,13 @@ wishlistRouter.get('/users/:userId/wishlist', async (req, res) => {
             ${DEAL_COLUMNS}
        FROM wishlist w
        JOIN game g ON g.steam_app_id = w.steam_app_id
-       LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id AND d.country_code = ?
+       LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id AND ${ON_SALE}
       WHERE w.user_id = ?
       ORDER BY d.itad_game_id IS NULL ASC, d.discount_rate DESC, g.title ASC, g.steam_app_id ASC`,
-    [COUNTRY, userId],
+    [userId],
   );
 
-  // 명세서 ④의 항목 모양으로 옮긴다
+  // 명세서 ④ 위시리스트의 항목 모양으로 옮긴다
   const items = rows.map((r) => ({
     appId: r.steam_app_id,
     title: r.title,

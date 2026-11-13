@@ -27,6 +27,8 @@
 --   · 플레이 시간 0분인 보유 게임 (취향 계산에서 빠짐)
 --
 -- 칼럼마다 어느 API의 어떤 값이 들어가는지 (값은 지어냈지만 형식은 실제 응답에 맞춤)
+--   steam_user.nickname           Steam GetPlayerSummaries의 personaname (Steam 닉네임) → 더미는 줄 끝 주석의 별명
+--   steam_user.profile_url        Steam GetPlayerSummaries의 profileurl (Steam 프로필 주소)
 --   game.steam_app_id, title      Steam GetOwnedGames의 appid, name / ITAD Game Info의 appid, title
 --   game.itad_game_id             ITAD Lookup(Steam AppID → ITAD 번호), UUID 형식
 --   game.type, release_date       ITAD Game Info의 type(game · dlc · package 등), releaseDate(YYYY-MM-DD)
@@ -45,12 +47,12 @@
 SET NAMES utf8mb4;
 START TRANSACTION;
 
-INSERT INTO steam_user (user_id, steam_id, preferred_country, last_library_synced_at) VALUES
-  (1, '76561198000000001', 'KR', NOW() - INTERVAL 12 MINUTE), -- 전략 마니아
-  (2, '76561198000000002', 'KR', NOW() - INTERVAL 95 MINUTE), -- 로그라이크 탐험가
-  (3, '76561198000000003', 'KR', NOW() - INTERVAL 300 MINUTE), -- 비공개 프로필
-  (4, '76561198000000004', 'KR', NOW() - INTERVAL 40 MINUTE), -- 협동 생존러
-  (5, '76561198000000005', 'KR', NOW() - INTERVAL 1440 MINUTE); -- 느긋한 경영러
+INSERT INTO steam_user (user_id, steam_id, nickname, profile_url, preferred_country, last_library_synced_at) VALUES
+  (1, '76561198000000001', '전략 마니아', 'https://steamcommunity.com/profiles/76561198000000001/', 'KR', NOW() - INTERVAL 12 MINUTE), -- 전략 마니아
+  (2, '76561198000000002', '로그라이크 탐험가', 'https://steamcommunity.com/profiles/76561198000000002/', 'KR', NOW() - INTERVAL 95 MINUTE), -- 로그라이크 탐험가
+  (3, '76561198000000003', '비공개 프로필', 'https://steamcommunity.com/profiles/76561198000000003/', 'KR', NOW() - INTERVAL 300 MINUTE), -- 비공개 프로필
+  (4, '76561198000000004', '협동 생존러', 'https://steamcommunity.com/profiles/76561198000000004/', 'KR', NOW() - INTERVAL 40 MINUTE), -- 협동 생존러
+  (5, '76561198000000005', '느긋한 경영러', 'https://steamcommunity.com/profiles/76561198000000005/', 'KR', NOW() - INTERVAL 1440 MINUTE); -- 느긋한 경영러
 
 INSERT INTO company (company_id, company_name) VALUES
   (1, 'Northwind Games'),

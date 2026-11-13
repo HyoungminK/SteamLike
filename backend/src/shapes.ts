@@ -1,26 +1,60 @@
 /**
- * 화면에서 할인 목록, 맞춤 추천, 위시리스트, 게임 상세를 열면 게임마다 평가와 할인 정보가 붙는다.
+ * 화면에서 할인 목록, 맞춤 추천, 위시리스트, 게임 상세, 게임 검색을 열면 게임마다 평가와 할인 정보가 붙는다.
  * 그 모양과 기준을 이 파일이 정한다.
  *
  * 하는 일
- * 1. 여러 API가 함께 쓰는 기준을 한곳에 둔다. 할인을 볼 나라와 "검증된 게임"의 기준이다.
+ * 1. 여러 API가 함께 쓰는 기준을 한곳에 둔다. 할인을 볼 나라, "할인 중"의 기준, "검증된 게임"의 기준이다.
  * 2. 주소나 쿼리로 들어온 사용자 번호와 Steam 앱 번호가 숫자인지 검사한다.
  * 3. DB에서 읽은 줄을 명세서의 review 묶음과 deal 묶음 모양으로 바꾼다.
+ * 4. ⑤ 할인 게임 목록과 ⑧ 게임 검색이 함께 쓰는 규칙을 둔다. 검색어 검사, 쪽 나누기, 게임 항목 모양이다.
+ * 5. 한 쪽에 나온 게임들의 태그와, 그 사용자가 가졌는지를 쿼리 한 번씩으로 읽는다.
  *
  * 기준과 모양은 docs/api.md의 "모든 API에 공통인 약속"을 따른다.
  */
 import type { RowDataPacket } from 'mysql2/promise';
+import { db } from './db';
 import { ApiError } from './errors';
 
 /** 할인은 한국(KR) Steam 할인만 다룬다. */
 export const COUNTRY = 'KR';
 
 /**
+ * "할인 중"의 기준이다. 할인 표(discounted_game)를 읽는 API는 모두 이 조건으로 할인 중인지 정한다.
+ * 게임 상세, 할인 목록, 위시리스트, 게임 검색, 맞춤 추천의 추가 조회가 쓴다.
+ * 다음 세 가지를 모두 만족해야 할인 중이다.
+ * 1. 할인 표에 그 게임의 한국(KR) 줄이 있다
+ * 2. 할인율이 0보다 크다. 할인율 0%인 줄은 할인가가 정가와 같아서 할인으로 보지 않는다
+ * 3. 끝나는 시각을 모르거나(NULL), 끝나는 시각이 지금(DB의 NOW())보다 뒤다
+ *
+ * 3번이 필요한 까닭: 할인 표는 할인 갱신(dealRefresh.ts)이 기본 1시간마다 덮어쓴다.
+ * 그래서 갱신과 갱신 사이에 끝난 할인은 다음 갱신 때까지 표에 남아 있다.
+ * 이 조건이 그런 할인을 걸러서, 끝난 할인이 진행 중처럼 화면에 나가지 않게 한다.
+ *
+ * 할인 표를 d라는 이름으로 붙인 쿼리에 끼워 넣어 쓴다.
+ * 게임 표에 LEFT JOIN으로 붙일 때는 ON 뒤에, 할인 표에서 바로 고를 때는 WHERE에 쓴다.
+ * 나라 코드는 ? 자리 대신 글자로 넣었다. 코드에 정해 둔 값이라 사용자 입력이 섞일 일이 없다.
+ * 할인 갱신은 이 조건을 쓰지 않는다. 할인 표 자체를 받아서 고치는 쪽이기 때문이다.
+ * 맞춤 추천의 점수 계산(db/03_recommend.sql)은 SQL 안에서 할인을 따로 붙인다
+ */
+export const ON_SALE = `d.country_code = '${COUNTRY}' AND d.discount_rate > 0
+  AND (d.expires_at IS NULL OR d.expires_at > NOW())`;
+
+/**
  * 검증된 게임의 기준이다. Steam 리뷰 긍정 비율이 80% 이상이고 리뷰가 500개 이상이어야 한다.
  * 리뷰가 몇 개뿐이면 비율이 우연히 높게 나올 수 있어서 개수도 함께 본다.
+ * 맞춤 추천 후보와 할인 목록의 기본 목록은 이 기준으로 거른다.
+ * 게임 상세와 게임 검색은 거르지 않고, 기준을 넘었는지만 verified로 알려 준다.
  */
 export const MIN_SCORE = 80;
 export const MIN_REVIEWS = 500;
+
+/**
+ * 평가(review 묶음)가 검증된 게임의 기준을 넘는지 알려 준다. 평가를 모르면 false다.
+ * ⑧ 게임 검색의 verified 칸이 쓴다. ⑥ 게임 상세의 verified와 같은 규칙이다.
+ * (review) => ...는 review를 받아 =>의 오른쪽 값을 돌려주는 짧은 함수다
+ */
+export const isVerified = (review: { score: number; count: number } | null) =>
+  review !== null && review.score >= MIN_SCORE && review.count >= MIN_REVIEWS;
 
 // 정규식은 글자의 모양을 검사하는 식이다.
 // /^\d+$/는 "처음부터 끝까지 숫자만"이라는 뜻이다. 그래서 "12a", "-1", "1.5", 빈 글자는 통과하지 못한다
@@ -28,8 +62,9 @@ const INTEGER = /^\d+$/;
 
 /**
  * 주소나 쿼리로 들어온 값이 0 이상의 정수인지 검사하고, 숫자로 바꿔 돌려준다.
- * 숫자가 아니면 그 API에 정해진 오류 코드로 400을 낸다.
+ * 숫자가 아니면 그 API에 정해진 오류 코드로 400을 낸다. 400은 요청이 잘못됐다는 HTTP 상태 코드다.
  * 예를 들어 GET /games/abc 는 BAD_APP_ID, GET /users/abc 는 BAD_USER_ID로 답한다.
+ * throw로 오류를 던지면 errors.ts가 받아서 오류 응답을 만든다.
  */
 export function parseId(value: unknown, code: string, message: string): number {
   if (typeof value !== 'string' || !INTEGER.test(value)) throw new ApiError(400, code, message);
@@ -38,6 +73,49 @@ export function parseId(value: unknown, code: string, message: string): number {
 /** 사용자 번호(userId)를 검사한다. 숫자가 아니면 400 BAD_USER_ID로 답한다. */
 export const parseUserId = (value: unknown) =>
   parseId(value, 'BAD_USER_ID', '사용자 번호(userId)는 숫자여야 합니다.');
+
+/**
+ * 쪽 번호(page)를 검사한다. 1 이상의 정수만 받는다. 맞춤 추천과 내 게임이 같은 규칙으로 쓴다.
+ * 0, 음수, 소수, 글자, 빈 값, 같은 이름을 두 번 보낸 값은 400 BAD_PAGE로 답한다.
+ * 자바스크립트는 아주 큰 정수(약 9천조 이상)를 정확히 다루지 못해서, 그보다 크면 잘못된 값으로 본다.
+ * 보내지 않았을 때의 기본값(1쪽)은 부르는 쪽이 정한다
+ */
+export function parsePageNumber(value: unknown): number {
+  const page = typeof value === 'string' && INTEGER.test(value) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(page) || page < 1) {
+    throw new ApiError(400, 'BAD_PAGE', 'page는 1 이상의 정수여야 합니다.');
+  }
+  return page;
+}
+
+// NUMBER는 "1000"이나 "1000.5" 같은 0 이상의 숫자를 통과시킨다.
+// 음수, 1e5 같은 지수 표기, 빈 글자는 통과하지 못한다
+const NUMBER = /^\d+(\.\d+)?$/;
+
+/**
+ * 가격(원) 조건 하나를 검사한다. 할인 목록의 maxPrice와 맞춤 추천의 minPrice, maxPrice가 같은 규칙으로 쓴다.
+ * 보내지 않았으면 null이다. 0 이상의 숫자가 아니면 400과 함께 code로 받은 오류 코드로 답한다.
+ * 오류 코드는 "BAD_" 뒤에 쿼리 이름을 대문자로 쓴 것이다. 예를 들어 maxPrice=abc는 400 BAD_MAX_PRICE다.
+ * 같은 이름을 두 번 보내면 글자가 아니라 목록으로 들어와서 역시 400이다
+ */
+export function parsePriceParam(value: unknown, name: string, code: string): number | null {
+  if (value === undefined) return null;
+  if (typeof value !== 'string' || !NUMBER.test(value)) throw new ApiError(400, code, `${name}는 숫자(원)여야 합니다.`);
+  return Number(value);
+}
+
+/**
+ * 할인율(%) 조건 하나를 검사한다. 할인 목록의 minDiscount와 맞춤 추천의 minDiscount, maxDiscount가 같은 규칙으로 쓴다.
+ * 보내지 않았으면 null이다. 0에서 100 사이 숫자가 아니면 400과 함께 code로 받은 오류 코드로 답한다.
+ * 예를 들어 minDiscount=101은 400 BAD_MIN_DISCOUNT다
+ */
+export function parseRateParam(value: unknown, name: string, code: string): number | null {
+  if (value === undefined) return null;
+  if (typeof value !== 'string' || !NUMBER.test(value) || Number(value) > 100) {
+    throw new ApiError(400, code, `${name}는 0~100 숫자여야 합니다.`);
+  }
+  return Number(value);
+}
 
 /**
  * deal 묶음을 만드는 데 필요한 칸 목록이다. 할인 표를 d라는 이름으로 붙인 쿼리에 끼워 넣어 쓴다.
@@ -58,13 +136,17 @@ export function toReview(r: RowDataPacket) {
 }
 
 /**
- * DB의 할인 칸들을 명세서의 deal 묶음으로 바꾼다.
- * 할인 표는 LEFT JOIN으로 붙인다. LEFT JOIN은 짝이 없어도 왼쪽 표의 줄을 남기는 연결 방식이다.
- * 그래서 할인하지 않는 게임은 할인 칸이 모두 비어서 온다. 그때는 null을 준다.
+ * DB의 할인 칸들을 명세서의 deal 묶음으로 바꾼다. 할인 중이 아니면 null을 준다.
+ * 할인 표는 ON_SALE 조건으로 LEFT JOIN한다. LEFT JOIN은 짝이 없어도 왼쪽 표의 줄을 남기는 연결 방식이다.
+ * 그래서 할인 중이 아닌 게임은 할인 칸이 모두 비어서 온다.
+ * 할인율이 비었거나 0 이하여도 null을 준다. 맞춤 추천은 할인율을 추천 SQL의 결과(cut)에서 가져오는데,
+ * SQL에 따라 할인 중이 아니면 이 값을 비워 주기 때문이다. 그때 할인율이 빈 deal을 보내면 화면에 "−%"가 나온다.
  * 화면은 deal이 null이면 할인하지 않는 게임으로 보여 준다.
  */
 export function toDeal(r: RowDataPacket) {
   if (r.deal_itad_id === null || r.deal_itad_id === undefined) return null;
+  // 할인율이 비어 있으면(null) 비교 결과가 거짓이라 여기서 걸린다
+  if (!(r.discount_rate > 0)) return null;
   return {
     regularPrice: r.regular_price,
     salePrice: r.sale_price,
@@ -72,5 +154,113 @@ export function toDeal(r: RowDataPacket) {
     isLowest: r.is_lowest === 1, // 역대 최저가를 모르면 비교 결과가 비어 있어서 false가 된다
     expiresAt: r.expires_at,
     dealUrl: r.deal_url,
+  };
+}
+
+// ---- ⑤ 할인 게임 목록과 ⑧ 게임 검색이 함께 쓰는 규칙
+
+/**
+ * 검색 칸에 넣은 글자(q)를 검사하고, 앞뒤 공백을 뗀 검색어를 돌려준다.
+ * 1자에서 100자까지 받는다. 한글 한 자도 한 글자로 센다.
+ * 없거나, 비었거나, 공백뿐이거나, 100자를 넘으면 400 BAD_SEARCH로 답한다.
+ * 대소문자와 악센트는 가리지 않는다. DB의 글자 비교 규칙(utf8mb4_0900_ai_ci)이 그렇게 비교한다
+ */
+export function parseSearch(value: unknown): string {
+  const search = typeof value === 'string' ? value.trim() : '';
+  if (search === '' || [...search].length > 100) {
+    throw new ApiError(400, 'BAD_SEARCH', 'q는 앞뒤 공백을 뺀 1~100자여야 합니다.');
+  }
+  return search;
+}
+
+// LIKE 검색에서 %는 "아무 글자 여러 개", _는 "아무 글자 하나"라는 특별한 뜻이 있다.
+// 사용자가 "100%"를 검색하면 % 글자 그대로 찾아야 하므로, 특별한 글자 앞에 !를 붙여 보통 글자로 만든다.
+// 그래서 이 모양을 쓰는 쿼리는 꼭 LIKE ? ESCAPE '!'로 써야 한다.
+// 표시 글자로 기본값인 역슬래시 대신 !를 고른 덕분에, 사용자가 넣은 역슬래시도 보통 글자로 찾는다.
+// 정규식 /[!%_]/g는 !, %, _ 를 모두 찾는다
+const escapeLike = (s: string) => s.replace(/[!%_]/g, '!$&');
+/** 제목 어디에든 검색어가 들어간 것을 찾는 LIKE 모양이다. LIKE ? ESCAPE '!'와 함께 쓴다. */
+export const likeContains = (search: string) => `%${escapeLike(search)}%`;
+/** 제목이 검색어로 시작하는 것을 찾는 LIKE 모양이다. LIKE ? ESCAPE '!'와 함께 쓴다. */
+export const likeStartsWith = (search: string) => `${escapeLike(search)}%`;
+
+/**
+ * 한 쪽에 몇 개를 줄지(limit)와 앞에서 몇 개를 건너뛸지(offset)를 정한다. 오류로 막지 않고 고쳐서 쓴다.
+ * - limit: 보내지 않았거나 숫자가 아니거나 0이면 20개이고, 100을 넘으면 100개로 줄인다
+ * - offset: 숫자가 아니면 0이다. 한 쪽이 20개일 때 2쪽을 보려면 offset=20을 보낸다
+ */
+export function parsePage(q: Record<string, unknown>): { limit: number; offset: number } {
+  let limit = typeof q.limit === 'string' && INTEGER.test(q.limit) ? Number(q.limit) : 20;
+  if (limit < 1) limit = 20;
+  if (limit > 100) limit = 100;
+  const offset = typeof q.offset === 'string' && INTEGER.test(q.offset) ? Number(q.offset) : 0;
+  return { limit, offset };
+}
+
+/** Steam 상점의 게임 페이지 주소다. 화면의 "Steam에서 보기" 버튼이 이 주소를 연다. */
+export const storeUrlOf = (appId: number) => `https://store.steampowered.com/app/${appId}/`;
+
+/**
+ * 한 쪽에 나온 게임들의 태그를 쿼리 한 번으로 모두 읽는다. 게임마다 따로 읽으면 게임 수만큼 DB에 물어야 한다.
+ * Map은 열쇠로 값을 바로 찾는 상자다. Steam 앱 번호마다 태그 목록을 태그 이름 순으로 담는다.
+ * async와 await: DB 응답처럼 시간이 걸리는 일을 기다렸다가 다음 줄로 넘어가게 한다.
+ * 그래서 async 함수는 값을 바로 주지 않고 Promise, 곧 "나중에 끝날 일"을 돌려준다
+ */
+export async function tagsByApp(appIds: number[]): Promise<Map<number, string[]>> {
+  const tags = new Map<number, string[]>();
+  if (appIds.length === 0) return tags;
+  // SQL의 ?는 값이 들어갈 빈자리다. IN (?) 자리에는 목록이 통째로 들어간다.
+  // db.query는 [읽은 줄 목록, 칸 정보]를 돌려준다. [rows]는 그중 읽은 줄 목록만 꺼내 담는다는 뜻이다
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT gt.steam_app_id, t.tag_name
+       FROM game_tag gt JOIN tag t ON t.tag_id = gt.tag_id
+      WHERE gt.steam_app_id IN (?)
+      ORDER BY t.tag_name`,
+    [appIds],
+  );
+  for (const t of rows) {
+    const list = tags.get(t.steam_app_id) ?? [];
+    list.push(t.tag_name);
+    tags.set(t.steam_app_id, list);
+  }
+  return tags;
+}
+
+/**
+ * 한 쪽에 나온 게임 중 이 사용자가 가진 게임을 쿼리 한 번으로 찾는다.
+ * 화면이 목록에 "보유" 배지를 붙일 때 쓴다. 게임마다 따로 물으면 게임 수만큼 DB에 물어야 한다.
+ * - userId가 null(보내지 않음)이면 null을 돌려준다. 그러면 항목의 owned도 null이다
+ * - 없는 사용자면 가진 게임이 없으므로 빈 Set이 된다. 그러면 모두 false다. ⑥ 게임 상세와 같은 규칙이다
+ * Set은 같은 값을 한 번만 담는 상자다. 들어 있는지를 바로 확인할 수 있다
+ */
+export async function ownedAmong(userId: number | null, appIds: number[]): Promise<Set<number> | null> {
+  if (userId === null) return null;
+  if (appIds.length === 0) return new Set();
+  const [rows] = await db.query<RowDataPacket[]>(
+    'SELECT steam_app_id FROM owned_game WHERE user_id = ? AND steam_app_id IN (?)',
+    [userId, appIds],
+  );
+  return new Set(rows.map((r) => r.steam_app_id as number));
+}
+
+/** ownedAmong의 결과로 항목 하나의 owned 값을 정한다. Steam 앱 번호를 모르는 상품은 가질 수 없으므로 false다. */
+export const ownedFlag = (owned: Set<number> | null, appId: number | null) =>
+  owned === null ? null : appId !== null && owned.has(appId);
+
+/**
+ * DB의 게임 한 줄을 ⑤ 할인 게임 목록과 ⑧ 게임 검색의 게임 항목 모양으로 바꾼다.
+ * 줄에는 steam_app_id, itad_game_id, title, type, banner_url, 평가 칸, 할인 칸(DEAL_COLUMNS)이 있어야 한다.
+ * tags는 tagsByApp으로 미리 읽어 둔 태그다. 태그가 없으면 빈 목록이다
+ */
+export function toGameItem(r: RowDataPacket, tags: Map<number, string[]>) {
+  return {
+    appId: r.steam_app_id as number | null, // 할인 목록에서 all=true면 game 표에 없는 상품이라 비어 있을 수 있다
+    itadId: r.itad_game_id as string | null,
+    title: r.title as string,
+    type: r.type as string | null,
+    bannerUrl: r.banner_url as string | null,
+    review: toReview(r),
+    tags: (r.steam_app_id !== null && tags.get(r.steam_app_id)) || [],
+    deal: toDeal(r), // 할인 중이 아니면 null이다. 할인 목록에서는 늘 있다
   };
 }

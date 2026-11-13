@@ -4,8 +4,8 @@
  *
  * 하는 일
  * 1. db/03_recommend.sql 파일을 요청마다 읽어 계산 부분만 떼어 낸다.
- * 2. 사용자, 정렬 기준, 쪽 같은 입력 값을 SQL 변수(@로 시작하는 이름)에 넣고 실행한다.
- * 3. 결과에 필요한 칸이 모두 있는지 확인한다.
+ * 2. 사용자, 정렬 기준, 쪽, 할인 조건 같은 입력 값을 SQL 변수(@로 시작하는 이름) 13개에 넣고 실행한다.
+ * 3. 이번에 쓰려는 변수가 SQL에 있는지, 결과에 필요한 칸이 모두 있는지 확인한다. 없으면 500 오류로 알린다.
  * 4. 추천 이유를 화면에 보낼 모양으로 바꾼다.
  *
  * docs/api.md ③ 맞춤 추천과 ⑥ 게임 상세가 함께 쓴다.
@@ -57,6 +57,24 @@ async function readRecommendQuery(): Promise<string> {
   return text.slice(start);
 }
 
+/**
+ * 맞춤 추천의 할인 조건이다. 화면의 "할인하는 게임만 보기"와 범위 칸이 정한다.
+ * - onSaleOnly: true면 지금 할인 중인 게임만 추천한다. SQL에서는 @only_discount(1 또는 0)다
+ * - minDiscount, maxDiscount: 할인율(%) 범위다. SQL에서는 @min_cut, @max_cut이다
+ * - minPrice, maxPrice: 할인가(원) 범위다. SQL에서는 @min_price, @max_price다
+ * 범위에서 보내지 않은 쪽은 null이고, 그 조건은 걸지 않는다.
+ * 범위는 onSaleOnly가 true일 때만 쓰인다. 그렇게 오는지는 recommendations.ts가 먼저 검사한다.
+ */
+export type RecommendFilter = {
+  onSaleOnly: boolean;
+  minDiscount: number | null;
+  maxDiscount: number | null;
+  minPrice: number | null;
+  maxPrice: number | null;
+};
+/** 할인 조건을 하나도 걸지 않는다는 뜻의 기본값이다. 조건 없는 맞춤 추천과 게임 상세의 매칭 포인트가 쓴다. */
+export const NO_FILTER: RecommendFilter = { onSaleOnly: false, minDiscount: null, maxDiscount: null, minPrice: null, maxPrice: null };
+
 /** 추천 SQL에 넣을 입력 값이다. */
 export type RecommendRun = {
   userId: number; // 사용자 번호다
@@ -64,23 +82,56 @@ export type RecommendRun = {
   // 게임 하나만 볼 때 그 게임의 Steam 앱 번호다. ⑥ 게임 상세의 매칭 포인트가 쓴다. 맞춤 추천은 null이다
   app: number | null;
   page: number; // 몇째 쪽인지다. 1부터 세고, 한 쪽에 20개다
+  // 할인 조건이다. 넘기지 않으면(?) 조건 없음(NO_FILTER)이다. 게임 하나만 볼 때(app)는 SQL이 이 조건을 보지 않는다
+  filter?: RecommendFilter;
 };
+
+// SQL에 그 @변수가 쓰였는지 본다. 대소문자는 가리지 않는다. MySQL이 변수 이름의 대소문자를 가리지 않기 때문이다.
+// 주석(-- 뒤)에만 이름이 있으면 실제로는 쓰지 않으므로, 주석을 지운 SQL을 받아서 찾는다.
+// \b는 낱말의 끝이라는 뜻이다. @min_cut을 찾을 때 @min_cutoff 같은 다른 이름이 걸리지 않게 한다
+const usesVariable = (sqlWithoutComments: string, name: string) => new RegExp(`@${name}\\b`, 'i').test(sqlWithoutComments);
 
 /**
  * 추천 SQL을 실행하고 결과 줄을 돌려준다.
- * SQL의 @변수는 DB 연결 하나마다 따로 저장된다. 그래서 SET과 쿼리를 반드시 같은 연결에서 이어서 실행한다.
- * 연결은 여러 요청이 돌려쓰므로, 앞 요청이 남긴 값이 섞이지 않게 변수 여덟 개를 매번 모두 넣는다.
+ * SQL의 @변수는 DB 연결 하나마다 따로 저장되고, 다음에 다시 넣기 전까지 그 연결에 남는다.
+ * 그래서 SET과 쿼리를 반드시 같은 연결에서 이어서 실행한다.
+ * 연결은 여러 요청이 돌려쓴다. 예를 들어 "할인하는 게임만 보기"로 @only_discount = 1을 넣은 연결을
+ * 다음 요청이 그대로 받으면, 그 요청은 조건을 보내지 않았는데도 할인 게임만 받게 된다.
+ * 이런 일이 없게 쓰지 않는 변수까지 13개를 매번 모두 넣는다. 쓰지 않는 할인 조건은 0이나 null을 넣는다.
  */
-export async function runRecommendQuery({ userId, priority, app, page }: RecommendRun): Promise<RowDataPacket[]> {
+export async function runRecommendQuery({ userId, priority, app, page, filter = NO_FILTER }: RecommendRun): Promise<RowDataPacket[]> {
   const query = await readRecommendQuery();
+
+  // 넣을 변수 13개다. [이름, 값, 이번에 쓰는지]를 한 줄씩 적었다.
+  // 앞의 8개는 늘 쓴다. 할인 조건 5개는 조건을 걸 때만 "쓴다"로 본다.
+  // 조건을 걸지 않을 때는 SQL에 그 변수가 없어도 되므로, 할인 조건이 없는 예전 SQL로도 그대로 돌아간다
+  const vars: [name: string, value: unknown, used: boolean][] = [
+    ['uid', userId, true],
+    ['cc', COUNTRY, true],
+    ['min_score', MIN_SCORE, true],
+    ['min_reviews', MIN_REVIEWS, true],
+    ['min_match', MIN_MATCH, true],
+    ['priority', priority, true],
+    ['app', app, true],
+    ['page', page, true],
+    ['only_discount', filter.onSaleOnly ? 1 : 0, filter.onSaleOnly],
+    ['min_cut', filter.minDiscount, filter.minDiscount !== null],
+    ['max_cut', filter.maxDiscount, filter.maxDiscount !== null],
+    ['min_price', filter.minPrice, filter.minPrice !== null],
+    ['max_price', filter.maxPrice, filter.maxPrice !== null],
+  ];
+  // 쓰려는 변수가 SQL에 없으면 실행하지 않고 오류를 던진다. errors.ts가 500으로 답한다.
+  // 그냥 실행하면 SQL이 그 조건을 모른 채 조건 없는 결과를 줘서, 화면에서는 잘못을 알아채기 어렵다.
+  // 추천 SQL을 바꾸다 변수 이름이 달라졌을 때 바로 알 수 있게 하려는 것이다
+  const withoutComments = query.replace(/--[^\n]*/g, '');
+  const missingVars = vars.filter(([name, , used]) => used && !usesVariable(withoutComments, name)).map(([name]) => `@${name}`);
+  if (missingVars.length > 0) throw new Error(`03_recommend.sql에 쓰려는 변수가 없습니다: ${missingVars.join(', ')}`);
+
   const conn = await db.getConnection(); // 연결 묶음에서 연결 하나를 빌린다
   // try와 finally: 중간에 오류가 나도 finally 부분은 꼭 실행된다. 빌린 연결을 반드시 돌려주려고 쓴다
   try {
-    // SET 줄의 ?는 값이 들어갈 빈자리다. 아래 목록의 값이 차례로 들어간다
-    await conn.query(
-      'SET @uid = ?, @cc = ?, @min_score = ?, @min_reviews = ?, @min_match = ?, @priority = ?, @app = ?, @page = ?',
-      [userId, COUNTRY, MIN_SCORE, MIN_REVIEWS, MIN_MATCH, priority, app, page],
-    );
+    // SET @uid = ?, @cc = ?, ... 처럼 13개를 한 줄로 만든다. ?는 값이 들어갈 빈자리이고, 값 목록이 차례로 들어간다
+    await conn.query(`SET ${vars.map(([name]) => `@${name} = ?`).join(', ')}`, vars.map(([, value]) => value));
     const [rows, fields] = await conn.query<RowDataPacket[]>(query);
     // 결과에 빠진 칸이 있으면 오류를 던진다. errors.ts가 500으로 답한다
     const missing = COLUMNS.filter((c) => !fields.some((f) => f.name === c));
