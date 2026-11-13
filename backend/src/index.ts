@@ -5,7 +5,7 @@
  * 1. 다른 주소에서 도는 프론트 개발 서버의 요청도 받아 준다.
  * 2. 요청 주소마다 담당 파일을 정해 넘긴다. 담당이 없는 주소에는 404로 답한다.
  * 3. 어느 파일에서 오류가 나도 같은 모양의 오류 응답으로 바꾼다.
- * 4. 3000번 포트를 열고, 뒤에서 도는 게임 정보 대기열과 할인 갱신을 시작한다.
+ * 4. 3000번 포트를 열고, 뒤에서 도는 게임 정보 대기열과 할인 갱신을 시작한다. ITAD 키가 없으면 둘이 돌지 않는다고 경고를 한 줄 남긴다.
  *
  * 이 폴더 읽는 순서
  * 1. index.ts: 지금 이 파일이다. 요청 주소와 담당 파일의 짝을 본다.
@@ -44,6 +44,7 @@ import { enterRouter } from './enter';
 import { errorHandler, notFound } from './errors';
 import { gamesRouter } from './games';
 import { startInfoQueue } from './infoQueue';
+import { hasItadKey } from './itad';
 import { libraryRouter } from './library';
 import { recommendationsRouter } from './recommendations';
 import { refreshRouter } from './refresh';
@@ -104,6 +105,11 @@ app.listen(PORT, HOST, (err?: Error) => {
     process.exit(1); // 포트를 못 열면 서버가 일을 할 수 없으므로 바로 끝낸다
   }
   console.log(`백엔드 실행 중: http://${shown}:${PORT}/health (HOST=${HOST})`);
+  // ITAD 키가 없으면 아래 두 작업이 아무 말 없이 돌지 않는다. 모르고 지나치지 않게 서버 창에 경고를 한 줄 남긴다.
+  // 이 함수는 서버를 켤 때 한 번만 불리므로 경고도 한 번만 남는다. 키가 있으면 아무것도 남기지 않고, 키 값은 적지 않는다
+  if (!hasItadKey()) {
+    console.warn('ITAD_API_KEY가 없어서 게임 정보 받기(태그·회사)와 할인 갱신을 하지 않음. 새로 들어온 게임은 태그가 없어 내 게임 점수와 추천에 쓰이지 않음');
+  }
   startInfoQueue(); // 게임 정보 대기열을 시작한다. 지금 한 번 돌고, 그다음 1분마다 돈다
   startDealRefresh(); // 할인 갱신을 시작한다. 기본은 1시간마다 돌고, 주기는 DEAL_REFRESH_MINUTES로 바꾼다
 });

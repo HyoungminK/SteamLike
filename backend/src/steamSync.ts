@@ -20,7 +20,7 @@ import { wakeInfoQueue } from './infoQueue';
 import { lookupItadIds } from './itad';
 import { forgetMatchPoints } from './matchPoints';
 import { appsInGame } from './shapes';
-import { getOwnedGames, getPlayerSummary, getStoreItems, getWishlist, type OwnedGame } from './steam';
+import { getOwnedGames, getPlayerSummary, getStoreItems, getWishlist, isSteamError, type OwnedGame } from './steam';
 
 /**
  * 불러오기의 결과다.
@@ -38,7 +38,8 @@ export type SteamAsked = { at: number; isPrivate: boolean };
 
 // 사용자 번호마다 Steam에 마지막으로 물은 기록이다.
 // - 무엇을: 불러오기(입장과 새로고침 모두)가 Steam에 묻는 일을 마친 시각과 그때 비공개였는지다.
-//   성공, 실패(오류, 시간 초과, 키가 틀림), 비공개와 상관없이 적는다
+//   성공과 비공개는 늘 적는다. 실패는 이미 있던 사용자의 불러오기가 Steam 문제(오류, 시간 초과, 키가 틀림)로 실패했을 때만 적는다.
+//   새 사용자의 첫 불러오기가 실패했을 때와, DB 오류처럼 Steam 문제가 아닌 실패는 적지 않는다(syncLibrary 설명)
 // - 왜: 입장하기의 5분 규칙이 이 시각을 본다. DB의 마지막 불러온 시각은 성공했을 때만 적혀서,
 //   그것만 보면 비공개 사용자나 Steam이 실패한 사용자는 들어올 때마다 Steam에 다시 묻기 때문이다.
 //   비공개였는지는 5분 안이라 묻지 않은 입장도 지난번처럼 isPrivate를 알려 주려고 함께 적는다
@@ -84,15 +85,20 @@ export const isSyncing = (userId: number) => syncing.has(userId);
  * 같은 사용자의 불러오기가 이미 진행 중이면 Steam에 또 묻지 않고, 진행 중인 일을 그대로 돌려줘서 함께 기다리게 한다.
  * Steam이 실패하면 502 STEAM_ERROR 오류를 던진다. 보유 게임과 위시리스트를 바꾸기 전에 실패하므로 아무것도 지워지지 않는다.
  * 이 오류를 어떻게 답할지는 부르는 쪽이 정한다. 입장하기는 이미 있는 사용자면 DB 값으로 200을 주고, 새로고침은 오류를 그대로 준다.
- * 끝나면 결과와 상관없이 Steam에 물은 시각과 비공개였는지를 적는다(askedAt).
+ * 성공하거나 비공개로 끝나면 Steam에 물은 시각과 비공개였는지를 적는다(askedAt).
+ * 실패는 새 사용자의 첫 불러오기가 아니고, Steam 문제(steam.ts의 isSteamError)일 때만 적는다.
+ * - 이미 있던 사용자가 Steam 문제로 실패: 적는다. 5분 안에 다시 들어오면 Steam에 묻지 않고 DB 값으로 입장한다
+ * - 새 사용자의 첫 불러오기(profileSaved가 true)가 실패: 적지 않는다. 사용자는 만들어졌지만 보유 게임이 0개라서,
+ *   적어 두면 5분 동안 0개로 들어온다. 바로 다시 들어오면 Steam에 다시 묻게 하려는 것이다
+ * - DB 오류처럼 Steam 문제가 아닌 실패: 적지 않는다. Steam 탓이 아니라서, Steam 요청을 줄이려고 5분을 기다리게 할 까닭이 없다
  * profileSaved가 true면 닉네임과 프로필 사진 주소를 방금 DB에 넣었다는 뜻이라 Steam에 다시 묻지 않는다.
  * 처음 온 사람의 입장만 true로 부른다. = false는 넘기지 않으면 false로 본다는 뜻이라 새로고침은 넘기지 않는다.
  */
 export function syncLibrary(userId: number, steamId: string, profileSaved = false): Promise<SyncResult> {
   const running = syncing.get(userId);
   if (running) return running;
-  // 끝나면 성공이든 실패든 Steam에 물은 기록을 적고 진행 중 목록에서 뺀다.
-  // then의 두 함수는 각각 성공했을 때와 실패했을 때 할 일이다. 실패하면 기록만 적고 오류는 그대로 다시 던진다.
+  // 끝나면 Steam에 물은 기록을 적고 진행 중 목록에서 뺀다. 성공과 비공개는 늘 적고, 실패는 아래 조건일 때만 적는다.
+  // then의 두 함수는 각각 성공했을 때와 실패했을 때 할 일이다. 실패하면 오류는 그대로 다시 던진다.
   // finally는 성공과 실패 어느 쪽이든 마지막에 하는 일이다
   const job = loadFromSteam(userId, steamId, profileSaved)
     .then(
@@ -101,7 +107,8 @@ export function syncLibrary(userId: number, steamId: string, profileSaved = fals
         return result;
       },
       (e) => {
-        touchAsked(userId, { at: Date.now(), isPrivate: false });
+        // 새 사용자의 첫 불러오기가 아니고(profileSaved가 false) Steam 문제일 때만 적는다. 까닭은 위 설명에 있다
+        if (!profileSaved && isSteamError(e)) touchAsked(userId, { at: Date.now(), isPrivate: false });
         throw e;
       },
     )
