@@ -10,26 +10,16 @@
 import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
-import { ApiError } from './errors';
 import { DEAL_COLUMNS, ON_SALE, parseUserId, toDeal, toReview } from './shapes';
+import { requireUser } from './users';
 
-/**
- * 위시리스트 주소를 맡는 묶음이다.
- * Router는 주소별 담당을 모아 두는 묶음이다. index.ts가 이 묶음을 서버에 붙인다.
- */
+/** 위시리스트 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다. */
 export const wishlistRouter = Router();
 
-// req는 화면이 보낸 요청, res는 돌려줄 응답이다.
-// async와 await: DB 응답처럼 시간이 걸리는 일을 기다렸다가 다음 줄로 넘어가게 한다
+// req는 화면이 보낸 요청, res는 돌려줄 응답이다
 wishlistRouter.get('/users/:userId/wishlist', async (req, res) => {
   const userId = parseUserId(req.params.userId);
-
-  // 없는 사용자면 404로 답한다. 404는 찾는 것이 없다는 HTTP 상태 코드다.
-  // 쿼리 속 ?는 값이 들어갈 빈자리이고, 뒤의 [userId]가 들어간다
-  const [users] = await db.query<RowDataPacket[]>('SELECT 1 FROM steam_user WHERE user_id = ?', [userId]);
-  if (users.length === 0) {
-    throw new ApiError(404, 'USER_NOT_FOUND', '그런 사용자가 없습니다. /enter로 먼저 입장하세요.');
-  }
+  await requireUser(userId); // 없는 사용자면 404로 답한다
 
   // 위시리스트 게임은 모두 game 표에 있다. 위시리스트 표가 game 표를 가리키도록(외래키) 묶여 있어서다.
   // 할인 중인지는 다른 API와 같은 기준(shapes.ts의 ON_SALE)으로 정한다.

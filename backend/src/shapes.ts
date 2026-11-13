@@ -7,7 +7,7 @@
  * 2. 주소나 쿼리로 들어온 사용자 번호와 Steam 앱 번호가 숫자인지 검사한다.
  * 3. DB에서 읽은 줄을 명세서의 review 묶음과 deal 묶음 모양으로 바꾼다.
  * 4. ⑤ 할인 게임 목록과 ⑧ 게임 검색이 함께 쓰는 규칙을 둔다. 검색어 검사, 쪽 나누기, 게임 항목 모양이다.
- * 5. 한 쪽에 나온 게임들의 태그와, 그 사용자가 가졌는지를 쿼리 한 번씩으로 읽는다.
+ * 5. 한 쪽에 나온 게임들의 태그와, 그 사용자가 가졌는지와, 우리 game 표에 있는지를 쿼리 한 번씩으로 읽는다.
  *
  * 기준과 모양은 docs/api.md의 "모든 API에 공통인 약속"을 따른다.
  */
@@ -49,8 +49,14 @@ export const MIN_SCORE = 80;
 export const MIN_REVIEWS = 500;
 
 /**
+ * DB의 INT UNSIGNED 칸에 들어갈 수 있는 가장 큰 값이다. Steam 앱 번호, 리뷰 수, 회사 ID 칸이 이 모양이다.
+ * 이보다 큰 값은 DB에 넣을 수 없고, 그런 번호의 게임은 DB에 물을 필요도 없이 없다.
+ */
+export const MAX_UINT = 4294967295;
+
+/**
  * 평가(review 묶음)가 검증된 게임의 기준을 넘는지 알려 준다. 평가를 모르면 false다.
- * ⑧ 게임 검색의 verified 칸이 쓴다. ⑥ 게임 상세의 verified와 같은 규칙이다.
+ * ⑥ 게임 상세와 ⑧ 게임 검색의 verified 칸이 쓴다.
  * (review) => ...는 review를 받아 =>의 오른쪽 값을 돌려주는 짧은 함수다
  */
 export const isVerified = (review: { score: number; count: number } | null) =>
@@ -186,10 +192,11 @@ export const likeStartsWith = (search: string) => `${escapeLike(search)}%`;
 
 /**
  * 한 쪽에 몇 개를 줄지(limit)와 앞에서 몇 개를 건너뛸지(offset)를 정한다. 오류로 막지 않고 고쳐서 쓴다.
+ * ⑤ 할인 게임 목록과 ⑧ 게임 검색이 쓴다. 쪽 번호(page)로 넘기는 API는 위 parsePageNumber를 쓴다.
  * - limit: 보내지 않았거나 숫자가 아니거나 0이면 20개이고, 100을 넘으면 100개로 줄인다
  * - offset: 숫자가 아니면 0이다. 한 쪽이 20개일 때 2쪽을 보려면 offset=20을 보낸다
  */
-export function parsePage(q: Record<string, unknown>): { limit: number; offset: number } {
+export function parseLimitOffset(q: Record<string, unknown>): { limit: number; offset: number } {
   let limit = typeof q.limit === 'string' && INTEGER.test(q.limit) ? Number(q.limit) : 20;
   if (limit < 1) limit = 20;
   if (limit > 100) limit = 100;
@@ -209,7 +216,8 @@ export const storeUrlOf = (appId: number) => `https://store.steampowered.com/app
 export async function tagsByApp(appIds: number[]): Promise<Map<number, string[]>> {
   const tags = new Map<number, string[]>();
   if (appIds.length === 0) return tags;
-  // SQL의 ?는 값이 들어갈 빈자리다. IN (?) 자리에는 목록이 통째로 들어간다.
+  // SQL의 ?는 값이 들어갈 빈자리다. 뒤의 목록 값이 차례로 들어가고, IN (?) 자리에는 목록이 통째로 들어간다.
+  // 값을 SQL 글자에 이어 붙이지 않고 ?로 넣어야, 따옴표 같은 글자가 섞인 입력이 와도 쿼리가 다른 뜻으로 바뀌지 않는다.
   // db.query는 [읽은 줄 목록, 칸 정보]를 돌려준다. [rows]는 그중 읽은 줄 목록만 꺼내 담는다는 뜻이다
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT gt.steam_app_id, t.tag_name
@@ -246,6 +254,16 @@ export async function ownedAmong(userId: number | null, appIds: number[]): Promi
 /** ownedAmong의 결과로 항목 하나의 owned 값을 정한다. Steam 앱 번호를 모르는 상품은 가질 수 없으므로 false다. */
 export const ownedFlag = (owned: Set<number> | null, appId: number | null) =>
   owned === null ? null : appId !== null && owned.has(appId);
+
+/**
+ * Steam 앱 번호들 중 우리 game 표에 이미 있는 것을 쿼리 한 번으로 찾는다. 목록이 비었으면 DB에 묻지 않는다.
+ * 불러오기(steamSync.ts)가 처음 보는 게임을 가릴 때와, ⑧ 게임 검색이 ITAD 결과를 고를 때 쓴다.
+ */
+export async function appsInGame(appIds: number[]): Promise<Set<number>> {
+  if (appIds.length === 0) return new Set();
+  const [rows] = await db.query<RowDataPacket[]>('SELECT steam_app_id FROM game WHERE steam_app_id IN (?)', [appIds]);
+  return new Set(rows.map((r) => r.steam_app_id as number));
+}
 
 /**
  * DB의 게임 한 줄을 ⑤ 할인 게임 목록과 ⑧ 게임 검색의 게임 항목 모양으로 바꾼다.

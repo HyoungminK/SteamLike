@@ -21,13 +21,12 @@ import { db } from './db';
 import { ApiError } from './errors';
 import { hasItadKey, lookupSteamApps, pickAsset, searchTitles } from './itad';
 import {
-  DEAL_COLUMNS, ON_SALE, isVerified, likeContains, likeStartsWith, ownedAmong, ownedFlag, parsePage, parseSearch,
-  parseUserId, storeUrlOf, tagsByApp, toGameItem,
+  DEAL_COLUMNS, ON_SALE, appsInGame, isVerified, likeContains, likeStartsWith, ownedAmong, ownedFlag, parseLimitOffset,
+  parseSearch, parseUserId, storeUrlOf, tagsByApp, toGameItem,
 } from './shapes';
 
 /**
- * 게임 검색 주소를 맡는 묶음이다.
- * Router는 주소별 담당을 모아 두는 묶음이다. index.ts가 이 묶음을 서버에 붙인다.
+ * 게임 검색 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다.
  * 주소는 GET /games 하나다. ⑥ 게임 상세의 GET /games/{appId}와는 겹치지 않는다.
  * /games/abc처럼 뒤에 무엇이 붙으면 games.ts로 가서, 숫자가 아니면 400 BAD_APP_ID가 된다
  */
@@ -54,22 +53,18 @@ type ItadHit = { appId: number; title: string; bannerUrl: string | null };
 const remembered = new Map<string, { at: number; hits: ItadHit[] }>();
 // 지금 ITAD에 묻고 있는 검색어들이다. 예를 들어 검색 버튼을 빠르게 두 번 누르면 같은 검색어가 거의 동시에 온다.
 // 그때 ITAD에는 한 번만 묻고, 늦게 온 쪽은 먼저 시작한 물음의 결과를 함께 기다린다. 실패하면 null이 온다.
-// Promise는 "나중에 끝날 일"을 나타내는 값이다. 묻는 중인 일을 담아 두었다가 늦게 온 쪽에 그대로 준다
+// 묻는 중인 일(Promise)을 담아 두었다가 늦게 온 쪽에 그대로 준다
 const asking = new Map<string, Promise<ItadHit[] | null>>();
 
-// async (req, res) => { ... }는 이 주소로 요청이 올 때마다 실행할 함수다. =>의 왼쪽이 받는 값이다.
-// req는 화면이 보낸 요청, res는 돌려줄 응답이다.
-// async와 await: DB나 ITAD의 답처럼 시간이 걸리는 일을 기다렸다가 다음 줄로 넘어가게 한다
+// req는 화면이 보낸 요청, res는 돌려줄 응답이다
 searchRouter.get('/games', async (req, res) => {
   const q = req.query as Record<string, unknown>; // 쿼리는 주소 뒤의 ?q=portal&limit=20 같은 부분이다
 
   // ---- 쿼리 읽기
-  // 검색어는 꼭 있어야 한다. 없거나, 비었거나, 공백뿐이거나, 100자를 넘으면 400 BAD_SEARCH로 답한다.
-  // 400은 요청이 잘못됐다는 HTTP 상태 코드다
+  // 검색어는 꼭 있어야 한다. 없거나, 비었거나, 공백뿐이거나, 100자를 넘으면 400 BAD_SEARCH로 답한다
   const search = parseSearch(q.q);
-  // 한 쪽에 몇 개를 줄지(limit)와 앞에서 몇 개를 건너뛸지(offset)다. ⑤ 할인 게임 목록과 같은 규칙이다.
-  // { limit, offset } = ...는 돌려받은 묶음의 두 칸을 같은 이름의 변수 두 개에 나눠 담는다는 뜻이다
-  const { limit, offset } = parsePage(q);
+  // 한 쪽에 몇 개를 줄지(limit)와 앞에서 몇 개를 건너뛸지(offset)다. ⑤ 할인 게임 목록과 같은 규칙이다
+  const { limit, offset } = parseLimitOffset(q);
   // 기본은 종류가 game이거나 모르는 게임 전체다. 종류를 모르면 DB의 type 칸이 NULL, 곧 비어 있다.
   // DLC나 묶음 상품이 검색 결과 위쪽을 채우지 않게 하려는 것이다. all=true면 DLC까지 game 표 전체에서 찾는다.
   // 검증된 게임인지는 거르지 않는다. 그 기준은 맞춤 추천 후보와 할인 목록의 기본 목록을 고를 때 쓴다.
@@ -81,8 +76,7 @@ searchRouter.get('/games', async (req, res) => {
   // 더 찾기: source=itad면 DB에서 찾지 않고 바로 ITAD에서 찾는다. 화면의 "더 찾기" 버튼이 보낸다.
   // 예를 들어 DB에 Portal 2만 있을 때 "portal"을 찾으면 DB 결과가 있어서 ITAD로 가지 않는다.
   // 그때 DB에 아직 없는 Portal까지 보려는 것이다.
-  // 받는 값은 itad 하나다. 빈 값을 포함해 다른 값이면 400 BAD_SOURCE로 답한다.
-  // throw로 오류를 던지면 errors.ts가 받아서 오류 응답을 만든다
+  // 받는 값은 itad 하나다. 빈 값을 포함해 다른 값이면 400 BAD_SOURCE로 답한다
   if (q.source !== undefined && q.source !== 'itad') {
     throw new ApiError(400, 'BAD_SOURCE', 'source는 itad만 보낼 수 있습니다.');
   }
@@ -93,10 +87,9 @@ searchRouter.get('/games', async (req, res) => {
 
   // ---- 1. 우리 DB에서 찾기
   // game 표에서 제목으로 찾고, 할인 표(d)는 LEFT JOIN으로 붙인다. 할인 중이 아닌 게임도 남기려는 것이다.
-  // LEFT JOIN은 짝이 없어도 왼쪽 표의 줄을 남기는 연결 방식이다. 할인이 없으면 할인 칸이 비어서 deal이 null이 된다.
+  // 할인이 없으면 할인 칸이 비어서 deal이 null이 된다.
   // 할인 중인지는 다른 API와 같은 기준(shapes.ts의 ON_SALE)으로 정한다. 할인율 0%이거나 끝난 할인도 deal이 null이다.
-  // LIKE ? ESCAPE '!'는 제목에 검색어가 들어 있는지 본다. !를 쓰는 까닭은 shapes.ts의 escapeLike에 있다.
-  // SQL의 ?는 값이 들어갈 빈자리다. 아래 값 목록이 차례로 들어간다
+  // LIKE ? ESCAPE '!'는 제목에 검색어가 들어 있는지 본다. !를 쓰는 까닭은 shapes.ts의 escapeLike에 있다
   const where = [`g.title LIKE ? ESCAPE '!'`];
   if (!all) where.push(`(g.type = 'game' OR g.type IS NULL)`);
   const from = `FROM game g
@@ -108,8 +101,7 @@ searchRouter.get('/games', async (req, res) => {
   // "portal"을 찾을 때 "Portal 2"가 "Bridge Constructor Portal"보다 앞에 오게 하려는 것이다.
   // 리뷰 수를 모르는 게임(NULL)은 많은 순(DESC)으로 정렬하면 맨 뒤로 간다.
   // 마지막 기준이 늘 달라서, 같은 요청에는 늘 같은 순서가 나오고 쪽을 넘겨도 겹치거나 빠지지 않는다.
-  // Promise.all은 여러 일을 동시에 시작하고, 모두 끝날 때까지 기다린다.
-  // [[countRows], [rows]]는 두 쿼리 결과에서 각각 첫 칸, 곧 읽은 줄 목록만 꺼내 담는다는 뜻이다
+  // 전체 개수 세기와 이번 쪽 읽기는 ⑤ 할인 게임 목록처럼 Promise.all로 함께 보낸다
   const [[countRows], [rows]] = await Promise.all([
     db.query<RowDataPacket[]>(`SELECT COUNT(*) AS total ${from}`, [like]),
     db.query<RowDataPacket[]>(
@@ -128,8 +120,7 @@ searchRouter.get('/games', async (req, res) => {
     // 이번 쪽 게임들의 태그와 보유 여부를 쿼리 한 번씩으로 읽는다. ⑤ 할인 게임 목록과 같은 방법이다
     const appIds = rows.map((r) => r.steam_app_id as number);
     const [tags, owned] = await Promise.all([tagsByApp(appIds), ownedAmong(userId, appIds)]);
-    // 게임 항목은 ⑤ 할인 게임 목록과 같은 모양에 세 칸을 더한다.
-    // ...item은 item의 칸을 그대로 펼쳐 넣는다는 뜻이다. 그 뒤에 아래 세 칸을 붙인다.
+    // 게임 항목은 ⑤ 할인 게임 목록과 같은 모양(item)에 아래 세 칸을 더한다.
     // - verified: 검증된 게임, 곧 리뷰 긍정 80% 이상이고 리뷰가 500개 이상이면 true다.
     //   화면은 false면 "평가 적음"을 단다
     // - storeUrl: Steam 상점 주소다. 할인 중이 아니면 화면의 "Steam에서 보기" 버튼이 이 주소를 연다
@@ -159,17 +150,9 @@ async function itadResult(search: string, limit: number, offset: number, userId:
 
   // inDb는 우리 game 표에 이미 있는 게임인지다. 기억해 둔 결과라도 그사이 누가 상세 화면을 열어 들어갔을 수 있어서 매번 본다.
   // "더 찾기"로 온 검색에서는 화면에 이미 나온 DB 결과가 여기서 inDb: true로 다시 나온다. 화면은 appId로 걸러 낸다.
-  // IN (?) 자리에는 Steam 앱 번호 목록이 통째로 들어간다.
-  // 이번 쪽에 게임이 없으면 DB에 묻지 않고 빈 결과를 쓴다. Promise.resolve는 이미 끝난 일을 만든다
+  // 이번 쪽에 게임이 없으면 둘 다 DB에 묻지 않는다
   const appIds = page.map((h) => h.appId);
-  const [inDbRows, owned] = await Promise.all([
-    appIds.length > 0
-      ? db.query<RowDataPacket[]>('SELECT steam_app_id FROM game WHERE steam_app_id IN (?)', [appIds])
-      : Promise.resolve([[]] as unknown as [RowDataPacket[]]),
-    ownedAmong(userId, appIds),
-  ]);
-  // Set은 같은 값을 한 번만 담는 상자다. 어떤 번호가 들어 있는지 바로 확인할 수 있다
-  const inDb = new Set(inDbRows[0].map((r) => r.steam_app_id as number));
+  const [inDb, owned] = await Promise.all([appsInGame(appIds), ownedAmong(userId, appIds)]);
   // 가격, 태그, 평가는 없다. 사용자가 결과를 눌러 ⑥ 게임 상세를 열면 그때 받아서 보여 준다
   return {
     total: hits.length,
@@ -194,7 +177,7 @@ function itadHits(search: string): Promise<ItadHit[] | null> {
   if (saved && Date.now() - saved.at < REMEMBER_MS) return Promise.resolve(saved.hits);
   const running = asking.get(key);
   if (running) return running; // 같은 검색어를 이미 묻는 중이면 그 결과를 함께 기다린다
-  // finally는 성공과 실패 어느 쪽이든 마지막에 하는 일이다. 다 물었으면 묻는 중 목록에서 뺀다
+  // 성공하든 실패하든 다 물었으면 묻는 중 목록에서 뺀다
   const job = askItad(search)
     .then((hits) => {
       if (hits !== null) remember(key, hits);
@@ -238,11 +221,7 @@ async function askItad(search: string): Promise<ItadHit[] | null> {
   // 먼저 나온 번호가 본편이 아닐 때가 있어서다. 위 예에서 Portal 2 본편은 620이다.
   // candidates는 모든 후보 번호를 겹치지 않게 모은 것이다. 그중 game 표에 있는 것을 DB에 한 번에 묻는다
   const candidates = [...new Set([...apps.value.values()].flat())];
-  const [rows] =
-    candidates.length > 0
-      ? await db.query<RowDataPacket[]>('SELECT steam_app_id FROM game WHERE steam_app_id IN (?)', [candidates])
-      : [[] as RowDataPacket[]];
-  const inGame = new Set(rows.map((r) => r.steam_app_id as number));
+  const inGame = await appsInGame(candidates);
 
   // ITAD가 준 순서(찾는 이름과 가까운 순)를 그대로 지킨다.
   // Steam에서 팔지 않는 게임(다른 상점에만 있는 게임)은 Steam 앱 번호가 없어서 뺀다.

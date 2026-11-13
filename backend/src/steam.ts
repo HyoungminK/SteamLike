@@ -1,5 +1,5 @@
 /**
- * 화면에서 입장 버튼이나 새로고침 버튼을 누르면 enter.ts가 이 파일을 통해 Steam에 묻는다.
+ * 화면에서 입장 버튼이나 새로고침 버튼을 누르면 enter.ts와 steamSync.ts가 이 파일을 통해 Steam에 묻는다.
  *
  * 하는 일
  * 1. 입력한 글자가 17자리 SteamID인지, 프로필 주소인지, 프로필 이름인지 알아본다.
@@ -10,13 +10,12 @@
  */
 import 'dotenv/config';
 import { ApiError } from './errors';
+import { MAX_UINT } from './shapes';
 import { spacer } from './throttle';
 
-// Steam 주소와 키는 환경 변수(process.env)에서만 읽는다. 환경 변수는 .env 파일처럼 코드 밖에서 정하는 설정 값이다.
-// 키를 코드에 적어 저장소에 올리지 않기 위해서다.
+// Steam 주소와 키는 환경 변수에서만 읽는다. 키를 코드에 적어 저장소에 올리지 않기 위해서다.
 // STEAM_API_BASE를 비우면 진짜 Steam에 묻는다. db/mock-api.mjs로 시험할 때만 http://localhost:8787로 바꾼다.
-// 정규식은 글자의 모양을 검사하는 식이다. /\/$/는 맨 끝의 빗금 하나를 찾는다.
-// 주소 끝에 빗금이 있으면 지워서, 뒤에 경로를 붙일 때 빗금이 두 번 겹치지 않게 한다
+// 주소 끝의 빗금(/\/$/)은 지워서, 뒤에 경로를 붙일 때 빗금이 두 번 겹치지 않게 한다
 const steamBase = () => (process.env.STEAM_API_BASE || 'https://api.steampowered.com').replace(/\/$/, '');
 const steamKey = () => (process.env.STEAM_API_KEY ?? '').trim();
 
@@ -49,16 +48,15 @@ const waitTurn = spacer(GAP_MS);
 // - 401이나 403을 받았다. Steam API 키가 틀렸다는 뜻이다
 // - 그 밖에 200(성공)이 아닌 답을 받았다. 예를 들어 429나 Steam 서버 오류다
 // - 답이 JSON이 아니다
-// async와 await: 응답처럼 시간이 걸리는 일을 기다렸다가 다음 줄로 넘어가게 한다
 async function steamGet(path: string, params: Record<string, string>): Promise<any> {
   await waitTurn();
   const url = `${steamBase()}/${path}?${new URLSearchParams({ key: steamKey(), ...params })}`;
   let res: Response;
-  // try와 catch: try 안에서 오류가 나면 catch로 넘어간다. 연결이 끊기거나 10초가 지나면 fetch가 오류를 낸다
+  // 연결이 끊기거나 10초가 지나면 fetch가 오류를 낸다
   try {
     res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(TIMEOUT_MS) });
   } catch {
-    throw steamError('응답 없음'); // throw: 여기서 멈추고 오류를 위로 올려 보낸다
+    throw steamError('응답 없음');
   }
   if (res.status === 401 || res.status === 403) throw steamError('Steam API 키 확인 필요');
   if (res.status !== 200) throw steamError(`응답 ${res.status}`);
@@ -192,8 +190,7 @@ const STORE_BATCH = 200;
 const STORE_CONTEXT = { language: 'english', country_code: 'KR', steam_realm: 1 };
 
 /**
- * 여러 게임의 이름과 평가를 200개씩 묶어 받는다.
- * 결과는 Map이다. Map은 열쇠로 값을 바로 찾는 상자로, 여기서는 Steam 앱 번호마다 받은 정보를 담는다.
+ * 여러 게임의 이름과 평가를 200개씩 묶어 받는다. 결과는 Steam 앱 번호마다 받은 정보를 담은 Map이다.
  * 찾은 게임만 담는다. 상점에 없는 게임이나 실패한 묶음의 게임은 빠진다.
  * 부르는 쪽은 빠진 게임을 "Steam App 123456"이라는 이름과 평가 없음으로 넣는다.
  * 이름을 못 받았다고 불러오기를 막을 수는 없으므로 여기서는 오류를 내지 않는다.
@@ -251,7 +248,7 @@ async function fetchStoreBatch(ids: number[], found: Map<number, StoreItem>): Pr
     const s = it.reviews?.summary_filtered;
     const score = Number.isFinite(s?.percent_positive) ? Math.round(s.percent_positive) : null;
     const count = Number.isFinite(s?.review_count) ? Math.round(s.review_count) : null;
-    const ok = score !== null && count !== null && score >= 0 && score <= 100 && count >= 0 && count <= 4294967295;
+    const ok = score !== null && count !== null && score >= 0 && score <= 100 && count >= 0 && count <= MAX_UINT;
     found.set(appid, { name, score: ok ? score : null, count: ok ? count : null });
   }
 }

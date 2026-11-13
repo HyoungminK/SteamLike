@@ -12,8 +12,7 @@ import mysql from 'mysql2/promise';
 /**
  * 모든 파일이 함께 쓰는 DB 연결 묶음(pool)이다.
  * db.query로 쿼리를 보내면 쉬고 있는 연결 하나가 맡아 처리한다.
- * 접속 정보는 환경 변수(process.env)에서만 읽는다. 환경 변수는 .env 파일처럼 코드 밖에서 정하는 설정 값이다.
- * 비밀번호를 코드에 적어 저장소에 올리지 않기 위해서다.
+ * 접속 정보는 환경 변수에서만 읽는다. 비밀번호를 코드에 적어 저장소에 올리지 않기 위해서다.
  */
 export const db = mysql.createPool({
   host: process.env.DB_HOST,
