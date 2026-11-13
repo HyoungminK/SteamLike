@@ -13,7 +13,7 @@
  *    - 할인이 바뀌는 것(할인 갱신)은 지우지 않는다. 매칭 점수에는 할인 가산점이 들어가지 않기 때문이다
  * 5. 서버 밖에서 DB를 바꾼 경우(데이터를 다시 넣는 등)에 대비해, 기억한 지 10분이 지나면 다시 구한다.
  */
-import { runMatchQuery } from './recommendSql';
+import { isDbError, runMatchQuery } from './recommendSql';
 
 // 한 번에 동시에 구하는 게임 수다. DB 연결 묶음은 연결이 10개라서, 다른 요청이 쓸 연결을 남겨 두려고 넷으로 둔다.
 // 실제 DB에서 보유 게임 148개를 하나씩 구하면 약 2초, 넷씩 구하면 약 0.6초였다
@@ -76,24 +76,32 @@ async function fill(userId: number, appIds: number[]): Promise<Map<number, numbe
   if (missing.length > 0) {
     const stamp = stampOf(userId);
     const t0 = Date.now();
-    let failed = 0;
+    const failed = new Map<number, number>(); // DB 오류 번호마다 점수를 못 구한 게임 수다
+    const failedApps = new Set<number>(); // DB 오류로 점수를 못 구한 게임이다
     // 일꾼 넷이 남은 게임을 하나씩 가져가 구한다. next는 다음에 구할 게임의 자리다
     let next = 0;
     const worker = async () => {
       while (next < missing.length) {
         const appId = missing[next++];
-        fresh.set(appId, await pointOf(userId, appId, () => failed++));
+        fresh.set(appId, await pointOf(userId, appId, (errno) => {
+          failed.set(errno, (failed.get(errno) ?? 0) + 1);
+          failedApps.add(appId);
+        }));
       }
     };
     await Promise.all(Array.from({ length: Math.min(PARALLEL, missing.length) }, worker));
-    // 계산하는 사이에 기억을 지웠으면(보유 게임이나 태그가 바뀜) 이번 결과는 이번 응답에만 쓰고 기억하지 않는다
+    // 계산하는 사이에 기억을 지웠으면(보유 게임이나 태그가 바뀜) 이번 결과는 이번 응답에만 쓰고 기억하지 않는다.
+    // DB 오류로 점수를 못 구한 게임도 기억하지 않는다. 잠깐 생긴 오류(시간 초과, 서버가 바쁨 등)가
+    // 10분 동안 null로 남지 않게, 다음 요청에서 다시 구한다
     if (stamp === stampOf(userId)) {
       const points = saved ? saved.points : new Map<number, number | null>();
-      for (const [a, p] of fresh) points.set(a, p);
+      for (const [a, p] of fresh) if (!failedApps.has(a)) points.set(a, p);
       remember(userId, saved ? saved.at : now, points);
     }
+    const failedCount = [...failed.values()].reduce((a, b) => a + b, 0);
+    const byErrno = [...failed].map(([errno, n]) => `오류 ${errno} ${n}개`).join(', ');
     console.log(`내 게임 매칭 점수: 사용자 ${userId} · 게임 ${missing.length}개 계산 · ${Date.now() - t0}ms`
-      + (failed > 0 ? ` · 추천 SQL이 계산하지 못해 점수 없음 ${failed}개 (오류 1690)` : ''));
+      + (failedCount > 0 ? ` · 추천 SQL이 DB 오류를 내서 점수 없음 ${failedCount}개 (${byErrno})` : ''));
   } else if (saved) {
     remember(userId, saved.at, saved.points); // 쓴 사용자를 맨 뒤(가장 최근)로 보낸다
   }
@@ -101,16 +109,17 @@ async function fill(userId: number, appIds: number[]): Promise<Map<number, numbe
 }
 
 // 게임 하나의 매칭 점수다. 취향을 모르면 runMatchQuery가 null을 준다.
-// 추천 SQL은 Steam 평점이 50% 미만인 게임에서 보정 평점을 구하다 MySQL 오류 1690(값이 범위를 넘음)을 낸다.
-// 평점 칸이 부호 없는 수라서 (평점 - 50)이 음수가 되면 생긴다. ⑥ 게임 상세는 그 게임에서 500으로 답한다.
-// 내 게임은 그 게임 하나 때문에 목록 전체가 500이 되지 않게 그 게임만 점수 없이(null) 준다. 다른 오류는 그대로 올린다
-async function pointOf(userId: number, appId: number, onOutOfRange: () => void): Promise<number | null> {
+// 추천 SQL이 이 게임에서 DB 오류를 내면 그 게임만 점수 없이(null) 주고, 오류 번호는 onDbError로 알려 위의 한 줄에 모은다.
+// 예를 들어 평점이 50% 미만인 게임은 보정 평점을 구하다 오류 1690(값이 범위를 넘음)이 난다.
+// ⑥ 게임 상세와 같은 규칙이다. 게임 하나 때문에 목록 전체가 500이 되지 않게 하려는 것이다.
+// SQL 파일에 변수나 칸이 없는 것처럼 설정이 잘못된 오류는 번호가 없어서 그대로 올라가 500이 된다(recommendSql.ts의 isDbError)
+async function pointOf(userId: number, appId: number, onDbError: (errno: number) => void): Promise<number | null> {
   try {
     const r = await runMatchQuery(userId, appId);
     return r === null ? null : (r.match_point as number);
   } catch (e) {
-    if ((e as { errno?: number })?.errno !== 1690) throw e;
-    onOutOfRange();
+    if (!isDbError(e)) throw e;
+    onDbError(e.errno);
     return null;
   }
 }

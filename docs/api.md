@@ -606,7 +606,7 @@ http://localhost:3000/deals?q=dominion&userId=1
 | `deal` | 공통 `deal`. 할인 중이 아니면 `null` |
 | `owned` | 이 사용자가 가진 게임이면 `true`. `userId`를 안 보냈으면 `null` |
 | `wishlisted` | 위시리스트에 있으면 `true`. `userId`를 안 보냈으면 `null` |
-| `match` | 이 사용자에게 이 게임의 매칭 포인트. ③ 맞춤 추천 항목과 같은 이름, 같은 규칙의 `recPoint`·`matchPoint`·`tagPoint`·`companyPoint`·`discountBonus`·`reasons`다. 가진 게임이나 검증 기준에 못 미치는 게임도 준다. ⑨ 내 게임의 `matchPoint`와 같은 계산이다. `userId`를 안 보냈거나, 없는 사용자이거나, 취향을 아직 모르면(취향 태그가 0개) `null` |
+| `match` | 이 사용자에게 이 게임의 매칭 포인트. ③ 맞춤 추천 항목과 같은 이름, 같은 규칙의 `recPoint`·`matchPoint`·`tagPoint`·`companyPoint`·`discountBonus`·`reasons`다. 가진 게임이나 검증 기준에 못 미치는 게임도 준다. ⑨ 내 게임의 `matchPoint`와 같은 계산이다. `userId`를 안 보냈거나, 없는 사용자이거나, 취향을 아직 모르면(취향 태그가 0개) `null`. 추천 SQL이 이 게임에서 DB 오류를 낼 때도(예: Steam 평점 50% 미만 게임) 상세는 그대로 주고 `match`만 `null` |
 
 `match`는 ③과 같은 계산이라, ③에 나온 게임이면 그 항목의 점수·이유와 같다. ③과 달리 50점 미만이어도 준다.
 
@@ -617,7 +617,7 @@ http://localhost:3000/deals?q=dominion&userId=1
 3. `game`에 없으면 ITAD에서 찾아 `game`·태그·회사에 넣은 뒤 준다. ITAD에도 없는 게임이면 404 `GAME_NOT_FOUND`, ITAD 호출이 실패하면 502 `ITAD_ERROR`.
 4. 게임 정보 받기는 `db/collect.mjs`와 같은 규칙이다. ITAD 번호가 비었으면 Lookup으로 먼저 찾고, 다른 게임이 이미 쓰는 번호면 연결하지 않는다. 번호가 있는 게임을 다시 받을 때(7일 갱신)도 Lookup으로 번호를 다시 확인해서, 아무도 안 쓰는 다른 번호면 새 번호로 바꾸고 그 번호로 받는다. ITAD가 `null`을 주거나, 다른 게임이 쓰는 번호이거나, Lookup이 실패하면 있던 번호로 받는다. 그다음 ITAD 게임 정보로 이름·종류·출시일·배너를 고치고, 리뷰는 ITAD가 Steam 리뷰를 줄 때만 덮어쓴다. 태그와 개발사·배급사는 지우고 다시 넣는다. 한 트랜잭션 안에서 한다.
 5. ITAD가 없는 게임이라고 하면(Lookup이 `null`이거나 게임 정보가 404) 확인한 시각만 남기고 7일 뒤 다시 확인한다. ITAD가 대답하지 않거나 429·5xx를 주면 아무것도 바꾸지 않고 다음에 다시 한다.
-6. `userId`를 보내면, 1~3이 끝난 뒤(새로 받은 태그·회사가 들어간 뒤) `03_recommend.sql`을 이 사용자와 이 게임 하나로(`@app`) 실행해 `match`를 만든다. 결과의 `taste_tags`가 0이면 `null`이다.
+6. `userId`를 보내면, 1~3이 끝난 뒤(새로 받은 태그·회사가 들어간 뒤) `03_recommend.sql`을 이 사용자와 이 게임 하나로(`@app`) 실행해 `match`를 만든다. 결과의 `taste_tags`가 0이면 `null`이다. 이 계산에서 DB 오류(MySQL 오류 번호가 있는 오류)가 나면 서버 창에 한 줄(`게임 상세 매칭 점수: 사용자 … · 게임 … · 추천 SQL DB 오류 1690 · match를 null로 줌`)을 남기고 `match`만 `null`로 준다. 평점 칸이 부호 없는 수라서 Steam 평점이 50% 미만인 게임은 보정 평점을 구하다 오류 1690이 난다. SQL 파일에 변수나 결과 칸이 없거나 SET 줄이 잘못된 것처럼 설정이 잘못된 경우는 500 `SERVER_ERROR`다.
 
 서버는 켜져 있는 동안 같은 규칙으로 게임 정보를 채운다(게임 정보 대기열). 1분마다 확인하고, ① 입장하기가 보유 게임을 새로 불러오면 바로 시작한다. 먼저 게임 정보를 아직 받지 않은 게임(`itad_checked_at`이 빔)을 보유 게임 중 플레이시간이 긴 게임부터 받고, 그다음 누가 가진 게임 중 받은 지 7일이 넘은 게임을 플레이시간이 긴 순으로, 마지막으로 위시리스트에 있는 게임 중 받은 지 7일이 넘은 게임을 다시 받는다. 다시 받을 때는 위 4처럼 ITAD 번호도 다시 확인한다. 아무도 갖지 않았고 위시리스트에도 없는 게임은 이 API를 부를 때만 다시 받는다(위 2). ③ 추천에 쓰는 태그·회사도 이 작업이 채운다.
 
@@ -933,13 +933,13 @@ http://localhost:3000/games?q=lantern&source=itad
 | `playtimeForever` | 지금까지 플레이한 시간 (분). 화면은 60으로 나눠 시간으로 보여준다 |
 | `playtime2Weeks` | 최근 2주 동안의 플레이 시간 (분). 안 했으면 `0` |
 | `lastPlayedAt` | 마지막으로 플레이한 시각 (UTC). 한 번도 안 했거나 Steam이 알려 주지 않으면 `null` |
-| `matchPoint` | 매칭 포인트(0~100 정수). ⑥ 게임 상세의 `match.matchPoint`와 같은 계산이라 같은 게임이면 같은 값이다. 아직 취향을 알 수 없으면(취향 태그 0개) `null`. Steam 평점이 50% 미만인 게임도 추천 SQL이 계산하지 못해서 `null` |
+| `matchPoint` | 매칭 포인트(0~100 정수). ⑥ 게임 상세의 `match.matchPoint`와 같은 계산이라 같은 게임이면 같은 값이다. 아직 취향을 알 수 없으면(취향 태그 0개) `null`. 추천 SQL이 그 게임에서 DB 오류를 내면(예: Steam 평점 50% 미만 게임) 그 게임만 `null`이고 목록은 그대로 온다 |
 
 **서버가 하는 일** (백엔드용)
 
 1. `userId`, `sort`, `page`를 검사하고 사용자를 찾는다. 검사 순서는 `userId`, `sort`, `page`, 사용자가 있는지다.
 2. `owned_game`에 `game`을 이어 고른 순서로 20개를 읽는다. 마지막 쪽을 넘으면 1쪽을 읽는다. `MATCH`는 보유 게임을 모두 읽어 매칭 점수 순으로 줄 세운 뒤 그 쪽의 20개를 자른다.
-3. `matchPoint`는 ⑥ 게임 상세와 같은 함수로 `db/03_recommend.sql`을 게임 하나씩(`@app`) 실행해 구한다. `MATCH`는 보유 게임 전체, 다른 순서는 그 쪽의 게임만 구한다. 넷씩 동시에 구하고(보유 게임 148개에 약 0.6초), 구한 점수는 사용자마다 서버 메모리에 기억해 다음 요청에 다시 쓴다. 기억은 그 사용자의 입장·새로고침 불러오기가 보유 게임을 바꾸면 그 사용자 것을, 게임 정보(태그·회사)를 새로 저장하면 모두 지우고, 10분이 지나도 다시 구한다.
+3. `matchPoint`는 ⑥ 게임 상세와 같은 함수로 `db/03_recommend.sql`을 게임 하나씩(`@app`) 실행해 구한다. `MATCH`는 보유 게임 전체, 다른 순서는 그 쪽의 게임만 구한다. 넷씩 동시에 구하고(보유 게임 148개에 약 0.6초), 구한 점수는 사용자마다 서버 메모리에 기억해 다음 요청에 다시 쓴다. 기억은 그 사용자의 입장·새로고침 불러오기가 보유 게임을 바꾸면 그 사용자 것을, 게임 정보(태그·회사)를 새로 저장하면 모두 지우고, 10분이 지나도 다시 구한다. ⑥ 게임 상세와 같은 규칙으로, 추천 SQL이 DB 오류를 낸 게임은 점수를 `null`로 주고 서버 창의 계산 기록 한 줄에 오류 번호별 개수를 남긴다. 그 게임은 기억하지 않고 다음 요청에서 다시 구한다. 잠깐 생긴 오류가 10분 동안 `null`로 남지 않게 하려는 것이다.
 4. `tasteTags`는 `backend/src/library.ts`의 SQL로 계산한다. `db/03_recommend.sql`의 취향 계산(`mine`, `rarity`, `tag_rank`, `taste`)과 같은 규칙이라, 그쪽을 바꾸면 여기도 같이 바꾼다. 플레이 기록이 있는 게임만 쓴다(`playtime_minutes > 0`).
 
 **안 될 때**
@@ -1067,6 +1067,7 @@ const res2 = await fetch(`${API_BASE}/enter`, {
 - 키와 비밀번호(`STEAM_API_KEY`, `ITAD_API_KEY`, DB 비밀번호, `LLM_API_KEY`, `NL2SQL_DB_PASSWORD`)는 `.env`에만 두고 코드와 GitHub에는 넣지 않는다.
 - AI가 만든 SQL은 nl2sql 계정 연결로만 실행한다. 백엔드 계정(`DB_USER`)의 연결로 실행하는 길을 만들지 않는다.
 - 추천은 `03_recommend.sql`의 쿼리를 그대로 실행한다. `SET @uid, @cc='KR', @min_score=80, @min_reviews=500, @min_match=50, @priority, @app, @page`와 할인 조건 `@only_discount`(0 또는 1), `@min_cut`, `@max_cut`, `@min_price`, `@max_price`, 모두 13개를 쿼리와 같은 DB 연결에서 실행해야 한다. @변수는 연결마다 따로이고 다음에 넣기 전까지 그 연결에 남으므로, 쓰지 않는 할인 조건도 매번 0이나 `NULL`로 넣는다. 쓰려는 변수가 SQL에 없으면 실행하지 않고 500으로 알린다.
+- `03_recommend.sql`의 SET 줄(`WITH`로 시작하는 줄 앞에 있는 SET 문장)은 기본값으로 먼저 실행된다. 같은 DB 연결에서 ① SET 줄을 위에서부터 한 문장씩 실행하고 ② 백엔드의 13개로 덮어쓴 뒤 ③ `WITH`부터 끝까지를 실행한다. 그래서 13개가 아닌 변수(예: `@cluster_threshold`)는 SET 줄에만 정해 두면 그 값이 쓰인다. `WITH` 앞에는 주석과 `@변수`에 값을 넣는 SET 문장만 둔다. SELECT 같은 다른 문장이나 `SET SESSION`, `SET @@…`가 있으면 아무것도 실행하지 않고 500으로 알린다. SET 줄 실행이 실패해도 500이다. 여러 문장을 한 번에 보내는 설정(`multipleStatements`)은 켜지 않는다.
 - mysql2 연결 설정에 `charset: 'UTF8MB4_0900_AI_CI'`를 넣는다. 없으면 @변수 비교에서 'Illegal mix of collations' 오류가 난다.
 - 같은 설정에 `decimalNumbers: true`(가격을 숫자로)와 `dateStrings: ['DATE']`(출시일을 날짜 글자로)를 넣는다. 시간대(`timezone`)는 기본값 그대로 둔다.
 - 추천 쿼리 결과에 없는 `bannerUrl`, `regularPrice`, `dealUrl`은 `game`과 `discounted_game`에서 따로 가져와 붙인다.

@@ -3,8 +3,10 @@
  * 계산 자체는 db/03_recommend.sql이 모두 하고, 이 파일은 그 SQL을 실행해 결과 줄을 돌려준다.
  *
  * 하는 일
- * 1. db/03_recommend.sql 파일을 요청마다 읽어 계산 부분만 떼어 낸다.
- * 2. 사용자, 정렬 기준, 쪽, 할인 조건 같은 입력 값을 SQL 변수(@로 시작하는 이름) 13개에 넣고 실행한다.
+ * 1. db/03_recommend.sql 파일을 요청마다 읽어, WITH 앞의 SET 줄(기본값)과 WITH부터의 계산으로 나눈다.
+ *    WITH 앞에 @변수에 값을 넣는 SET이 아닌 문장이 있으면 실행하지 않고 500 오류로 알린다.
+ * 2. SET 줄을 먼저 실행하고, 사용자, 정렬 기준, 쪽, 할인 조건 같은 입력 값을 SQL 변수(@로 시작하는 이름) 13개에
+ *    넣어 덮어쓴 뒤 계산을 실행한다.
  * 3. 이번에 쓰려는 변수가 SQL에 있는지, 결과에 필요한 칸이 모두 있는지 확인한다. 없으면 500 오류로 알린다.
  * 4. 게임 하나의 매칭 결과(runMatchQuery)를 준다. ⑥ 게임 상세와 ⑨ 내 게임이 같은 함수를 쓴다.
  * 5. 추천 이유를 화면에 보낼 모양으로 바꾼다.
@@ -46,15 +48,108 @@ const COLUMNS = [
   'taste_tags', 'rec_total', 'rec_page',
 ];
 
-// SQL 파일에서 실제 계산 부분만 떼어 낸다.
-// 파일 맨 위에는 설명과 시험용 SET 줄이 있어서, WITH로 시작하는 줄부터 끝까지만 쓴다.
+/** SQL 파일을 나눈 결과다. defaults는 WITH 앞의 SET 문장들, query는 WITH부터 끝까지의 계산이다. */
+type RecommendSql = { defaults: string[]; query: string };
+
+// SQL 파일을 두 부분으로 나눈다.
+// 1. WITH로 시작하는 줄 앞부분: 설명 주석과 SET 줄이다. SET 줄은 SQL 작성자가 정한 변수의 기본값이라 먼저 실행한다.
+//    백엔드가 넣는 13개 말고 다른 변수(예: @cluster_threshold)를 SET 줄에만 정해도, 그 값이 비지 않고 쓰이게 하려는 것이다
+// 2. WITH로 시작하는 줄부터 끝까지: 실제 계산이다
 // 정규식 /^[ \t]*WITH\b/im은 줄 맨 앞의 WITH라는 낱말을 찾는다. 앞에 공백이 있어도 되고, 대소문자는 가리지 않는다
-async function readRecommendQuery(): Promise<string> {
+async function readRecommendSql(): Promise<RecommendSql> {
   const text = await readFile(RECOMMEND_SQL, 'utf8');
   const start = text.search(/^[ \t]*WITH\b/im);
   if (start < 0) throw new Error(`${RECOMMEND_SQL}에 WITH로 시작하는 줄이 없습니다`);
-  return text.slice(start);
+  return { defaults: splitStatements(text.slice(0, start)).map(checkSet), query: text.slice(start) };
 }
+
+// SQL 글을 ;로 나눠 문장 목록을 만든다. 주석은 빼고, 빈 문장은 버린다.
+// 따옴표(', ", `) 안과 주석 안의 ;에서는 나누지 않는다. 주석은 MySQL 규칙대로 "-- "(뒤에 빈칸이나 줄바꿈), #, /* */이다
+function splitStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let cur = '';
+  for (let i = 0; i < sql.length; i++) {
+    const c = sql[i];
+    if ((c === '-' && sql[i + 1] === '-' && (i + 2 >= sql.length || /\s/.test(sql[i + 2]))) || c === '#') {
+      while (i < sql.length && sql[i] !== '\n') i++; // 줄 끝까지 건너뛴다
+      cur += '\n';
+    } else if (c === '/' && sql[i + 1] === '*') {
+      const end = sql.indexOf('*/', i + 2);
+      i = end < 0 ? sql.length : end + 1;
+      cur += ' ';
+    } else if (c === "'" || c === '"' || c === '`') {
+      // 따옴표 안은 그대로 옮긴다. 역슬래시 다음 글자와 따옴표를 두 번 쓴 것('')은 끝으로 보지 않는다
+      let j = i + 1;
+      for (; j < sql.length; j++) {
+        if (sql[j] === '\\' && c !== '`') j++;
+        else if (sql[j] === c && sql[j + 1] === c) j++;
+        else if (sql[j] === c) break;
+      }
+      cur += sql.slice(i, j + 1);
+      i = j;
+    } else if (c === ';') {
+      statements.push(cur);
+      cur = '';
+    } else {
+      cur += c;
+    }
+  }
+  statements.push(cur);
+  return statements.map((s) => s.trim()).filter((s) => s !== '');
+}
+
+// 문장이 @변수에 값을 넣는 SET인지 검사하고, 그렇지 않으면 실행하지 않고 오류를 던진다. errors.ts가 500으로 답한다.
+// - SET이 아닌 문장이다. 예를 들어 SELECT나 UPDATE다. 파일을 고치다 섞여 들어간 문장이 백엔드 계정으로 실행되지 않게 한다
+// - @변수가 아닌 것에 값을 넣는다. 예를 들어 SET SESSION sql_mode나 SET @@time_zone이다.
+//   DB 연결은 여러 요청이 돌려쓰므로, 세션 설정을 바꾸면 추천과 상관없는 다른 요청의 결과까지 바뀐다
+// SET @a = 1, @b = COALESCE(@x, 2)처럼 한 문장에 여럿을 넣어도 된다. 괄호와 따옴표 밖의 쉼표로 나눠 하나씩 본다
+function checkSet(statement: string, index: number): string {
+  const head = statement.split(/\s+/).slice(0, 3).join(' ');
+  const m = /^SET\s+([\s\S]+)$/i.exec(statement);
+  if (!m) throw new Error(`03_recommend.sql의 WITH 앞에 SET이 아닌 문장이 있습니다 (${index + 1}번째 문장: ${head} …)`);
+  for (const part of splitTopLevelCommas(m[1])) {
+    if (!/^@[A-Za-z0-9_$.]+\s*:?=/.test(part.trim())) {
+      throw new Error(`03_recommend.sql의 SET 줄은 @변수에만 값을 넣을 수 있습니다 (${index + 1}번째 문장: ${part.trim().slice(0, 40)})`);
+    }
+  }
+  return statement;
+}
+
+// 쉼표로 나눈다. 괄호 안과 따옴표 안의 쉼표에서는 나누지 않는다
+function splitTopLevelCommas(s: string): string[] {
+  const parts: string[] = [];
+  let cur = '';
+  let depth = 0; // 열린 괄호 수다
+  let quote: string | null = null; // 지금 안에 있는 따옴표다. 따옴표 밖이면 null이다
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quote !== null) {
+      if (c === '\\' && quote !== '`') cur += s[i++];
+      else if (c === quote) quote = null;
+    } else if (c === "'" || c === '"' || c === '`') {
+      quote = c;
+    } else if (c === '(') {
+      depth++;
+    } else if (c === ')') {
+      depth--;
+    } else if (c === ',' && depth === 0) {
+      parts.push(cur);
+      cur = '';
+      continue;
+    }
+    cur += s[i];
+  }
+  parts.push(cur);
+  return parts;
+}
+
+/**
+ * DB가 낸 오류인지 본다. mysql2는 MySQL 오류에 오류 번호(errno)를 붙인다. 예를 들어 1690은 값이 범위를 넘었다는 뜻이다.
+ * 이 파일이 던지는 설정 오류(SQL 파일에 변수나 칸이 없음, SET 줄이 잘못됨)에는 번호가 없다.
+ * ⑥ 게임 상세와 ⑨ 내 게임은 DB 오류면 그 게임의 점수만 비우고, 설정 오류면 500으로 답한다.
+ */
+export const isDbError = (e: unknown): e is Error & { errno: number } =>
+  typeof (e as { errno?: unknown } | null)?.errno === 'number';
 
 /**
  * 맞춤 추천의 할인 조건이다. 화면의 "할인하는 게임만 보기"와 범위 칸이 정한다.
@@ -91,15 +186,20 @@ export type RecommendRun = {
 const usesVariable = (sqlWithoutComments: string, name: string) => new RegExp(`@${name}\\b`, 'i').test(sqlWithoutComments);
 
 /**
- * 추천 SQL을 실행하고 결과 줄을 돌려준다.
+ * 추천 SQL을 실행하고 결과 줄을 돌려준다. 같은 DB 연결에서 아래 순서로 한 문장씩 실행한다.
+ * 1. 파일의 WITH 앞에 있는 SET 문장을 차례로 실행한다. SQL 작성자가 정한 기본값이다
+ * 2. 백엔드의 변수 13개를 SET해서 덮어쓴다. 사용자, 정렬, 쪽, 할인 조건처럼 요청마다 다른 값이다
+ * 3. 계산(WITH부터 끝까지)을 실행한다
  * SQL의 @변수는 DB 연결 하나마다 따로 저장되고, 다음에 다시 넣기 전까지 그 연결에 남는다.
  * 그래서 SET과 쿼리를 반드시 같은 연결에서 이어서 실행한다.
  * 연결은 여러 요청이 돌려쓴다. 예를 들어 "할인하는 게임만 보기"로 @only_discount = 1을 넣은 연결을
  * 다음 요청이 그대로 받으면, 그 요청은 조건을 보내지 않았는데도 할인 게임만 받게 된다.
  * 이런 일이 없게 쓰지 않는 변수까지 13개를 매번 모두 넣는다. 쓰지 않는 할인 조건은 0이나 null을 넣는다.
+ * 파일의 SET 줄도 매번 먼저 실행하므로, SET 줄에만 있는 변수도 요청마다 기본값으로 돌아간다.
+ * 한 번에 여러 문장을 보내는 설정(multipleStatements)은 켜지 않는다. 문장을 하나씩 보내서 필요 없기 때문이다.
  */
 export async function runRecommendQuery({ userId, priority, app, page, filter = NO_FILTER }: RecommendRun): Promise<RowDataPacket[]> {
-  const query = await readRecommendQuery();
+  const { defaults, query } = await readRecommendSql();
 
   // 넣을 변수 13개다. [이름, 값, 이번에 쓰는지]를 한 줄씩 적었다.
   // 앞의 8개는 늘 쓴다. 할인 조건 5개는 조건을 걸 때만 "쓴다"로 본다.
@@ -129,8 +229,19 @@ export async function runRecommendQuery({ userId, priority, app, page, filter = 
   const conn = await db.getConnection(); // 연결 묶음에서 연결 하나를 빌린다
   // 중간에 오류가 나도 finally에서 빌린 연결을 반드시 돌려준다
   try {
-    // SET @uid = ?, @cc = ?, ... 처럼 13개를 한 줄로 만든다. ?는 값이 들어갈 빈자리이고, 값 목록이 차례로 들어간다
+    // 1. 파일의 SET 줄(기본값)을 하나씩 실행한다.
+    //    실패하면 SQL 파일이 잘못된 것이라, DB 오류 번호를 떼고 설정 오류로 던진다.
+    //    그래야 ⑥ 게임 상세와 ⑨ 내 게임도 점수만 비우지 않고 500으로 알린다(isDbError 참고)
+    for (const [i, statement] of defaults.entries()) {
+      try {
+        await conn.query(statement);
+      } catch (e) {
+        throw new Error(`03_recommend.sql의 SET 줄을 실행하지 못했습니다 (${i + 1}번째 SET): ${(e as Error).message}`);
+      }
+    }
+    // 2. SET @uid = ?, @cc = ?, ... 처럼 13개를 한 줄로 만들어 덮어쓴다. ?에는 값 목록이 차례로 들어간다
     await conn.query(`SET ${vars.map(([name]) => `@${name} = ?`).join(', ')}`, vars.map(([, value]) => value));
+    // 3. 계산을 실행한다
     const [rows, fields] = await conn.query<RowDataPacket[]>(query);
     // 결과에 빠진 칸이 있으면 오류를 던진다. errors.ts가 500으로 답한다
     const missing = COLUMNS.filter((c) => !fields.some((f) => f.name === c));
