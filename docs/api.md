@@ -902,9 +902,12 @@ http://localhost:3000/games?q=lantern&source=itad
 | --- | --- | --- |
 | `PLAYTIME` (기본) | 많이 한 순 | 지금까지 플레이한 시간이 많은 순 |
 | `RECENT` | 최근 순 | 마지막으로 플레이한 시각이 최근인 순. 시각을 모르는 게임은 맨 뒤 |
+| `RECENT_PLAYTIME` | 요즘 많이 한 순 | 최근 2주 플레이 시간(`playtime2Weeks`)이 많은 순. 같으면(모두 0분일 때 포함) 마지막 플레이 순, 곧 `RECENT`와 같은 순서 |
 | `MATCH` | 매칭 높은 순 | 매칭 점수(`matchPoint`)가 높은 순. 같으면 많이 한 순. 점수가 없는(`null`) 게임은 맨 뒤 |
 
-값이 같은 게임끼리는 Steam 게임 번호(`appId`) 순이라(`MATCH`는 많이 한 순 다음에 게임 번호 순), 같은 요청에는 늘 같은 순서가 나오고 쪽을 넘겨도 겹치거나 빠지지 않는다. 마지막 쪽을 넘는 `page`를 보내면 ③ 맞춤 추천처럼 1쪽부터 다시 센다(3쪽까지 있으면 4쪽은 1쪽).
+맞춤 추천 화면 왼쪽 "내 취향" 사이드바의 "요즘 하는 게임"은 `sort=RECENT_PLAYTIME`의 1쪽을 쓰면 된다. 2주 플레이 시간은 Steam에서 마지막으로 불러온 때(입장하기·새로고침, 내 정보의 `lastSyncedAt`)의 값이라, 그 뒤에 한 게임은 다음 불러오기 때 반영된다.
+
+값이 같은 게임끼리는 Steam 게임 번호(`appId`) 순이라(`MATCH`는 많이 한 순 다음에, `RECENT_PLAYTIME`은 마지막 플레이 순 다음에 게임 번호 순), 같은 요청에는 늘 같은 순서가 나오고 쪽을 넘겨도 겹치거나 빠지지 않는다. 마지막 쪽을 넘는 `page`를 보내면 ③ 맞춤 추천처럼 1쪽부터 다시 센다(3쪽까지 있으면 4쪽은 1쪽).
 
 **받는 것** (200). 아래는 더미 DB 1번 사용자의 결과 17개 중 첫 번째만 적은 것이다.
 
@@ -931,7 +934,7 @@ http://localhost:3000/games?q=lantern&source=itad
 | `tasteTags` | 내 취향 태그 이름 1~5위(목록, 1위부터). ③ 맞춤 추천의 `reasons.matchedTags`에 붙는 "N위"와 같은 순위다. 플레이 기록(플레이 시간 1분 이상)이 있는 보유 게임이 없으면 `[]` |
 | `appId`, `title`, `bannerUrl` | Steam 게임 번호, 이름, 배너 그림 주소(없으면 `null`) |
 | `playtimeForever` | 지금까지 플레이한 시간 (분). 화면은 60으로 나눠 시간으로 보여준다 |
-| `playtime2Weeks` | 최근 2주 동안의 플레이 시간 (분). 안 했으면 `0` |
+| `playtime2Weeks` | 최근 2주 동안의 플레이 시간 (분). 안 했으면 `0`. Steam에서 마지막으로 불러온 때의 값이다 |
 | `lastPlayedAt` | 마지막으로 플레이한 시각 (UTC). 한 번도 안 했거나 Steam이 알려 주지 않으면 `null` |
 | `matchPoint` | 매칭 포인트(0~100 정수). ⑥ 게임 상세의 `match.matchPoint`와 같은 계산이라 같은 게임이면 같은 값이다. 아직 취향을 알 수 없으면(취향 태그 0개) `null`. 추천 SQL이 그 게임에서 DB 오류를 내면(예: Steam 평점 50% 미만 게임) 그 게임만 `null`이고 목록은 그대로 온다 |
 
@@ -947,7 +950,7 @@ http://localhost:3000/games?q=lantern&source=itad
 | 상태 | error | 언제 |
 | --- | --- | --- |
 | 400 | `BAD_USER_ID` | `userId`가 숫자가 아님 |
-| 400 | `BAD_SORT` | `sort`가 세 가지 중 하나가 아님 (소문자, 빈 값, 두 번 보냄) |
+| 400 | `BAD_SORT` | `sort`가 네 가지 중 하나가 아님 (소문자, 빈 값, 두 번 보냄). message: "sort는 PLAYTIME, RECENT, RECENT_PLAYTIME, MATCH 중 하나여야 합니다." |
 | 400 | `BAD_PAGE` | `page`가 1 이상의 정수가 아님 (0, 음수, 소수, 글자, 빈 값) |
 | 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 |
 
@@ -957,7 +960,8 @@ http://localhost:3000/games?q=lantern&source=itad
 - "매칭 높은 순"(`MATCH`)은 처음 부를 때 보유 게임 수만큼 점수를 구해서 몇백 ms에서 몇 초 걸릴 수 있다(보유 게임 148개에 약 0.7초). 그동안 "불러오는 중" 표시를 한다. 같은 사용자의 다음 요청은 기억해 둔 점수를 써서 빠르다.
 - `matchPoint`가 `null`이면 점수 자리에 "-"를 보여준다.
 - `tasteTags`가 `[]`이면 아직 취향을 알 수 없다는 안내를 보여준다. 플레이 기록이 있어도 그 게임들의 태그 정보가 아직 DB에 없으면 `[]`일 수 있다.
-- Steam이 마지막 플레이 시각을 주지 않는 계정이 있다. 그러면 `lastPlayedAt`이 모두 `null`이라 `RECENT` 순서는 게임 번호 순과 같아진다.
+- Steam이 마지막 플레이 시각을 주지 않는 계정이 있다. 그러면 `lastPlayedAt`이 모두 `null`이라 `RECENT` 순서는 게임 번호 순과 같아진다. 최근 2주에 한 게임이 없으면 `RECENT_PLAYTIME`도 `RECENT`와 같은 순서가 된다.
+- "요즘 하는 게임"에는 `playtime2Weeks`가 0보다 큰 게임만 보여 주고, 하나도 없으면 "최근 2주에 플레이한 게임이 없어요" 같은 안내를 보여주면 된다.
 
 **직접 해보기**: 브라우저 주소창에 `http://localhost:3000/users/1/library?sort=MATCH`를 넣는다.
 
