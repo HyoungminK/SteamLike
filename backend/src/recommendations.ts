@@ -5,7 +5,7 @@
  * 하는 일
  * 1. GET /users/{userId}/recommendations 요청의 정렬 기준(priority)과 쪽(page),
  *    "할인하는 게임만 보기"(onSaleOnly)와 할인율, 가격 범위를 검사한다.
- * 2. 추천 점수 계산은 db/03_recommend.sql이 모두 한다. 이 파일은 recommend.ts로 실행만 맡긴다.
+ * 2. 추천 점수 계산은 db/03_recommend.sql이 모두 한다. 이 파일은 recommendSql.ts로 실행만 맡긴다.
  * 3. 계산 결과에 없는 배너, 정가, 할인 페이지 주소를 DB에서 한 번 더 읽어 붙인다.
  * 4. 추천이 0개면 왜 0개인지(emptyReason)를 알아본다.
  * 5. 명세서 ③ 맞춤 추천의 응답 모양으로 옮겨 돌려준다.
@@ -14,13 +14,11 @@ import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
-import { isPriority, runRecommendQuery, toReasons, type RecommendFilter } from './recommend';
+import { isPriority, runRecommendQuery, toReasons, type RecommendFilter } from './recommendSql';
 import { ON_SALE, parsePageNumber, parsePriceParam, parseRateParam, parseUserId, toDeal } from './shapes';
+import { requireUser } from './users';
 
-/**
- * 맞춤 추천 주소를 맡는 묶음이다.
- * Router는 주소별 담당을 모아 두는 묶음이다. index.ts가 이 묶음을 서버에 붙인다.
- */
+/** 맞춤 추천 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다. */
 export const recommendationsRouter = Router();
 
 // "할인하는 게임만 보기"와 할인율, 가격 범위를 검사해서 할인 조건 하나로 묶는다.
@@ -52,8 +50,7 @@ function parseFilter(q: Record<string, unknown>): RecommendFilter {
   return { onSaleOnly, minDiscount, maxDiscount, minPrice, maxPrice };
 }
 
-// req는 화면이 보낸 요청, res는 돌려줄 응답이다.
-// async와 await: DB 응답처럼 시간이 걸리는 일을 기다렸다가 다음 줄로 넘어가게 한다
+// req는 화면이 보낸 요청, res는 돌려줄 응답이다
 recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => {
   const userId = parseUserId(req.params.userId);
   // 정렬 기준이다. 보내지 않으면 MATCH(추천 점수 높은 순)다.
@@ -68,14 +65,11 @@ recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => 
   // 할인 조건이다. 아무것도 보내지 않으면 조건 없이 모든 추천 후보를 본다
   const filter = parseFilter(req.query as Record<string, unknown>);
 
-  // 없는 사용자면 계산하기 전에 404로 답한다. 쿼리 속 ?는 값이 들어갈 빈자리다
-  const [users] = await db.query<RowDataPacket[]>('SELECT 1 FROM steam_user WHERE user_id = ?', [userId]);
-  if (users.length === 0) {
-    throw new ApiError(404, 'USER_NOT_FOUND', '그런 사용자가 없습니다. /enter로 먼저 입장하세요.');
-  }
+  // 없는 사용자면 계산하기 전에 404로 답한다
+  await requireUser(userId);
 
   // 추천 계산이다. 맞춤 추천은 게임 하나만 보는 것이 아니라서 app은 null로 넘긴다.
-  // 할인 조건을 쓰려는데 추천 SQL에 그 변수(@only_discount 등)가 없으면 recommend.ts가 오류를 던지고, 화면에는 500이 간다
+  // 할인 조건을 쓰려는데 추천 SQL에 그 변수(@only_discount 등)가 없으면 recommendSql.ts가 오류를 던지고, 화면에는 500이 간다
   const rows = await runRecommendQuery({ userId, priority, app: null, page, filter });
 
   // 추천 결과에 없는 배너, 정가, 할인 페이지 주소를 추천된 게임들에 대해 한 번에 읽는다.

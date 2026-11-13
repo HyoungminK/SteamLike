@@ -35,7 +35,7 @@ let wokenWhileRunning = false;
 // 아무도 안 가졌고 위시리스트에도 없는 오래된 게임은 여기서 받지 않는다. 상세 화면을 열 때만 다시 받는다.
 // 이번 차례에 이미 해 본 게임은 실패했어도 다시 고르지 않는다(tried). 다음 차례에 다시 한다.
 // "7일이 지났다"의 기준은 games.ts의 info_fresh와 정확히 반대라서, 두 곳이 다시 받는 게임의 경계가 같다.
-// SQL의 ?는 값이 들어갈 빈자리다. 여기에는 해 본 게임 목록이 통째로 들어간다
+// ?에는 해 본 게임 목록이 통째로 들어간다
 async function nextGame(tried: number[]): Promise<number | null> {
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT g.steam_app_id
@@ -54,8 +54,7 @@ async function nextGame(tried: number[]): Promise<number | null> {
   return rows.length > 0 ? (rows[0].steam_app_id as number) : null;
 }
 
-// 한 차례를 돈다. 고를 게임이 없을 때까지 하나씩 받는다.
-// async와 await: ITAD 응답처럼 시간이 걸리는 일을 기다렸다가 다음 줄로 넘어가게 한다
+// 한 차례를 돈다. 고를 게임이 없을 때까지 하나씩 받는다
 async function runOnce(): Promise<void> {
   const tried: number[] = []; // 이번 차례에 해 본 게임이다
   // 결과별 개수다. 끝에 서버 창에 요약으로 남긴다
@@ -72,7 +71,6 @@ async function runOnce(): Promise<void> {
     }
     tried.push(appId);
     let result: InfoResult;
-    // try와 catch: try 안에서 오류가 나면 멈추지 않고 catch로 넘어간다.
     // DB 오류처럼 예상하지 못한 오류도 실패로 세고 다음 게임으로 넘어간다
     try {
       result = await fetchGameInfo(appId);
@@ -93,7 +91,7 @@ async function runOnce(): Promise<void> {
 }
 
 /**
- * 게임 정보 대기열을 깨운다. 불러오기(enter.ts)가 새 게임을 넣은 뒤에 부르고, 1분마다도 불린다.
+ * 게임 정보 대기열을 깨운다. 불러오기(steamSync.ts)가 새 게임을 넣은 뒤에 부르고, 1분마다도 불린다.
  * 이미 돌고 있으면 표시만 해 두어, 지금 차례가 끝나기 전에 새 게임까지 받게 한다.
  * 부른 쪽은 기다리지 않는다. 대기열은 뒤에서 혼자 돈다.
  */
