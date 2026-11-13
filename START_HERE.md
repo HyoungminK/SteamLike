@@ -239,7 +239,7 @@ Steam → 내 프로필 → **프로필 편집 → 개인정보 설정**
 | `포트 3000을 열지 못했습니다` | 서버가 이미 켜져 있음 | 다른 백엔드 창을 끄고 다시 |
 | `지정된 파일을 찾을 수 없습니다` | 파일 위치가 틀림 | 파일을 명령 프롬프트 창으로 **끌어다 놓으면** 경로가 자동으로 들어가요 |
 | 입장하면 "Steam 계정을 찾지 못했습니다" (키 없음) | 키가 없으면 DB에 없는 새 손님을 만들 수 없음 | 1단계 ⑤나 2단계 ③의 SteamID로 입장하거나 3단계 |
-| 서버 창에 `Unknown column 'nickname'` | 닉네임 칸이 생기기 전에 만든 DB | 데이터를 지워도 되면 1단계 ①을 다시, 아니면 `%MYSQL% -u root -p --default-character-set=utf8mb4 steamjoa < db\alter_add_nickname.sql` 한 번 |
+| 서버 창에 `Unknown column 'nickname'` | 닉네임 칸이 생기기 전에 만든 DB | 표 구조가 바뀌면 DB를 01 → 02 → 04로 새로 만든다 (1단계 ①부터 다시) |
 | `Field 'nickname' doesn't have a default value` | 닉네임 칸이 생기기 전에 만든 `02_real_data.sql` | DB 담당에게 새 파일 받기 |
 | 입장하면 `isPrivate: true`, 게임 0개 (키 있음) | Steam 게임 정보가 비공개 | 3단계 ② 공개 설정 |
 | 서버 창에 `응답 429` | ITAD 요청 한도 초과 | ITAD 이메일 인증. 몇 분 기다리면 자동으로 다시 해요 |
