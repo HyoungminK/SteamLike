@@ -13,7 +13,7 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
 import { isPriority, runRecommendQuery, toReasons } from './recommend';
-import { COUNTRY, parseUserId, toDeal } from './shapes';
+import { ON_SALE, parseUserId, toDeal } from './shapes';
 
 /**
  * 맞춤 추천 주소를 맡는 묶음이다.
@@ -57,16 +57,17 @@ recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => 
   const rows = await runRecommendQuery({ userId, priority, app: null, page });
 
   // 추천 결과에 없는 배너, 정가, 할인 페이지 주소를 추천된 게임들에 대해 한 번에 읽는다.
-  // 할인 중인지는 다른 API와 같게 할인 표의 한국 줄로만 정하고, 게임 표와는 ITAD 게임 ID로 잇는다.
+  // 할인 중인지는 다른 API와 같은 기준(shapes.ts의 ON_SALE)으로 정하고, 게임 표와는 ITAD 게임 ID로 잇는다.
+  // 할인 중이 아닌 게임은 할인 칸이 비어서 와서, 아래에서 deal이 null이 된다.
   // Map은 열쇠로 값을 바로 찾는 상자다. Steam 앱 번호로 그 게임의 추가 정보를 바로 찾으려고 쓴다
   const extra = new Map<number, RowDataPacket>();
   if (rows.length > 0) {
     const [extraRows] = await db.query<RowDataPacket[]>(
       `SELECT g.steam_app_id, g.banner_url, d.itad_game_id AS deal_itad_id, d.regular_price, d.deal_url
          FROM game g
-         LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id AND d.country_code = ?
+         LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id AND ${ON_SALE}
         WHERE g.steam_app_id IN (?)`,
-      [COUNTRY, rows.map((r) => r.app_id)],
+      [rows.map((r) => r.app_id)],
     );
     for (const e of extraRows) extra.set(e.steam_app_id, e);
   }
@@ -88,7 +89,10 @@ recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => 
       review: { score: r.review, count: r.reviews, adjusted: r.adj_rating },
       // deal은 다른 API와 같은 모양(shapes.ts의 toDeal)으로 만든다.
       // 할인가, 할인율, 최저가 여부, 종료 시각은 추천 결과에서 가져온다.
-      // 정가와 할인 페이지 주소는 위에서 다시 읽은 값에서 가져온다
+      // 정가와 할인 페이지 주소는 위에서 다시 읽은 값에서 가져온다.
+      // 다음 둘 중 하나면 deal은 null이다.
+      // - 위에서 다시 읽을 때 할인 중이 아니었다. 추천 SQL이 끝난 할인이나 0% 할인을 붙여 줘도 여기서 걸러진다
+      // - 추천 SQL이 준 할인율(cut)이 비었거나 0이다. 할인 중이 아니면 할인 칸을 비워 주는 추천 SQL도 있어서다
       deal: toDeal({
         deal_itad_id: e?.deal_itad_id ?? null,
         regular_price: e?.regular_price,

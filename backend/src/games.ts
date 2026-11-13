@@ -13,7 +13,7 @@ import { db } from './db';
 import { ApiError } from './errors';
 import { fetchGameInfo, hasItadKey, INFO_DAYS } from './itad';
 import { runRecommendQuery, toReasons } from './recommend';
-import { COUNTRY, DEAL_COLUMNS, MIN_REVIEWS, MIN_SCORE, parseId, parseUserId, toDeal, toReview } from './shapes';
+import { DEAL_COLUMNS, MIN_REVIEWS, MIN_SCORE, ON_SALE, parseId, parseUserId, toDeal, toReview } from './shapes';
 
 /**
  * 게임 상세 주소를 맡는 묶음이다.
@@ -28,7 +28,8 @@ const MAX_APP_ID = 4294967295;
 // 게임이 없을 때 낼 오류다. 404는 찾는 것이 없다는 HTTP 상태 코드다
 const gameNotFound = () => new ApiError(404, 'GAME_NOT_FOUND', '그런 게임이 없습니다.');
 
-// 게임 한 줄과 그 게임의 한국 할인을 읽는다. 없으면 null이다.
+// 게임 한 줄과, 지금 할인 중이면 그 게임의 한국 할인을 읽는다. 게임이 없으면 null이다.
+// 할인 중인지는 다른 API와 같은 기준(shapes.ts의 ON_SALE)으로 정한다. 할인 중이 아니면 할인 칸이 비어서 온다.
 // info_fresh는 게임 정보를 받은 지 7일(INFO_DAYS)이 안 됐으면 1이다. 받은 적이 없으면 비어 있다.
 // 시각 비교는 DB의 NOW()로 한다. 받은 시각도 DB 시계로 적었으므로, 서버 컴퓨터 시계와 어긋나도 맞게 비교된다.
 // 게임 정보 대기열(infoQueue.ts)은 이것의 반대, 곧 7일이 지난 게임을 고른다. 그래서 두 곳의 기준이 같다.
@@ -41,9 +42,9 @@ async function readGame(appId: number): Promise<RowDataPacket | null> {
             g.itad_checked_at > NOW() - INTERVAL ${INFO_DAYS} DAY AS info_fresh,
             ${DEAL_COLUMNS}
        FROM game g
-       LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id AND d.country_code = ?
+       LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id AND ${ON_SALE}
       WHERE g.steam_app_id = ?`,
-    [COUNTRY, appId],
+    [appId],
   );
   return rows.length > 0 ? rows[0] : null;
 }

@@ -3,7 +3,7 @@
  * 그 모양과 기준을 이 파일이 정한다.
  *
  * 하는 일
- * 1. 여러 API가 함께 쓰는 기준을 한곳에 둔다. 할인을 볼 나라와 "검증된 게임"의 기준이다.
+ * 1. 여러 API가 함께 쓰는 기준을 한곳에 둔다. 할인을 볼 나라, "할인 중"의 기준, "검증된 게임"의 기준이다.
  * 2. 주소나 쿼리로 들어온 사용자 번호와 Steam 앱 번호가 숫자인지 검사한다.
  * 3. DB에서 읽은 줄을 명세서의 review 묶음과 deal 묶음 모양으로 바꾼다.
  * 4. ⑤ 할인 게임 목록과 ⑧ 게임 검색이 함께 쓰는 규칙을 둔다. 검색어 검사, 쪽 나누기, 게임 항목 모양이다.
@@ -17,6 +17,27 @@ import { ApiError } from './errors';
 
 /** 할인은 한국(KR) Steam 할인만 다룬다. */
 export const COUNTRY = 'KR';
+
+/**
+ * "할인 중"의 기준이다. 할인 표(discounted_game)를 읽는 API는 모두 이 조건으로 할인 중인지 정한다.
+ * 게임 상세, 할인 목록, 위시리스트, 게임 검색, 맞춤 추천의 추가 조회가 쓴다.
+ * 다음 세 가지를 모두 만족해야 할인 중이다.
+ * 1. 할인 표에 그 게임의 한국(KR) 줄이 있다
+ * 2. 할인율이 0보다 크다. 할인율 0%인 줄은 할인가가 정가와 같아서 할인으로 보지 않는다
+ * 3. 끝나는 시각을 모르거나(NULL), 끝나는 시각이 지금(DB의 NOW())보다 뒤다
+ *
+ * 3번이 필요한 까닭: 할인 표는 할인 갱신(dealRefresh.ts)이 기본 1시간마다 덮어쓴다.
+ * 그래서 갱신과 갱신 사이에 끝난 할인은 다음 갱신 때까지 표에 남아 있다.
+ * 이 조건이 그런 할인을 걸러서, 끝난 할인이 진행 중처럼 화면에 나가지 않게 한다.
+ *
+ * 할인 표를 d라는 이름으로 붙인 쿼리에 끼워 넣어 쓴다.
+ * 게임 표에 LEFT JOIN으로 붙일 때는 ON 뒤에, 할인 표에서 바로 고를 때는 WHERE에 쓴다.
+ * 나라 코드는 ? 자리 대신 글자로 넣었다. 코드에 정해 둔 값이라 사용자 입력이 섞일 일이 없다.
+ * 할인 갱신은 이 조건을 쓰지 않는다. 할인 표 자체를 받아서 고치는 쪽이기 때문이다.
+ * 맞춤 추천의 점수 계산(db/03_recommend.sql)은 SQL 안에서 할인을 따로 붙인다
+ */
+export const ON_SALE = `d.country_code = '${COUNTRY}' AND d.discount_rate > 0
+  AND (d.expires_at IS NULL OR d.expires_at > NOW())`;
 
 /**
  * 검증된 게임의 기준이다. Steam 리뷰 긍정 비율이 80% 이상이고 리뷰가 500개 이상이어야 한다.
@@ -72,13 +93,17 @@ export function toReview(r: RowDataPacket) {
 }
 
 /**
- * DB의 할인 칸들을 명세서의 deal 묶음으로 바꾼다.
- * 할인 표는 LEFT JOIN으로 붙인다. LEFT JOIN은 짝이 없어도 왼쪽 표의 줄을 남기는 연결 방식이다.
- * 그래서 할인하지 않는 게임은 할인 칸이 모두 비어서 온다. 그때는 null을 준다.
+ * DB의 할인 칸들을 명세서의 deal 묶음으로 바꾼다. 할인 중이 아니면 null을 준다.
+ * 할인 표는 ON_SALE 조건으로 LEFT JOIN한다. LEFT JOIN은 짝이 없어도 왼쪽 표의 줄을 남기는 연결 방식이다.
+ * 그래서 할인 중이 아닌 게임은 할인 칸이 모두 비어서 온다.
+ * 할인율이 비었거나 0 이하여도 null을 준다. 맞춤 추천은 할인율을 추천 SQL의 결과(cut)에서 가져오는데,
+ * SQL에 따라 할인 중이 아니면 이 값을 비워 주기 때문이다. 그때 할인율이 빈 deal을 보내면 화면에 "−%"가 나온다.
  * 화면은 deal이 null이면 할인하지 않는 게임으로 보여 준다.
  */
 export function toDeal(r: RowDataPacket) {
   if (r.deal_itad_id === null || r.deal_itad_id === undefined) return null;
+  // 할인율이 비어 있으면(null) 비교 결과가 거짓이라 여기서 걸린다
+  if (!(r.discount_rate > 0)) return null;
   return {
     regularPrice: r.regular_price,
     salePrice: r.sale_price,

@@ -4,8 +4,9 @@
  *
  * 하는 일
  * 1. GET /deals 요청의 쿼리(정렬, 쪽, 태그, 제목 검색, 최고 가격, 최소 할인율 등)를 검사한다.
- * 2. 한국 Steam 할인 중 조건에 맞는 것을 DB에서 골라, 정한 순서로 한 쪽만큼 읽는다.
- * 3. 조건에 맞는 전체 개수(total)도 함께 센다. 화면이 쪽 이동 단추를 그릴 때 쓴다.
+ * 2. 지금 할인 중인 한국 Steam 할인 중 조건에 맞는 것을 DB에서 골라, 정한 순서로 한 쪽만큼 읽는다.
+ *    "할인 중"의 기준은 shapes.ts의 ON_SALE이다. 할인율 0%이거나 이미 끝난 할인은 나오지 않는다.
+ * 3. 조건에 맞는 전체 개수(total)도 같은 기준으로 함께 센다. 화면이 쪽 이동 단추를 그릴 때 쓴다.
  * 4. 게임마다 평가, 태그, 할인 정보를 붙여 돌려준다.
  * 5. userId를 보내면 게임마다 그 사용자가 가진 게임인지(owned)도 붙인다. 화면은 "보유" 배지를 단다.
  *
@@ -17,7 +18,7 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
 import {
-  COUNTRY, DEAL_COLUMNS, MIN_REVIEWS, MIN_SCORE, likeContains, ownedAmong, ownedFlag, parsePage, parseSearch,
+  DEAL_COLUMNS, MIN_REVIEWS, MIN_SCORE, ON_SALE, likeContains, ownedAmong, ownedFlag, parsePage, parseSearch,
   parseUserId, tagsByApp, toGameItem,
 } from './shapes';
 
@@ -32,9 +33,9 @@ export const dealsRouter = Router();
 const ORDER_BY = {
   discount: 'd.discount_rate DESC, d.sale_price ASC, d.itad_game_id ASC',
   price: 'd.sale_price ASC, d.discount_rate DESC, d.itad_game_id ASC',
-  // 끝나는 시각을 모르거나 이미 끝난 할인은 맨 뒤로 보낸다. 그들끼리는 ITAD 게임 ID 순이다
-  ending: `(d.expires_at IS NULL OR d.expires_at <= NOW()) ASC,
-           CASE WHEN d.expires_at > NOW() THEN d.expires_at END ASC, d.itad_game_id ASC`,
+  // 끝나는 시각을 모르는 할인은 맨 뒤로 보낸다. 그들끼리는 ITAD 게임 ID 순이다.
+  // 이미 끝난 할인은 ON_SALE 조건이 목록에서 빼므로 여기서 따로 다루지 않는다
+  ending: 'd.expires_at IS NULL ASC, d.expires_at ASC, d.itad_game_id ASC',
   // 평가가 없는 상품은 all=true일 때만 나온다. 높은 순(DESC)으로 정렬하면 비어 있는 값(NULL)은 맨 뒤로 간다
   rating: 'g.steam_review_score DESC, g.steam_review_count DESC, d.itad_game_id ASC',
 } as const;
@@ -71,9 +72,10 @@ dealsRouter.get('/deals', async (req, res) => {
   // 아래 조건들을 모아 WHERE 절을 만든다.
   // where에는 조건 글을, params에는 그 조건의 ? 자리에 들어갈 값을 같은 순서로 쌓는다.
   // SQL의 ?는 값이 들어갈 빈자리다. 값을 글자로 이어 붙이지 않아야,
-  // 검색어에 따옴표 같은 글자가 섞여도 쿼리가 망가지거나 다른 뜻으로 바뀌지 않는다
-  const where: string[] = ['d.country_code = ?'];
-  const params: unknown[] = [COUNTRY];
+  // 검색어에 따옴표 같은 글자가 섞여도 쿼리가 망가지거나 다른 뜻으로 바뀌지 않는다.
+  // 첫 조건은 "할인 중"의 기준(shapes.ts의 ON_SALE)이다. ? 자리가 없어서 params에 넣을 값도 없다
+  const where: string[] = [ON_SALE];
+  const params: unknown[] = [];
 
   // 기본은 검증된 게임만 보여 준다. 리뷰 긍정 80% 이상이고 리뷰가 500개 이상인 게임이다.
   // 맞춤 추천 후보와 같은 기준이다. ⑧ 게임 검색은 이 기준으로 거르지 않는다.
@@ -129,7 +131,8 @@ dealsRouter.get('/deals', async (req, res) => {
   }
 
   // ---- DB 읽기
-  // 할인 표(d)에 게임 표(g)를 ITAD 게임 ID로 잇는다. 할인 중인지는 할인 표의 한국 줄로만 정한다.
+  // 할인 표(d)에 게임 표(g)를 ITAD 게임 ID로 잇는다. 할인 중인지는 위 WHERE의 ON_SALE로 정한다.
+  // 전체 개수(total)와 이번 쪽이 같은 from을 쓰므로, 끝난 할인은 목록에도 개수에도 들어가지 않는다.
   // 기본은 JOIN이라 game 표에 있는 게임만 남는다. 검증된 게임인지도 game 표의 평가로 거른다.
   // LEFT JOIN은 짝이 없어도 왼쪽 표의 줄을 남기는 연결 방식이다.
   // 그래서 all=true면 game 표에 없는 DLC나 묶음 상품도 할인 정보만으로 나온다

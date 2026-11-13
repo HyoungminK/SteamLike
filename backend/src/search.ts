@@ -21,7 +21,7 @@ import { db } from './db';
 import { ApiError } from './errors';
 import { hasItadKey, lookupSteamApps, pickAsset, searchTitles } from './itad';
 import {
-  COUNTRY, DEAL_COLUMNS, isVerified, likeContains, likeStartsWith, ownedAmong, ownedFlag, parsePage, parseSearch,
+  DEAL_COLUMNS, ON_SALE, isVerified, likeContains, likeStartsWith, ownedAmong, ownedFlag, parsePage, parseSearch,
   parseUserId, storeUrlOf, tagsByApp, toGameItem,
 } from './shapes';
 
@@ -94,12 +94,13 @@ searchRouter.get('/games', async (req, res) => {
   // ---- 1. 우리 DB에서 찾기
   // game 표에서 제목으로 찾고, 할인 표(d)는 LEFT JOIN으로 붙인다. 할인 중이 아닌 게임도 남기려는 것이다.
   // LEFT JOIN은 짝이 없어도 왼쪽 표의 줄을 남기는 연결 방식이다. 할인이 없으면 할인 칸이 비어서 deal이 null이 된다.
+  // 할인 중인지는 다른 API와 같은 기준(shapes.ts의 ON_SALE)으로 정한다. 할인율 0%이거나 끝난 할인도 deal이 null이다.
   // LIKE ? ESCAPE '!'는 제목에 검색어가 들어 있는지 본다. !를 쓰는 까닭은 shapes.ts의 escapeLike에 있다.
   // SQL의 ?는 값이 들어갈 빈자리다. 아래 값 목록이 차례로 들어간다
   const where = [`g.title LIKE ? ESCAPE '!'`];
   if (!all) where.push(`(g.type = 'game' OR g.type IS NULL)`);
   const from = `FROM game g
-                LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id AND d.country_code = ?
+                LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id AND ${ON_SALE}
                WHERE ${where.join(' AND ')}`;
   const like = likeContains(search);
 
@@ -110,7 +111,7 @@ searchRouter.get('/games', async (req, res) => {
   // Promise.all은 여러 일을 동시에 시작하고, 모두 끝날 때까지 기다린다.
   // [[countRows], [rows]]는 두 쿼리 결과에서 각각 첫 칸, 곧 읽은 줄 목록만 꺼내 담는다는 뜻이다
   const [[countRows], [rows]] = await Promise.all([
-    db.query<RowDataPacket[]>(`SELECT COUNT(*) AS total ${from}`, [COUNTRY, like]),
+    db.query<RowDataPacket[]>(`SELECT COUNT(*) AS total ${from}`, [like]),
     db.query<RowDataPacket[]>(
       `SELECT g.steam_app_id, g.itad_game_id, g.title, g.type, g.banner_url,
               g.steam_review_score, g.steam_review_count,
@@ -118,7 +119,7 @@ searchRouter.get('/games', async (req, res) => {
          ${from}
         ORDER BY g.title LIKE ? ESCAPE '!' DESC, g.steam_review_count DESC, g.steam_app_id ASC
         LIMIT ? OFFSET ?`,
-      [COUNTRY, like, likeStartsWith(search), limit, offset],
+      [like, likeStartsWith(search), limit, offset],
     ),
   ]);
   const total = countRows[0].total as number;
