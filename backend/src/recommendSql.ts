@@ -3,20 +3,24 @@
  * 계산 자체는 db/03_recommend.sql이 모두 하고, 이 파일은 그 SQL을 실행해 결과 줄을 돌려준다.
  *
  * 하는 일
- * 1. db/03_recommend.sql 파일을 요청마다 읽어, WITH 앞의 SET 줄(기본값)과 WITH부터의 계산으로 나눈다.
+ * 1. db/03_recommend.sql 파일을 읽어, WITH 앞의 SET 줄(기본값)과 WITH부터의 계산으로 나눈다.
+ *    읽어서 나눈 결과는 기억해 두고, 파일 수정 시각이 바뀌었을 때만 다시 읽는다.
+ *    바뀌었으면 ⑨ 내 게임이 기억해 둔 점수와 취향도 모두 지우게 알린다(onRecommendSqlChange).
  *    WITH 앞에 @변수에 값을 넣는 SET이 아닌 문장이 있으면 실행하지 않고 500 오류로 알린다.
  * 2. SET 줄을 먼저 실행하고, 사용자, 정렬 기준, 쪽, 할인 조건 같은 입력 값을 SQL 변수(@로 시작하는 이름) 13개에
  *    넣어 덮어쓴 뒤 계산을 실행한다.
  * 3. 이번에 쓰려는 변수가 SQL에 있는지, 결과에 필요한 칸이 모두 있는지 확인한다. 없으면 500 오류로 알린다.
+ *    다만 "할인하는 게임만 보기"의 @only_discount가 없으면 그 SQL로는 아직 쓸 수 없는 기능이라 501로 알린다.
  * 4. 게임 하나의 매칭 결과(runMatchQuery)를 준다. ⑥ 게임 상세와 ⑨ 내 게임이 같은 함수를 쓴다.
  * 5. 추천 이유를 화면에 보낼 모양으로 바꾼다.
  *
  * docs/api.md ③ 맞춤 추천, ⑥ 게임 상세, ⑨ 내 게임이 함께 쓴다.
  */
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
+import { ApiError } from './errors';
 import { COUNTRY, MIN_REVIEWS, MIN_SCORE } from './shapes';
 
 /**
@@ -34,10 +38,16 @@ export const isPriority = (v: unknown): v is Priority =>
 // SQL에서는 @min_match라는 이름으로 쓴다
 const MIN_MATCH = 50;
 
-// 추천 계산 방식이 아직 확정되지 않아서 SQL 파일을 요청마다 새로 읽는다.
-// 그래서 db/03_recommend.sql만 고쳐도 서버를 다시 켜지 않고 바로 반영된다.
+// 추천 SQL 파일의 위치다. 추천 계산 방식이 아직 확정되지 않아서, 서버를 다시 켜지 않아도 고친 파일이 바로 반영되게 한다.
+// 요청마다 파일 수정 시각만 보고, 바뀌었을 때만 다시 읽는다(readRecommendSql).
 // __dirname은 이 파일이 있는 폴더(backend/src)다. 두 단계 위로 올라가 db 폴더를 찾는다
 const RECOMMEND_SQL = join(__dirname, '..', '..', 'db', '03_recommend.sql');
+
+// "할인하는 게임만 보기"를 아직 모르는 추천 SQL일 때 줄 오류다. 501은 서버가 아직 이 기능을 쓸 수 없다는 HTTP 상태 코드다.
+// 지금 저장소의 03_recommend.sql에는 할인 변수가 없어서 onSaleOnly=true를 보내면 이 오류가 간다.
+// 할인 변수가 있는 새 추천 SQL로 바뀌면 코드를 고치지 않아도 이 오류가 나지 않고 그대로 동작한다
+const onSaleNotReady = () =>
+  new ApiError(501, 'NOT_IMPLEMENTED', '할인 중인 게임만 보기는 새 추천 SQL이 들어오면 쓸 수 있어요.');
 
 // 추천 결과에 꼭 있어야 하는 칸 이름이다.
 // 누가 SQL을 고치다 칸 이름이 바뀌면, 화면에 빈칸을 보내는 대신 500 오류로 바로 알 수 있게 한다
@@ -51,12 +61,58 @@ const COLUMNS = [
 /** SQL 파일을 나눈 결과다. defaults는 WITH 앞의 SET 문장들, query는 WITH부터 끝까지의 계산이다. */
 type RecommendSql = { defaults: string[]; query: string };
 
+// 읽어서 나눈 SQL 파일의 기억이다.
+// - 무엇을: 파일 수정 시각(mtimeMs, 밀리초)과, 그때 읽어서 나눈 결과(sql)다. sql은 읽는 중이면 아직 끝나지 않은 Promise다
+// - 얼마나 오래: 파일 수정 시각이 바뀔 때까지다. 서버를 다시 켜면 비워진다
+// - 언제 바꾸나: 요청마다 수정 시각을 보고, 다르면 파일을 다시 읽어 바꾼다.
+//   파일이 잘못돼서 나누다 오류가 났으면 그 오류도 기억해서, 같은 파일로는 요청마다 같은 500이 난다. 파일을 고치면 다시 읽는다
+let loaded: { mtimeMs: number; sql: Promise<RecommendSql> } | null = null;
+// SQL 파일이 바뀌었을 때 알려 줄 곳이다. matchPoints.ts가 점수와 취향 기억을 모두 지우는 함수를 여기에 넣는다
+const changeListeners: (() => void)[] = [];
+
+/**
+ * 추천 SQL 파일(db/03_recommend.sql)의 수정 시각이 바뀌어 다시 읽을 때 부를 함수를 넣는다.
+ * 서버를 켠 뒤 처음 읽을 때는 부르지 않는다. 그때는 기억해 둔 것이 아직 없기 때문이다.
+ */
+export function onRecommendSqlChange(listener: () => void): void {
+  changeListeners.push(listener);
+}
+
+/**
+ * 추천 SQL 파일의 수정 시각만 보고, 바뀌었으면 다시 읽고 onRecommendSqlChange로 알린다.
+ * ⑨ 내 게임(matchPoints.ts)이 기억해 둔 점수와 취향을 꺼내기 전에 부른다. 기억만으로 답할 때는 추천 SQL을 실행하지 않아서,
+ * 이것을 부르지 않으면 파일을 고쳐도 기억이 지워지지 않기 때문이다.
+ * 파일이 없거나 잘못돼서 나누다 오류가 나도 여기서는 던지지 않는다. 그 오류는 추천 SQL을 실제로 실행할 때 지금처럼 500으로 난다.
+ */
+export async function checkRecommendSqlFile(): Promise<void> {
+  try {
+    await readRecommendSql();
+  } catch {
+    // 위 설명대로 여기서는 무시한다
+  }
+}
+
+// SQL 파일을 읽어 나눈 결과를 돌려준다. 파일 수정 시각이 기억한 것과 같으면 기억한 결과를 그대로 쓴다.
+// 그래서 파일을 그대로 두면 서버를 켠 뒤 한 번만 읽는다. "매칭 높은 순"처럼 추천 SQL을 수백 번 돌릴 때도 파일은 다시 읽지 않는다
+async function readRecommendSql(): Promise<RecommendSql> {
+  const { mtimeMs } = await stat(RECOMMEND_SQL);
+  if (loaded === null || loaded.mtimeMs !== mtimeMs) {
+    const changed = loaded !== null;
+    loaded = { mtimeMs, sql: parseRecommendSql() };
+    if (changed) {
+      console.log('추천 SQL 파일이 바뀌어 다시 읽음: 내 게임 점수와 취향 기억을 모두 지움');
+      for (const listener of changeListeners) listener();
+    }
+  }
+  return loaded.sql;
+}
+
 // SQL 파일을 두 부분으로 나눈다.
 // 1. WITH로 시작하는 줄 앞부분: 설명 주석과 SET 줄이다. SET 줄은 SQL 작성자가 정한 변수의 기본값이라 먼저 실행한다.
 //    백엔드가 넣는 13개 말고 다른 변수(예: @cluster_threshold)를 SET 줄에만 정해도, 그 값이 비지 않고 쓰이게 하려는 것이다
 // 2. WITH로 시작하는 줄부터 끝까지: 실제 계산이다
 // 정규식 /^[ \t]*WITH\b/im은 줄 맨 앞의 WITH라는 낱말을 찾는다. 앞에 공백이 있어도 되고, 대소문자는 가리지 않는다
-async function readRecommendSql(): Promise<RecommendSql> {
+async function parseRecommendSql(): Promise<RecommendSql> {
   const text = await readFile(RECOMMEND_SQL, 'utf8');
   const start = text.search(/^[ \t]*WITH\b/im);
   if (start < 0) throw new Error(`${RECOMMEND_SQL}에 WITH로 시작하는 줄이 없습니다`);
@@ -221,9 +277,16 @@ export async function runRecommendQuery({ userId, priority, app, page, filter = 
   ];
   // 쓰려는 변수가 SQL에 없으면 실행하지 않고 오류를 던진다. errors.ts가 500으로 답한다.
   // 그냥 실행하면 SQL이 그 조건을 모른 채 조건 없는 결과를 줘서, 화면에서는 잘못을 알아채기 어렵다.
-  // 추천 SQL을 바꾸다 변수 이름이 달라졌을 때 바로 알 수 있게 하려는 것이다
+  // 추천 SQL을 바꾸다 변수 이름이 달라졌을 때 바로 알 수 있게 하려는 것이다.
+  // 다만 "할인하는 게임만 보기"의 @only_discount가 없으면 할인 조건을 모르는 SQL이라, 고장이 아니라 아직 없는 기능이다.
+  // 그때는 501 NOT_IMPLEMENTED로 답하고 서버 창에 빠진 변수 이름을 남긴다.
+  // @only_discount는 있는데 범위 변수(@min_cut 등)만 없는 것처럼 그 밖의 경우는 설정 오류라서 지금처럼 500이다
   const withoutComments = query.replace(/--[^\n]*/g, '');
   const missingVars = vars.filter(([name, , used]) => used && !usesVariable(withoutComments, name)).map(([name]) => `@${name}`);
+  if (missingVars.includes('@only_discount')) {
+    console.warn(`맞춤 추천: 03_recommend.sql에 할인 변수가 없어서 onSaleOnly=true에 501로 답함 (없는 변수: ${missingVars.join(', ')})`);
+    throw onSaleNotReady();
+  }
   if (missingVars.length > 0) throw new Error(`03_recommend.sql에 쓰려는 변수가 없습니다: ${missingVars.join(', ')}`);
 
   const conn = await db.getConnection(); // 연결 묶음에서 연결 하나를 빌린다
