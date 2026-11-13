@@ -136,7 +136,7 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 **받는 것**: 처음 등록이면 상태 코드 201, 이미 있던 계정이면 200. 모양은 같다.
 
 ```json
-{"userId": 6, "steamId": "76561198000000101", "nickname": "Mock Commander ☕", "profileUrl": "https://steamcommunity.com/profiles/76561198000000101/", "isNew": true, "synced": true, "isPrivate": false, "ownedCount": 11, "wishlistCount": 0, "lastSyncedAt": "2026-11-02T06:06:36.000Z"}
+{"userId": 6, "steamId": "76561198000000101", "nickname": "Mock Commander ☕", "profileUrl": "https://steamcommunity.com/profiles/76561198000000101/", "avatarUrl": "https://avatars.steamstatic.com/fef49e7fa7e1997310d705b2a6158ff8dc1cdfeb_full.jpg", "isNew": true, "synced": true, "isPrivate": false, "ownedCount": 11, "wishlistCount": 0, "lastSyncedAt": "2026-11-02T06:06:36.000Z"}
 ```
 
 | 칸 | 뜻 |
@@ -145,6 +145,7 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 | `steamId` | 찾아낸 17자리 SteamID (글자) |
 | `nickname` | Steam 닉네임 (글자). 화면 위쪽에 이름으로 보여준다. DB 칸 `steam_user.nickname`과 같은 이름이다. 아직 Steam에서 닉네임을 받지 못한 사용자면 `null` |
 | `profileUrl` | Steam 프로필 주소 (글자). `nickname`과 같은 때에 `null` |
+| `avatarUrl` | Steam 프로필 사진 주소 (글자, https). 화면 위쪽 동그라미에 보여준다. Steam `GetPlayerSummaries`의 `avatarfull`(가장 큰 크기)이다. DB에 저장하지 않고 입장할 때마다 Steam에서 받는다. 못 받으면 `null`이고 입장은 그대로 성공한다: 서버에 Steam API 키가 없음, Steam이 오류를 주거나 10초 안에 답하지 않음, 값이 비었음, https 주소가 아님, 500자를 넘음. 위 예시 값은 Steam 기본 사진의 주소 모양이다. 이 칸은 입장 응답에만 있고, 내 정보와 새로고침 응답에는 없다 |
 | `isNew` | 이번에 처음 등록했으면 `true` |
 | `synced` | 이번에 Steam에서 보유 게임·위시리스트를 새로 불러왔으면 `true` |
 | `isPrivate` | Steam 프로필의 게임 정보가 비공개라서 못 불러왔으면 `true` |
@@ -163,6 +164,7 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 4. 불러올 때는 먼저 닉네임과 프로필 주소(`GetPlayerSummaries`)를 받아 바꾼다. 새 사용자는 2단계에서 받은 값을 쓰고 다시 묻지 않는다. Steam이 그 사용자를 주지 않으면 있던 닉네임을 그대로 둔다. 그다음 보유 게임(`GetOwnedGames`)과 위시리스트(`GetWishlist`)를 받아 그 사용자의 `owned_game`, `wishlist`를 통째로 바꾼다. 중간에 실패하면 전부 되돌린다 (트랜잭션).
 5. `game` 테이블에 없는 게임은 먼저 `game`에 넣는다. 보유 게임은 Steam이 함께 준 이름을 쓰고, 위시리스트 게임은 Steam 상점에서 이름과 평가를 따로 받는다. 이름을 못 받으면 `Steam App {번호}`로 넣는다. 처음 보는 게임은 ITAD에서 번호를 찾아 연결한다. 못 찾거나 ITAD 호출이 실패하면 번호 없이 넣는다.
 6. Steam이 게임 목록을 주지 않으면(프로필 비공개) 있던 보유 게임·위시리스트를 지우지 않는다 (`isPrivate: true`, `synced: false`). 닉네임과 프로필 주소는 4단계에서 이미 바뀌었다.
+7. `avatarUrl`을 정한다. 새 사용자는 2단계, 다시 불러온 사용자는 4단계에서 받은 `GetPlayerSummaries` 응답의 `avatarfull`을 쓴다. 5분 안이라 불러오지 않은 사용자만 `GetPlayerSummaries`를 한 번 더 묻는다. 그래서 한 번의 입장에서 `GetPlayerSummaries`는 많아야 한 번이다. 사진을 못 받으면 `null`로 주고 서버 창에 경고 한 줄(`입장 프로필 사진: 사용자 … · avatarUrl을 null로 줌 (까닭)`)을 남긴다. 사진은 DB에 저장하지 않는다.
 
 처음 보는 17자리 번호는 2단계의 `GetPlayerSummaries`로 Steam에 계정이 있는지 확인한다. 번호를 잘못 넣으면 404 `STEAM_ID_NOT_FOUND`가 나온다.
 
@@ -177,7 +179,7 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 | 404 | `STEAM_ID_NOT_FOUND` | 이름이나 /id/ 주소로 계정을 못 찾음, 처음 보는 SteamID인데 Steam에 그 계정이 없음, 서버에 Steam API 키가 없어서 새 사용자를 만들 수 없음, 알아볼 수 없는 입력 |
 | 502 | `STEAM_ERROR` | Steam이 대답하지 않거나 Steam API 키가 틀림. 새 사용자는 만들지 않는다 |
 
-**화면 팁**: 위쪽 내 정보의 이름 자리에는 `nickname`을 보여준다. `null`이면 사용자 번호 등으로 대신 보여준다. `isPrivate`가 `true`면 "Steam 프로필 → 개인 정보 설정에서 게임 세부 정보를 공개로 바꿔 주세요"라고 안내한다. 공개로 바꾼 뒤 다시 입장하면 불러온다.
+**화면 팁**: 위쪽 내 정보의 이름 자리에는 `nickname`을 보여준다. `null`이면 사용자 번호 등으로 대신 보여준다. 동그라미에는 `avatarUrl`이 있으면 사진을, `null`이면 닉네임 첫 글자를 보여준다. `isPrivate`가 `true`면 "Steam 프로필 → 개인 정보 설정에서 게임 세부 정보를 공개로 바꿔 주세요"라고 안내한다. 공개로 바꾼 뒤 다시 입장하면 불러온다.
 
 **직접 해보기**: POST는 브라우저 주소창으로 못 보낸다. cmd 창에서 아래 줄을 실행한다. 더미 DB라면 1번 사용자가 이미 있어서 `"isNew":false`가 나온다.
 

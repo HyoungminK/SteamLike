@@ -8,7 +8,9 @@
  *    서버에 Steam API 키가 없거나 Steam이 그 사용자를 주지 않으면 새로 만들지 않는다.
  * 3. 처음 왔거나, 마지막으로 불러온 지 5분이 지났거나, 닉네임이 비었으면 Steam에서 다시 불러온다.
  *    불러오기는 steamSync.ts의 syncLibrary가 한다. 화면의 새로고침(refresh.ts)도 같은 함수를 쓴다.
- * 4. 사용자 요약을 돌려준다. 처음 온 사람이면 201, 다시 온 사람이면 200으로 답한다.
+ * 4. 사용자 요약에 Steam 프로필 사진 주소(avatarUrl)를 더해 돌려준다. 처음 온 사람이면 201, 다시 온 사람이면 200으로 답한다.
+ *    사진은 DB에 저장하지 않고 입장할 때마다 Steam에서 받는다. 한 번의 입장에서 GetPlayerSummaries는 많아야 한 번만 묻는다.
+ *    못 받으면 입장은 그대로 성공하고 avatarUrl만 null이다.
  *
  * 아래 주석의 "명세서 1단계"부터 "3단계"까지는 docs/api.md ① 입장하기의 "서버가 하는 일" 순서다.
  * 4단계부터 6단계까지는 불러오기라서 steamSync.ts에 있다.
@@ -17,7 +19,7 @@ import { Router } from 'express';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
-import { getPlayerSummary, hasSteamKey, parseSteamInput, resolveVanity } from './steam';
+import { getAvatar, getPlayerSummary, hasSteamKey, parseSteamInput, resolveVanity, type Avatar } from './steam';
 import { syncLibrary } from './steamSync';
 import { findUserSummary } from './users';
 
@@ -59,8 +61,9 @@ enterRouter.post('/enter', async (req, res) => {
 
   // 명세서 2단계: 우리 DB에서 찾고, 없으면 새로 만든다.
   // 새로 만들 때는 Steam에서 닉네임과 프로필 주소를 먼저 받는다. 못 받으면 오류로 끝나고 사용자는 생기지 않는다.
-  // { userId, isNew, needsSync } = ...는 돌려받은 묶음의 칸들을 같은 이름의 변수에 나눠 담는다는 뜻이다
-  const { userId, isNew, needsSync } = await findOrCreateUser(steamId);
+  // { userId, isNew, needsSync } = ...는 돌려받은 묶음의 칸들을 같은 이름의 변수에 나눠 담는다는 뜻이다.
+  // avatar는 처음 온 사람일 때만 있다. 새로 만들 때 받은 Steam 응답의 프로필 사진이다
+  const { userId, isNew, needsSync, avatar: newUserAvatar } = await findOrCreateUser(steamId);
 
   // 명세서 3단계: Steam에서 다시 불러올지 정한다.
   // 처음 왔거나, 한 번도 불러오지 못했거나, 마지막으로 불러온 지 5분이 지났거나, 닉네임이 비어 있으면 다시 불러온다.
@@ -69,13 +72,18 @@ enterRouter.post('/enter', async (req, res) => {
   // 세 번째 값 isNew는 처음 온 사람인지다. 처음 온 사람은 닉네임과 프로필 주소를 방금 넣었으므로 Steam에 다시 묻지 않는다
   let synced = false; // 이번에 Steam에서 새로 불러왔는지다
   let isPrivate = false; // Steam이 게임 목록을 주지 않았는지다
+  let avatar: Avatar | undefined = newUserAvatar; // 이번 입장에서 이미 받은 프로필 사진이다. 아직 안 받았으면 undefined다
   if (hasSteamKey() && needsSync) {
-    // 돌려받은 두 칸을 위에서 만든 두 변수에 나눠 담는다. 이미 있는 변수에 담을 때는 문법상 전체를 괄호로 감싼다
-    ({ synced, isPrivate } = await syncLibrary(userId, steamId, isNew));
+    // 돌려받은 칸들을 위에서 만든 변수에 나눠 담는다. 이미 있는 변수에 담을 때는 문법상 전체를 괄호로 감싼다.
+    // 다시 온 사람의 불러오기는 닉네임을 받으면서 사진도 함께 받아 오므로, 그 사진을 쓴다
+    const result = await syncLibrary(userId, steamId, isNew);
+    ({ synced, isPrivate } = result);
+    avatar ??= result.avatar; // ??=는 왼쪽이 비었을(undefined) 때만 오른쪽 값을 넣는다는 뜻이다
   }
 
-  // 방금 찾았거나 만든 사용자라 늘 있어야 한다. 없으면 예상하지 못한 상황이라 오류를 내고, 화면에는 500이 간다
-  const user = await findUserSummary(userId);
+  // 사용자 요약과 사진 주소를 함께 구한다. 둘은 서로 기다릴 필요가 없다.
+  // 방금 찾았거나 만든 사용자라 요약은 늘 있어야 한다. 없으면 예상하지 못한 상황이라 오류를 내고, 화면에는 500이 간다
+  const [user, avatarUrl] = await Promise.all([findUserSummary(userId), avatarUrlFor(userId, steamId, avatar)]);
   if (user === null) throw new Error(`입장 직후 사용자 ${userId}를 찾지 못함`);
   // 201은 "새로 만들었다", 200은 "성공"이라는 뜻의 상태 코드다
   res.status(isNew ? 201 : 200).json({
@@ -83,6 +91,7 @@ enterRouter.post('/enter', async (req, res) => {
     steamId: user.steamId,
     nickname: user.nickname,
     profileUrl: user.profileUrl,
+    avatarUrl, // Steam 프로필 사진 주소다. 못 받았으면 null이다. 화면은 null이면 닉네임 첫 글자를 보여 준다
     isNew,
     synced,
     isPrivate,
@@ -91,6 +100,17 @@ enterRouter.post('/enter', async (req, res) => {
     lastSyncedAt: user.lastSyncedAt,
   });
 });
+
+// 입장 응답에 넣을 프로필 사진 주소를 정한다.
+// 이번 입장에서 이미 받은 사진(새로 만들 때나 불러오기 때)이 있으면 그것을 쓰고, 없으면 Steam에 한 번 묻는다(getAvatar).
+// 다시 온 사람이 5분 안에 다시 입장해서 불러오기를 건너뛴 경우가 여기서 묻는 경우다.
+// 사진은 없어도 입장할 수 있으므로 오류를 던지지 않는다. 못 받으면 null을 주고 서버 창에 경고 한 줄을 남긴다.
+// 경고에는 사용자 번호와 까닭만 적고, SteamID나 닉네임은 적지 않는다
+async function avatarUrlFor(userId: number, steamId: string, got: Avatar | undefined): Promise<string | null> {
+  const avatar = got ?? (await getAvatar(steamId));
+  if (avatar.url === null) console.warn(`입장 프로필 사진: 사용자 ${userId} · avatarUrl을 null로 줌 (${avatar.why})`);
+  return avatar.url;
+}
 
 // SteamID로 사용자를 찾는다. 없으면 null이다.
 // needs_sync는 Steam에서 다시 불러와야 하면 1이다. 한 번도 불러오지 못했거나, 5분이 지났거나, 닉네임이 비었을 때다.
@@ -117,8 +137,9 @@ async function findUser(steamId: string) {
 //   키가 없을 때 프로필 이름을 못 찾는 것과 같은 오류다
 // - Steam이 그 SteamID의 사용자를 주지 않았다. Steam에 없는 SteamID라서 404 STEAM_ID_NOT_FOUND다
 // - Steam이 대답하지 않거나 이상한 답을 줬다. getPlayerSummary가 502 STEAM_ERROR를 던진다
+// 새로 만들었으면 같은 Steam 응답의 프로필 사진(avatar)도 돌려준다. 입장 응답에 넣으려고 Steam에 다시 묻지 않게 하려는 것이다
 // { ...found, isNew: false }는 found의 칸을 그대로 펼쳐 넣고 isNew 칸을 더한 묶음이다
-async function findOrCreateUser(steamId: string) {
+async function findOrCreateUser(steamId: string): Promise<{ userId: number; isNew: boolean; needsSync: boolean; avatar?: Avatar }> {
   const found = await findUser(steamId);
   if (found) return { ...found, isNew: false };
   if (!hasSteamKey()) {
@@ -134,7 +155,8 @@ async function findOrCreateUser(steamId: string) {
       'INSERT INTO steam_user (steam_id, nickname, profile_url) VALUES (?, ?, ?)',
       [steamId, profile.nickname, profile.profileUrl],
     );
-    return { userId: r.insertId, isNew: true, needsSync: true }; // insertId는 DB가 새로 매긴 사용자 번호다
+    // insertId는 DB가 새로 매긴 사용자 번호다
+    return { userId: r.insertId, isNew: true, needsSync: true, avatar: profile.avatar };
   } catch (e: any) {
     // 같은 사람이 입장 버튼을 빠르게 두 번 누르면, 두 요청이 동시에 "없네, 만들자"를 할 수 있다.
     // 그러면 늦은 쪽은 "이미 있음(ER_DUP_ENTRY)" 오류가 나는데, 이때는 먼저 만든 사람을 그대로 쓴다.

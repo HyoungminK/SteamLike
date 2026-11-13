@@ -17,14 +17,16 @@ import { wakeInfoQueue } from './infoQueue';
 import { lookupItadIds } from './itad';
 import { forgetMatchPoints } from './matchPoints';
 import { appsInGame } from './shapes';
-import { getOwnedGames, getPlayerSummary, getStoreItems, getWishlist, type OwnedGame } from './steam';
+import { getOwnedGames, getPlayerSummary, getStoreItems, getWishlist, type Avatar, type OwnedGame } from './steam';
 
 /**
  * 불러오기의 결과다.
  * - synced: 이번에 Steam에서 받아 보유 게임과 위시리스트를 새로 바꿨으면 true다
  * - isPrivate: 프로필이 비공개라서 Steam이 게임 목록을 주지 않았으면 true다. 그때는 아무것도 바꾸지 않는다
+ * - avatar: 이번 불러오기가 닉네임을 받으면서 함께 받은 프로필 사진이다. 입장하기(enter.ts)가 응답에 넣는다.
+ *   닉네임을 받지 않은 불러오기(처음 온 사람의 입장)에서는 없다(undefined). ?는 없을 수도 있다는 표시다
  */
-export type SyncResult = { synced: boolean; isPrivate: boolean };
+export type SyncResult = { synced: boolean; isPrivate: boolean; avatar?: Avatar };
 
 // 지금 Steam에서 불러오고 있는 사용자들이다. 사용자 번호마다 진행 중인 불러오기(Promise)를 담는다.
 // 예를 들어 입장하자마자 "Steam에서 찜하기"로 상점 탭에 갔다가 바로 돌아오면,
@@ -56,7 +58,10 @@ export function syncLibrary(userId: number, steamId: string, profileSaved = fals
 async function loadFromSteam(userId: number, steamId: string, profileSaved: boolean): Promise<SyncResult> {
   // 닉네임과 프로필 주소를 먼저 받아 바꾼다. Steam에서 닉네임을 바꾼 사람도 다시 불러올 때 우리 화면에 반영된다.
   // 게임 세부 정보가 비공개인 프로필도 이 둘은 받을 수 있어서, 아래에서 게임 목록을 못 받아도 닉네임은 새것이 된다.
-  // Steam이 이 사용자를 주지 않으면 있던 닉네임을 그대로 둔다
+  // Steam이 이 사용자를 주지 않으면 있던 닉네임을 그대로 둔다.
+  // 같은 응답에 프로필 사진도 있어서 결과에 담아 둔다. 입장하기(enter.ts)가 Steam에 사진을 한 번 더 묻지 않고 이것을 쓴다.
+  // 사진은 DB에 저장하지 않는다
+  let avatar: Avatar | undefined;
   if (!profileSaved) {
     const profile = await getPlayerSummary(steamId);
     if (profile !== null) {
@@ -64,12 +69,13 @@ async function loadFromSteam(userId: number, steamId: string, profileSaved: bool
         profile.nickname, profile.profileUrl, userId,
       ]);
     }
+    avatar = profile === null ? { url: null, why: 'Steam이 이 사용자를 주지 않음' } : profile.avatar;
   }
   const owned = await getOwnedGames(steamId);
   if (owned === null) {
     // 명세서 6단계: 프로필이 비공개라서 게임 목록을 주지 않으면, 있던 보유 게임과 위시리스트를 지우지 않는다.
     // 잠깐 비공개로 바꿨다고 지금까지 모은 기록을 모두 잃지 않게 하려는 것이다
-    return { synced: false, isPrivate: true };
+    return { synced: false, isPrivate: true, avatar };
   }
   const wishlist = await getWishlist(steamId);
   // 처음 보는 게임은 이름과 평가를 여기서 미리 받아 둔다. 명세서 5단계의 준비다.
@@ -83,7 +89,7 @@ async function loadFromSteam(userId: number, steamId: string, profileSaved: bool
   // 그 일이 끝나기를 기다리지 않고 바로 답한다. 게임이 많으면 태그 채우기에 몇 분이 걸리기 때문이다.
   // 새 게임이 없을 때 깨워도 대기열은 고를 게임이 없으면 바로 끝난다
   wakeInfoQueue();
-  return { synced: true, isPrivate: false };
+  return { synced: true, isPrivate: false, avatar };
 }
 
 // 게임 이름을 정한다. 이름을 못 받았으면 "Steam App 123456"처럼 Steam 앱 번호로 대신한다.
