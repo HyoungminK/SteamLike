@@ -432,11 +432,11 @@ export default function App() {
                   <img src={userInfo.avatarUrl} alt="Avatar" className="avatar-img" />
                 ) : (
                   <span className="avatar" style={{ '--h': 214 }}>
-                    {userInfo?.personaName ? userInfo.personaName.charAt(0) : (userInfo?.steamId?.slice(-1) || 'U')}
+                    {userInfo?.nickname ? [...userInfo.nickname][0] : (userInfo?.steamId?.slice(-1) || 'U')}
                   </span>
                 )}
                 <span className="who-text">
-                  <b>{userInfo?.personaName || `Steam 유저 (${userInfo?.userId}번)`}</b>
+                  <b>{userInfo?.nickname || `Steam 유저 (${userInfo?.userId}번)`}</b>
                   <small>
                     {userInfo?.isPrivate
                       ? '게임 정보 비공개'
