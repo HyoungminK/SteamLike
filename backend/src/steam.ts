@@ -4,9 +4,9 @@
  * 하는 일
  * 1. 입력한 글자가 17자리 SteamID인지, 프로필 주소인지, 프로필 이름인지 알아본다.
  * 2. 프로필 이름이면 Steam에 물어 17자리 SteamID로 바꾼다.
- * 3. 그 사용자의 보유 게임 목록과 위시리스트를 받는다.
+ * 3. 그 사용자의 닉네임과 프로필 주소, 보유 게임 목록과 위시리스트를 받는다.
  * 4. 처음 보는 위시리스트 게임의 이름과 평가를 Steam 상점에서 받는다.
- * 5. 이름 찾기, 보유 게임, 위시리스트 요청이 실패하면 502 STEAM_ERROR로 알린다.
+ * 5. 이름 찾기, 닉네임, 보유 게임, 위시리스트 요청이 실패하면 502 STEAM_ERROR로 알린다.
  */
 import 'dotenv/config';
 import { ApiError } from './errors';
@@ -114,6 +114,38 @@ export async function resolveVanity(name: string): Promise<string | null> {
   if (r?.success === 1 && /^\d{17}$/.test(r.steamid)) return r.steamid;
   if (r?.success === 42) return null;
   throw steamError('알 수 없는 응답');
+}
+
+/**
+ * Steam 프로필에서 받는 두 값이다. 둘 다 steam_user 표에 꼭 있어야 하는 칸이다.
+ * - nickname: Steam 닉네임이다. Steam 응답의 personaname 칸이다
+ * - profileUrl: Steam 프로필 주소다. Steam 응답의 profileurl 칸이다
+ */
+export type SteamProfile = { nickname: string; profileUrl: string };
+
+// DB의 닉네임 칸은 64자, 프로필 주소 칸은 500자까지다.
+// Steam 닉네임은 32자까지라서 실제로 넘칠 일은 없지만, 넘치면 닉네임은 자르고 주소는 이상한 응답으로 본다.
+// 주소는 잘리면 열리지 않으므로 자르지 않는다
+const NICKNAME_MAX = 64;
+const PROFILE_URL_MAX = 500;
+
+/**
+ * 닉네임과 프로필 주소를 받는다. Steam의 GetPlayerSummaries다.
+ * 게임 세부 정보가 비공개인 프로필도 이 둘은 준다.
+ * Steam이 그 SteamID의 사용자를 주지 않으면 null이다. Steam에 없는 SteamID일 때 그렇다.
+ * 사용자는 줬는데 두 칸 중 하나가 비었거나 너무 길면 이상한 응답으로 보고 502를 낸다.
+ */
+export async function getPlayerSummary(steamId: string): Promise<SteamProfile | null> {
+  // 이 API는 SteamID 여러 개를 쉼표로 이어 한 번에 물을 수 있어서, 답이 players라는 목록으로 온다
+  const players = (await steamGet('ISteamUser/GetPlayerSummaries/v2/', { steamids: steamId }))?.response?.players;
+  if (!Array.isArray(players)) throw steamError('알 수 없는 응답');
+  const p = players.find((x: any) => x?.steamid === steamId);
+  if (p === undefined) return null;
+  // [...글자]로 글자 단위로 나눠 자르므로 한글이나 이모지가 중간에 깨지지 않는다
+  const nickname = typeof p.personaname === 'string' ? [...p.personaname].slice(0, NICKNAME_MAX).join('') : '';
+  const profileUrl = typeof p.profileurl === 'string' ? p.profileurl : '';
+  if (nickname === '' || profileUrl === '' || profileUrl.length > PROFILE_URL_MAX) throw steamError('알 수 없는 응답');
+  return { nickname, profileUrl };
 }
 
 /**

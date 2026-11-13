@@ -4,6 +4,7 @@ Node.js + TypeScript API 서버 (담당: 백엔드)
 
 - 추천: 같은 DB 연결에서 `SET @uid = ?, @cc = ?, @min_score = ?, @min_reviews = ?, @min_match = ?, @priority = ?, @app = ?, @page = ?`를 먼저 실행하고, `db/03_recommend.sql`의 `WITH`부터 끝까지를 실행한다 (`src/recommend.ts`)
 - 동기화: ① 입장할 때 Steam GetOwnedGames·GetWishlist로 보유 게임·위시리스트를 바꾼다 (`db/collect.mjs`와 같은 순서와 요청 간격)
+- 닉네임: 새 사용자는 Steam GetPlayerSummaries로 닉네임(`nickname`)과 프로필 주소(`profile_url`)를 먼저 받아 INSERT 한 번에 같이 넣는다. Steam이 그 사용자를 안 주면 404 `STEAM_ID_NOT_FOUND`, Steam이 실패하면 502 `STEAM_ERROR`로 끝나고 사용자를 만들지 않는다. **`STEAM_API_KEY`가 없으면 새 사용자를 만들 수 없다** (404, 서버 창에 이유가 남음). 이미 있는 사용자는 키가 없어도 입장한다. 불러올 때마다(①의 5분 규칙, ①-1 새로고침) 두 값도 갱신하고, 게임 세부 정보가 비공개여도 갱신한다. 닉네임이 빈 사용자(`db/alter_add_nickname.sql`로 칸을 더한 DB)는 5분과 상관없이 다시 불러온다. 응답에는 `personaName`, `profileUrl`로 나간다 (`src/enter.ts`, `src/steam.ts`, `src/users.ts`)
 - 할인 목록 보유 표시: ⑤ `GET /deals?userId=`면 항목마다 `owned`. 한 쪽의 게임을 쿼리 한 번으로 본다 (`src/shapes.ts`의 `ownedAmong`)
 - 게임 검색: ⑧ `GET /games?q=`는 `game`에서 제목으로 찾고(할인 여부 상관없음, 기본은 종류가 game이거나 모르는 게임 전체, 리뷰 기준은 보지 않고 `verified`로 알림), 0개이거나 `source=itad`("더 찾기")면 ITAD 제목 검색 → Steam 앱 번호 Lookup(종류가 game이고 Steam 앱 번호가 있는 것만, 최대 20개). 검색은 DB에 쓰지 않고, ITAD 결과는 검색어별로 10분 서버 메모리에 기억한다 (`src/search.ts`)
 - 새로고침: ①-1 `POST /users/{userId}/refresh`는 ①과 같은 불러오기(`syncLibrary`)를 5분 규칙 없이 한다. 같은 사용자는 10초에 한 번(서버 메모리), 이미 진행 중인 불러오기(① 포함)는 Steam에 다시 묻지 않고 함께 기다리며, 끝나면 게임 정보 대기열을 깨운다 (`src/refresh.ts`)
@@ -15,5 +16,7 @@ Node.js + TypeScript API 서버 (담당: 백엔드)
 설정은 `.env.example`을 `.env`로 복사해서 채운다. `.env`는 저장소에 올리지 않는다.
 
 서버는 기본으로 `127.0.0.1:3000`에서만 받는다(이 컴퓨터 안에서만). 브라우저·프론트 개발 서버·curl은 그대로 `http://localhost:3000`으로 붙는다. 다른 컴퓨터에서 붙어야 할 때만 `.env`에 `HOST=0.0.0.0`을 넣는다. 그러면 같은 망의 누구나 붙을 수 있고, 공용 Wi-Fi에서는 Windows 방화벽 허용 창이 뜬다.
+
+키 없이 더미 DB로 시험할 때는 DB에 이미 있는 사용자(더미 1~5번, `76561198000000001`~`76561198000000005`)로만 입장할 수 있다.
 
 더미 DB로 시험할 때는 `DEAL_REFRESH_MINUTES=0`으로 둔다. 진짜 ITAD 키로 켜면 더미 할인이 진짜 할인으로 바뀌고, 게임 정보 대기열이 받은 지 7일이 넘은 더미 보유·위시리스트 게임도 ITAD에 다시 묻는다.

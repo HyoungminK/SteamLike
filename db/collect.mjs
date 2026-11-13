@@ -8,7 +8,8 @@
 //        raw/               → 받은 응답과 진행 상황. 다음 실행 때 이어서 쓴다 (지우면 처음부터)
 //
 // 하는 일
-//   1) Steam  GetOwnedGames, GetWishlist   사용자마다 보유 게임·플레이 시간·위시리스트
+//   1) Steam  GetPlayerSummaries           사용자마다 닉네임·프로필 주소 (못 받은 사용자는 빼고 경고)
+//      Steam  GetOwnedGames, GetWishlist   사용자마다 보유 게임·플레이 시간·위시리스트
 //   2) ITAD   Lookup (Steam AppID → ITAD 번호)
 //   3) ITAD   Deals  (나라별 Steam 할인, 쪽마다 최대 200개)
 //   4) ITAD   Game Info (태그·개발사·배급사·리뷰) — 전체 보유(0분 포함)·위시 게임
@@ -93,7 +94,8 @@ async function main() {
   log(`스팀조아 수집기 시작${MOCK ? ' (가짜 API)' : ''} · 사용자 ${cfg.steamIds.length}명 · 나라 ${cfg.countries.join(', ')}`);
   mkdirSync(cfg.rawDir, { recursive: true });
 
-  // 1) Steam: 사용자, 보유 게임, 위시리스트
+  // 1) Steam: 사용자(닉네임·프로필 주소), 보유 게임, 위시리스트
+  //    닉네임과 프로필 주소는 steam_user에 꼭 있어야 하는 칸이라, 못 받은 사용자는 보유 게임도 받지 않고 뺀다
   const users = [];
   for (const input of cfg.steamIds) {
     const steamId = await resolveSteamId(input);
@@ -102,9 +104,11 @@ async function main() {
       warn(`같은 사용자가 두 번 들어 있어 한 번만 넣음: ${input}`);
       continue;
     }
+    const profile = await getPlayerSummary(steamId);
+    if (!profile) continue;
     const owned = await getOwnedGames(steamId);
     const wish = await getWishlist(steamId);
-    users.push({ userId: users.length + 1, steamId, owned, wish });
+    users.push({ userId: users.length + 1, steamId, ...profile, owned, wish });
     log(`  Steam ${steamId}: 보유 ${owned === null ? '비공개' : `${owned.length}개`} · 위시 ${wish.length}개`);
   }
   if (users.length === 0) throw new Error('받아 온 사용자가 없습니다. STEAM_IDS를 확인하세요.');
@@ -172,6 +176,21 @@ async function resolveSteamId(input) {
   if (r.json?.response?.success === 1 && /^\d{17}$/.test(r.json.response.steamid)) return r.json.response.steamid;
   warn(`SteamID를 찾지 못해 뺐음: ${input}`);
   return null;
+}
+
+// 닉네임(personaname)과 프로필 주소(profileurl). 게임 세부 정보가 비공개인 프로필도 이 둘은 준다.
+// 못 받으면 null (Steam에 없는 SteamID, Steam 오류, 칸이 비었거나 너무 김). 백엔드 steam.ts의 getPlayerSummary와 같은 규칙
+async function getPlayerSummary(steamId) {
+  const r = await steamGet('ISteamUser/GetPlayerSummaries/v2/', { steamids: steamId });
+  save(`steam_summary_${steamId}.json`, r.json ?? r.text);
+  const p = (r.json?.response?.players || []).find((x) => x?.steamid === steamId);
+  const nickname = typeof p?.personaname === 'string' ? cut(p.personaname, 64) : '';
+  const profileUrl = typeof p?.profileurl === 'string' ? p.profileurl : '';
+  if (!nickname || !profileUrl || profileUrl.length > 500) {
+    warn(`${steamId}: Steam에서 닉네임·프로필 주소를 못 받아 이 사용자를 뺐음 (응답 ${r.status}${p ? ', 칸이 비었거나 너무 김' : ', 사용자 없음'})`);
+    return null;
+  }
+  return { nickname, profileUrl };
 }
 
 async function getOwnedGames(steamId) {
@@ -733,8 +752,8 @@ ${catalog.lines.map((l) => `-- ${l}`).join('\n')}
 SET NAMES utf8mb4;
 START TRANSACTION;
 `);
-  insert(out, 'steam_user', ['user_id', 'steam_id', 'preferred_country', 'last_library_synced_at'],
-    r.users.map((u) => [u.userId, u.steamId, cfg.countries[0], iso(started)]));
+  insert(out, 'steam_user', ['user_id', 'steam_id', 'nickname', 'profile_url', 'preferred_country', 'last_library_synced_at'],
+    r.users.map((u) => [u.userId, u.steamId, u.nickname, u.profileUrl, cfg.countries[0], iso(started)]));
   insert(out, 'company', ['company_id', 'company_name'],
     [...r.companies.entries()].sort((a, b) => a[0] - b[0]).map(([id, name]) => [id, name]));
   insert(out, 'tag', ['tag_id', 'tag_name'], r.tags.map((t) => [t.id, t.name]));

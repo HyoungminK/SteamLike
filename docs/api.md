@@ -36,7 +36,7 @@
 낱말을 한데 모으면 이렇게 된다. 화면이 `GET http://localhost:3000/users/1`을 보내면 "1번 사용자 정보를 주세요"라는 뜻이다. 서버는 상태 코드 200과 함께 아래 JSON을 돌려준다.
 
 ```json
-{"userId": 1, "steamId": "76561198000000001", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-02T05:54:34.000Z"}
+{"userId": 1, "steamId": "76561198000000001", "personaName": "전략 마니아", "profileUrl": "https://steamcommunity.com/profiles/76561198000000001/", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-02T05:54:34.000Z"}
 ```
 
 ## 모든 API에 공통인 약속
@@ -118,7 +118,7 @@ API는 모두 10개이고, 그중 화면이 지금 쓰는 것은 ①~⑥과 ①-
 
 ## ① 입장하기: `POST /enter`
 
-Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 게임과 위시리스트를 Steam에서 불러온다. 첫 화면의 "시작" 버튼이 부른다. 이미 등록된 계정이면 새로 만들지 않고 같은 `userId`를 돌려준다.
+Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 게임과 위시리스트를 Steam에서 불러온다. 첫 화면의 "시작" 버튼이 부른다. 이미 등록된 계정이면 새로 만들지 않고 같은 `userId`를 돌려준다. 처음 등록할 때는 Steam에서 닉네임과 프로필 주소를 받아 함께 저장한다. 둘 다 꼭 있어야 하는 값이라, 받지 못하면 등록하지 않는다.
 
 **보낼 것** (요청 본문, JSON)
 
@@ -133,13 +133,15 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 **받는 것**: 처음 등록이면 상태 코드 201, 이미 있던 계정이면 200. 모양은 같다.
 
 ```json
-{"userId": 6, "steamId": "76561198000000101", "isNew": true, "synced": true, "isPrivate": false, "ownedCount": 11, "wishlistCount": 0, "lastSyncedAt": "2026-11-02T06:06:36.000Z"}
+{"userId": 6, "steamId": "76561198000000101", "personaName": "Mock Commander ☕", "profileUrl": "https://steamcommunity.com/profiles/76561198000000101/", "isNew": true, "synced": true, "isPrivate": false, "ownedCount": 11, "wishlistCount": 0, "lastSyncedAt": "2026-11-02T06:06:36.000Z"}
 ```
 
 | 칸 | 뜻 |
 | --- | --- |
 | `userId` | 우리 사용자 번호. 화면은 이 값을 기억했다가 다른 API 주소에 넣는다 |
 | `steamId` | 찾아낸 17자리 SteamID (글자) |
+| `personaName` | Steam 닉네임 (글자). 화면 위쪽에 이름으로 보여준다. 닉네임 칸을 나중에 더한 DB에서 아직 Steam에서 못 받은 사용자면 `null` |
+| `profileUrl` | Steam 프로필 주소 (글자). `personaName`과 같은 때에 `null` |
 | `isNew` | 이번에 처음 등록했으면 `true` |
 | `synced` | 이번에 Steam에서 보유 게임·위시리스트를 새로 불러왔으면 `true` |
 | `isPrivate` | Steam 프로필의 게임 정보가 비공개라서 못 불러왔으면 `true` |
@@ -150,15 +152,18 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 **서버가 하는 일** (백엔드용)
 
 1. `steamId`를 17자리로 바꾼다. 17자리 숫자나 `/profiles/` 주소는 그대로 쓰고, 이름이나 `/id/` 주소면 Steam의 `ResolveVanityURL`로 찾는다.
-2. `steam_user`에서 찾고, 없으면 새로 만든다.
-3. 새 사용자이거나 마지막 불러오기가 5분 넘게 지났으면 Steam에서 다시 불러온다. 5분 안이면 DB에 있는 것을 그대로 쓴다 (`synced: false`).
-4. 불러올 때는 보유 게임(`GetOwnedGames`)과 위시리스트(`GetWishlist`)를 받아 그 사용자의 `owned_game`, `wishlist`를 통째로 바꾼다. 중간에 실패하면 전부 되돌린다 (트랜잭션).
+2. `steam_user`에서 찾는다. 없으면 Steam의 `GetPlayerSummaries`로 닉네임(`personaname`)과 프로필 주소(`profileurl`)를 먼저 받아, 함께 넣어 새로 만든다. 게임 세부 정보가 비공개인 프로필도 이 둘은 받을 수 있어서 등록된다. 다음 경우에는 새로 만들지 않는다.
+   - 서버에 `STEAM_API_KEY`가 없음: 404 `STEAM_ID_NOT_FOUND`. 서버 창에 "STEAM_API_KEY가 없어서 새 사용자를 만들지 못함"이 남는다
+   - Steam이 그 SteamID의 사용자를 주지 않음 (Steam에 없는 번호): 404 `STEAM_ID_NOT_FOUND`
+   - Steam이 대답하지 않거나 키가 틀림: 502 `STEAM_ERROR`
+3. 새 사용자이거나 마지막 불러오기가 5분 넘게 지났으면 Steam에서 다시 불러온다. 닉네임이 빈 사용자(닉네임 칸을 나중에 더한 DB)도 5분과 상관없이 다시 불러온다. 그 밖에 5분 안이면 DB에 있는 것을 그대로 쓴다 (`synced: false`).
+4. 불러올 때는 먼저 닉네임과 프로필 주소(`GetPlayerSummaries`)를 받아 바꾼다. 새 사용자는 2단계에서 받은 값을 쓰고 다시 묻지 않는다. Steam이 그 사용자를 주지 않으면 있던 닉네임을 그대로 둔다. 그다음 보유 게임(`GetOwnedGames`)과 위시리스트(`GetWishlist`)를 받아 그 사용자의 `owned_game`, `wishlist`를 통째로 바꾼다. 중간에 실패하면 전부 되돌린다 (트랜잭션).
 5. `game` 테이블에 없는 게임은 먼저 `game`에 넣는다. 보유 게임은 Steam이 함께 준 이름을 쓰고, 위시리스트 게임은 Steam 상점에서 이름과 평가를 따로 받는다. 이름을 못 받으면 `Steam App {번호}`로 넣는다. 처음 보는 게임은 ITAD에서 번호를 찾아 연결한다. 못 찾거나 ITAD 호출이 실패하면 번호 없이 넣는다.
-6. Steam이 게임 목록을 주지 않으면(프로필 비공개) 있던 보유 게임·위시리스트를 지우지 않는다 (`isPrivate: true`, `synced: false`).
+6. Steam이 게임 목록을 주지 않으면(프로필 비공개) 있던 보유 게임·위시리스트를 지우지 않는다 (`isPrivate: true`, `synced: false`). 닉네임과 프로필 주소는 4단계에서 이미 바뀌었다.
 
-17자리 번호는 Steam에 계정이 있는지 따로 확인하지 않는다. 번호를 잘못 넣으면 Steam이 게임 목록을 주지 않아서, 비공개 프로필과 똑같이 `isPrivate: true`가 나온다.
+처음 보는 17자리 번호는 2단계의 `GetPlayerSummaries`로 Steam에 계정이 있는지 확인한다. 번호를 잘못 넣으면 404 `STEAM_ID_NOT_FOUND`가 나온다.
 
-서버에 `STEAM_API_KEY`가 없으면 Steam에 묻는 일을 모두 건너뛴다. 이름·`/id/` 주소는 404가 되고, 17자리 번호는 불러오기 없이(`synced: false`) 입장한다. 더미 DB로 연습할 때는 키 없이 써도 된다.
+서버에 `STEAM_API_KEY`가 없으면 Steam에 묻는 일을 모두 건너뛴다. 그래서 **새 사용자를 만들 수 없다**. 처음 보는 SteamID와 이름·`/id/` 주소는 404가 되고, 이미 DB에 있는 사용자만 17자리 번호나 `/profiles/` 주소로 불러오기 없이(`synced: false`) 입장한다. 더미 DB로 연습할 때는 키 없이 더미 사용자(`76561198000000001` 등)로 입장하면 된다.
 
 **안 될 때**
 
@@ -166,10 +171,10 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 | --- | --- | --- |
 | 400 | `STEAM_ID_REQUIRED` | `steamId`를 안 보냈거나 빈 글자 |
 | 400 | `BAD_JSON` | 본문이 올바른 JSON이 아님 |
-| 404 | `STEAM_ID_NOT_FOUND` | 이름이나 /id/ 주소로 계정을 못 찾았거나, 알아볼 수 없는 입력 |
-| 502 | `STEAM_ERROR` | Steam이 대답하지 않거나 Steam API 키가 틀림 |
+| 404 | `STEAM_ID_NOT_FOUND` | 이름이나 /id/ 주소로 계정을 못 찾음, 처음 보는 SteamID인데 Steam에 그 계정이 없음, 서버에 Steam API 키가 없어서 새 사용자를 만들 수 없음, 알아볼 수 없는 입력 |
+| 502 | `STEAM_ERROR` | Steam이 대답하지 않거나 Steam API 키가 틀림. 새 사용자는 만들지 않는다 |
 
-**화면 팁**: `isPrivate`가 `true`면 "Steam 프로필 → 개인 정보 설정에서 게임 세부 정보를 공개로 바꿔 주세요"라고 안내한다. 공개로 바꾼 뒤 다시 입장하면 불러온다. SteamID를 잘못 넣어도 똑같이 나오므로 "SteamID가 맞는지도 확인해 주세요"를 함께 적는다.
+**화면 팁**: 위쪽 내 정보의 이름 자리에는 `personaName`을 보여준다. `null`이면 사용자 번호 등으로 대신 보여준다. `isPrivate`가 `true`면 "Steam 프로필 → 개인 정보 설정에서 게임 세부 정보를 공개로 바꿔 주세요"라고 안내한다. 공개로 바꾼 뒤 다시 입장하면 불러온다.
 
 **직접 해보기**: POST는 브라우저 주소창으로 못 보낸다. cmd 창에서 아래 줄을 실행한다. 더미 DB라면 1번 사용자가 이미 있어서 `"isNew":false`가 나온다.
 
@@ -191,21 +196,21 @@ curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d 
 
 요청 본문은 없다.
 
-**받는 것** (200). 앞의 다섯 칸은 ② 내 정보와 같고, 새로고침한 뒤의 값이다.
+**받는 것** (200). 앞의 일곱 칸은 ② 내 정보와 같고, 새로고침한 뒤의 값이다.
 
 ```json
-{"userId": 1, "steamId": "76561198000000001", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-08T07:41:09.000Z", "refreshed": true, "isPrivate": false}
+{"userId": 1, "steamId": "76561198000000001", "personaName": "전략 마니아", "profileUrl": "https://steamcommunity.com/profiles/76561198000000001/", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-08T07:41:09.000Z", "refreshed": true, "isPrivate": false}
 ```
 
 같은 사용자가 10초 안에 다시 부르면 Steam에 묻지 않고 지금 정보를 이렇게 돌려준다.
 
 ```json
-{"userId": 1, "steamId": "76561198000000001", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-08T07:41:09.000Z", "refreshed": false, "isPrivate": false, "retryAfterSeconds": 10}
+{"userId": 1, "steamId": "76561198000000001", "personaName": "전략 마니아", "profileUrl": "https://steamcommunity.com/profiles/76561198000000001/", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-08T07:41:09.000Z", "refreshed": false, "isPrivate": false, "retryAfterSeconds": 10}
 ```
 
 | 칸 | 뜻 |
 | --- | --- |
-| `userId`, `steamId`, `ownedCount`, `wishlistCount`, `lastSyncedAt` | ② 내 정보와 같다 |
+| `userId`, `steamId`, `personaName`, `profileUrl`, `ownedCount`, `wishlistCount`, `lastSyncedAt` | ② 내 정보와 같다 |
 | `refreshed` | 이번에 Steam에서 보유 게임·위시리스트를 새로 불러왔으면 `true`. ①의 `synced`와 같은 뜻 |
 | `isPrivate` | Steam 프로필의 게임 정보가 비공개라서 못 불러왔으면 `true`. Steam에 묻지 않았을 때(10초 규칙, 서버에 키 없음)는 `false` |
 | `retryAfterSeconds` | 10초 규칙에 걸렸을 때만 있다. 몇 초 뒤에 다시 부르면 되는지 (1~10) |
@@ -216,7 +221,7 @@ curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d 
 2. 서버에 `STEAM_API_KEY`가 없으면 Steam에 묻지 않고 지금 정보를 돌려준다 (`refreshed: false`). ①과 같은 태도다.
 3. 같은 사용자의 불러오기가 이미 진행 중이면(① 입장 포함) Steam에 또 묻지 않고 그 결과를 함께 기다린다. 이것을 10초 규칙보다 먼저 본다.
 4. 진행 중이 아닌데 같은 사용자가 10초 안에 다시 불렀으면 Steam에 묻지 않고 `refreshed: false`와 `retryAfterSeconds`를 돌려준다. 마지막 시각은 서버 메모리에 두므로 서버를 다시 켜면 비워진다. ① 입장하기의 불러오기는 이 10초에 넣지 않는다.
-5. 불러오기는 ① 입장하기의 4~6단계와 같은 코드다. 보유 게임과 위시리스트를 통째로 바꾸고, `game`에 없는 게임은 먼저 넣고, 비공개면 있던 것을 지우지 않는다 (`isPrivate: true`, `refreshed: false`). `lastSyncedAt`도 ①처럼 바뀐다. 다 끝나면 게임 정보 대기열을 깨운다.
+5. 불러오기는 ① 입장하기의 4~6단계와 같은 코드다. 닉네임과 프로필 주소를 Steam 값으로 바꾸고, 보유 게임과 위시리스트를 통째로 바꾸고, `game`에 없는 게임은 먼저 넣고, 비공개면 있던 것을 지우지 않는다 (`isPrivate: true`, `refreshed: false`). `lastSyncedAt`도 ①처럼 바뀐다. 다 끝나면 게임 정보 대기열을 깨운다.
 6. Steam이 실패하면 아무것도 지우지 않고 502 `STEAM_ERROR`로 답한다.
 
 **안 될 때**
@@ -254,7 +259,7 @@ curl -X POST http://localhost:3000/users/1/refresh
 
 ## ② 내 정보: `GET /users/{userId}`
 
-입장한 사용자의 요약(보유 게임 수, 위시리스트 수, 마지막으로 불러온 시각)을 준다. 화면 위쪽 내 정보와, 새로고침 때 기억해 둔 `userId`가 아직 맞는지 확인할 때 쓴다.
+입장한 사용자의 요약(닉네임, 프로필 주소, 보유 게임 수, 위시리스트 수, 마지막으로 불러온 시각)을 준다. 화면 위쪽 내 정보와, 새로고침 때 기억해 둔 `userId`가 아직 맞는지 확인할 때 쓴다.
 
 **보낼 것**
 
@@ -265,7 +270,7 @@ curl -X POST http://localhost:3000/users/1/refresh
 **받는 것** (200). 칸 뜻은 ① 입장하기의 같은 이름 칸과 같다.
 
 ```json
-{"userId": 1, "steamId": "76561198000000001", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-02T05:54:34.000Z"}
+{"userId": 1, "steamId": "76561198000000001", "personaName": "전략 마니아", "profileUrl": "https://steamcommunity.com/profiles/76561198000000001/", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-02T05:54:34.000Z"}
 ```
 
 이 API는 Steam에서 다시 불러오지 않는다. 다시 불러오려면 ①-1 새로고침을 부른다.
@@ -804,7 +809,7 @@ http://localhost:3000/games?q=lantern&source=itad
 | 400 | `BAD_MAX_PRICE` | `maxPrice`가 숫자가 아님 | ⑤ | 가격 입력 칸을 확인한다 |
 | 400 | `BAD_MIN_DISCOUNT` | `minDiscount`가 0~100 숫자가 아님 | ⑤ | 할인율 입력 칸을 확인한다 |
 | 400 | `BAD_APP_ID` | 게임 번호가 숫자가 아님 | ⑥ | 화면 코드를 고친다 |
-| 404 | `STEAM_ID_NOT_FOUND` | Steam 계정을 못 찾음 | ① | "Steam 계정을 찾지 못했어요" |
+| 404 | `STEAM_ID_NOT_FOUND` | Steam 계정을 못 찾음. 서버에 Steam API 키가 없어서 새 사용자를 만들 수 없을 때도 | ① | "Steam 계정을 찾지 못했어요" |
 | 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 | ①-1 ②③④ | 기억한 번호를 지우고 입장 화면으로 |
 | 404 | `GAME_NOT_FOUND` | 그런 게임이 없음 | ⑥ | "게임 정보를 찾을 수 없어요" |
 | 404 | `NOT_FOUND` | 그런 주소가 없음 | 모두 | 주소 오타를 고친다 |
@@ -864,6 +869,7 @@ const res2 = await fetch(`${API_BASE}/enter`, {
 - [x] CORS 허용과 JSON 본문 읽기를 켜고, 오류를 `{error, message}` 모양으로 돌려주는 공통 처리를 만든다
 - [x] ⑤ `/deals`를 명세 모양으로 바꾼다
 - [x] ① `/enter`와 ② `/users/{userId}`
+- [x] ①·②·①-1에 `personaName`, `profileUrl`: 새 사용자는 Steam `GetPlayerSummaries`로 닉네임과 프로필 주소를 먼저 받아 함께 넣고(못 받거나 키가 없으면 만들지 않음), 불러올 때마다 갱신한다
 - [x] ①-1 새로고침 `/users/{userId}/refresh`: ①의 불러오기를 5분 규칙 없이 한다. 같은 사용자는 10초에 한 번, 진행 중인 불러오기는 함께 기다린다
 - [x] ⑥ `/games/{appId}`와 ④ `/users/{userId}/wishlist`
 - [x] ⑤ 할인 목록에 `userId` → 항목마다 `owned`. 한 쪽의 게임을 쿼리 한 번으로 본다

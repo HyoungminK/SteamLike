@@ -18,8 +18,15 @@ DB 설계 텀프로젝트 (MySQL 8.0 · 확장형 A 웹 서비스 + 확장형 B 
 ## 처음 한 번
 
 1. `git clone https://github.com/<저장소 주인 아이디>/steamjoa.git`
-2. DB를 만들고 테스트한다: `db/README.md` 순서대로 (더미 데이터에서 테스트 64개 PASS)
+2. DB를 만들고 테스트한다: `db/README.md` 순서대로 (더미 데이터에서 테스트 65개 PASS)
 3. 키가 필요한 폴더는 `.env.example`을 `.env`로 복사해서 채운다
+
+## 바뀐 점 (2026-11-13): 사용자 닉네임
+
+- `steam_user`에 `nickname`(Steam 닉네임)과 `profile_url`(Steam 프로필 주소)이 생겼다. 둘 다 꼭 있어야 하는 칸(NOT NULL)이다.
+- 새 사용자는 백엔드가 Steam에서 닉네임과 프로필 주소를 받아야 만들 수 있다. **백엔드 `.env`에 `STEAM_API_KEY`가 없으면 DB에 없는 SteamID로는 입장할 수 없다** (404). 이미 DB에 있는 사용자는 키가 없어도 입장한다.
+- 입장·내 정보·새로고침 응답에 `personaName`, `profileUrl`이 더해졌다 (`docs/api.md`).
+- 데이터를 지우면 안 되는 예전 DB는 `db/alter_add_nickname.sql`을 한 번 실행한다. 이 칸이 생기기 전에 만든 `02_real_data.sql`은 새 `01_schema.sql` 다음에 넣으면 ERROR 1364가 나므로 수집기로 다시 만든다.
 
 ## 작업 규칙
 
