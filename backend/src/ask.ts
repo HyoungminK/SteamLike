@@ -22,7 +22,7 @@ import { Router } from 'express';
 import type { AskOptions, AskResult, SqlGenerator } from '../../llm/src/index.ts';
 import { ApiError } from './errors';
 import { COUNTRY, parseUserId } from './shapes';
-import { findUserSummary } from './users';
+import { findUserSummary, userNotFound } from './users';
 
 // 질문은 300자까지다. llm 모듈의 한도와 같다. 모듈과 같은 방법(자바스크립트 글자 길이)으로 센다.
 // 한글 한 자는 한 글자로 세고, 이모지 하나는 두 글자로 센다. 모듈이 그렇게 세기 때문이다
@@ -36,7 +36,8 @@ const TAG_CACHE_MS = 10 * 60 * 1000;
 
 // 실행 시간 초과를 알아보는 글자 모양이다.
 // llm 모듈은 MySQL 오류 3024(실행 시간 초과)를 "실행 시간 3000ms 를 넘어 중단했습니다"라는 글로 바꿔 주고,
-// 시도 기록(attempt)에는 오류 번호 없이 이 글만 남긴다. 그래서 글자로 가려낸다. 번호를 남겨 달라고 LLM 팀에 부탁했다
+// 시도 기록(attempt)에는 오류 번호 없이 이 글만 남긴다. 번호가 없어서 글자로 가려낸다.
+// 그래서 모듈이 이 글을 바꾸면 504 대신 422 SQL_FAILED로 답하게 된다
 const TIMEOUT_TEXT = /실행 시간 \d+ms 를 넘어 중단|maximum statement execution time exceeded/i;
 
 // nl2sql 계정의 연결 묶음 모양이다. llm 모듈이 쓰는 mysql2의 모양을 그대로 따른다
@@ -108,7 +109,7 @@ export async function partsFromEnv(): Promise<AskParts | NotReady> {
   // 불러오기를 기다리는 사이에 다른 요청이 먼저 만들었을 수 있다. 그러면 그것을 쓴다
   if (parts !== null) return parts;
   let generator: SqlGenerator;
-  // try와 catch: try 안에서 오류가 나면 catch로 넘어간다. 설정이 잘못되면 configFromEnv가 오류를 던진다
+  // 설정이 잘못되면 configFromEnv가 오류를 던진다
   try {
     generator = llm.createGenerator(llm.configFromEnv(process.env));
   } catch {
@@ -123,8 +124,7 @@ export async function partsFromEnv(): Promise<AskParts | NotReady> {
 // 태그 이름 목록과 그것을 읽은 시각(Date.now()의 밀리초)이다. 위 TAG_CACHE_MS만큼 다시 쓴다
 let tagCache: { names: string[]; at: number } | null = null;
 
-// 태그 이름 목록을 돌려준다. 10분이 지났으면 nl2sql 계정으로 tag 표를 다시 읽는다.
-// async와 await: DB 응답처럼 시간이 걸리는 일을 기다렸다가 다음 줄로 넘어가게 한다
+// 태그 이름 목록을 돌려준다. 10분이 지났으면 nl2sql 계정으로 tag 표를 다시 읽는다
 async function tagNames(llm: Llm, pool: Nl2SqlPool): Promise<string[]> {
   if (tagCache === null || Date.now() - tagCache.at >= TAG_CACHE_MS) {
     tagCache = { names: await llm.loadTagNames(pool), at: Date.now() };
@@ -220,7 +220,6 @@ function resultLog(r: AskResult): string[] {
  * getParts는 AI와 nl2sql 연결 묶음을 주는 함수다. 서버는 .env로 만드는 partsFromEnv를 쓴다.
  * 시험할 때는 진짜 AI 대신 가짜 AI를 주는 함수를 넘겨, 키 없이도 모든 결과를 확인할 수 있다.
  * getParts는 바로 돌려줘도 되고(가짜 AI), Promise로 나중에 돌려줘도 된다(partsFromEnv).
- * Router는 주소별 담당을 모아 두는 묶음이다. index.ts가 이 묶음을 서버에 붙인다.
  */
 export function createAskRouter(
   getParts: () => AskParts | NotReady | Promise<AskParts | NotReady> = partsFromEnv,
@@ -233,8 +232,7 @@ export function createAskRouter(
     const who = `질문하기 · 사용자 ${String(req.params.userId).slice(0, 20)}`;
     let detail: string[] = [];
     try {
-      // 사용자 번호가 숫자가 아니면 400 BAD_USER_ID다. 400은 요청이 잘못됐다는 HTTP 상태 코드다.
-      // throw로 던지면 errors.ts가 오류 응답을 만든다
+      // 사용자 번호가 숫자가 아니면 400 BAD_USER_ID다
       const userId = parseUserId(req.params.userId);
 
       // 화면은 {"question": "..."} 모양의 본문을 보낸다. 글자가 아니거나 앞뒤 공백을 뺀 뒤 비었으면 400이다
@@ -247,10 +245,8 @@ export function createAskRouter(
         throw new ApiError(400, 'QUESTION_TOO_LONG', `질문은 ${MAX_QUESTION}자까지 쓸 수 있어요.`);
       }
 
-      // 없는 사용자면 404다. 404는 찾는 것이 없다는 HTTP 상태 코드다
-      if ((await findUserSummary(userId)) === null) {
-        throw new ApiError(404, 'USER_NOT_FOUND', '그런 사용자가 없습니다. /enter로 먼저 입장하세요.');
-      }
+      // 없는 사용자면 404 USER_NOT_FOUND다
+      if ((await findUserSummary(userId)) === null) throw userNotFound();
 
       // 서버에 AI 설정이 없거나 llm 폴더를 불러오지 못하면 501이다. 501은 서버가 아직 이 기능을 쓸 수 없다는 HTTP 상태 코드다.
       // 화면은 이 코드를 "준비 중"으로 보여 준다. 무엇 때문인지는 서버 창에만 남긴다.

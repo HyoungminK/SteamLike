@@ -47,13 +47,11 @@ const COLUMNS = [
 
 // SQL 파일에서 실제 계산 부분만 떼어 낸다.
 // 파일 맨 위에는 설명과 시험용 SET 줄이 있어서, WITH로 시작하는 줄부터 끝까지만 쓴다.
-// 정규식은 글자의 모양을 검사하는 식이다. /^[ \t]*WITH\b/im은 줄 맨 앞의 WITH라는 낱말을 찾는다.
-// 앞에 공백이 있어도 되고, 대소문자는 가리지 않는다
-// async와 await: 파일 읽기처럼 시간이 걸리는 일을 기다렸다가 다음 줄로 넘어가게 한다
+// 정규식 /^[ \t]*WITH\b/im은 줄 맨 앞의 WITH라는 낱말을 찾는다. 앞에 공백이 있어도 되고, 대소문자는 가리지 않는다
 async function readRecommendQuery(): Promise<string> {
   const text = await readFile(RECOMMEND_SQL, 'utf8');
   const start = text.search(/^[ \t]*WITH\b/im);
-  if (start < 0) throw new Error(`${RECOMMEND_SQL}에 WITH로 시작하는 줄이 없습니다`); // throw: 멈추고 오류를 올려 보낸다
+  if (start < 0) throw new Error(`${RECOMMEND_SQL}에 WITH로 시작하는 줄이 없습니다`);
   return text.slice(start);
 }
 
@@ -128,7 +126,7 @@ export async function runRecommendQuery({ userId, priority, app, page, filter = 
   if (missingVars.length > 0) throw new Error(`03_recommend.sql에 쓰려는 변수가 없습니다: ${missingVars.join(', ')}`);
 
   const conn = await db.getConnection(); // 연결 묶음에서 연결 하나를 빌린다
-  // try와 finally: 중간에 오류가 나도 finally 부분은 꼭 실행된다. 빌린 연결을 반드시 돌려주려고 쓴다
+  // 중간에 오류가 나도 finally에서 빌린 연결을 반드시 돌려준다
   try {
     // SET @uid = ?, @cc = ?, ... 처럼 13개를 한 줄로 만든다. ?는 값이 들어갈 빈자리이고, 값 목록이 차례로 들어간다
     await conn.query(`SET ${vars.map(([name]) => `@${name} = ?`).join(', ')}`, vars.map(([, value]) => value));

@@ -14,30 +14,30 @@
 import 'dotenv/config';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
-import { COUNTRY } from './shapes';
+import { COUNTRY, MAX_UINT } from './shapes';
 import { spacer } from './throttle';
 
-// ITAD 주소와 키는 환경 변수(process.env)에서만 읽는다. 환경 변수는 .env 파일처럼 코드 밖에서 정하는 설정 값이다.
-// ITAD_API_BASE를 비우면 진짜 ITAD에 묻는다. 시험할 때만 가짜 서버 주소로 바꾼다.
-// () => ...는 =>의 오른쪽 값을 돌려주는 짧은 함수다. 그래서 부를 때마다 환경 변수를 새로 읽는다.
-// 정규식은 글자의 모양을 검사하는 식이다. /\/$/는 주소 맨 끝의 빗금을 찾는다.
-// 뒤에 경로를 붙일 때 빗금이 두 번 겹치지 않게 지운다
+// ITAD 주소와 키는 환경 변수에서만 읽는다. ITAD_API_BASE를 비우면 진짜 ITAD에 묻고, 시험할 때만 가짜 서버 주소로 바꾼다.
+// 함수로 두어서 부를 때마다 환경 변수를 새로 읽는다.
+// 주소 끝의 빗금(/\/$/)은 지워서, 뒤에 경로를 붙일 때 빗금이 두 번 겹치지 않게 한다
 const itadBase = () => (process.env.ITAD_API_BASE || 'https://api.isthereanydeal.com').replace(/\/$/, '');
 const itadKey = () => (process.env.ITAD_API_KEY ?? '').trim();
 
 /** 서버에 ITAD 키가 있는지 알려 준다. 없으면 ITAD에 묻는 일을 모두 건너뛴다. 키 없이 더미 DB로 연습할 때다. */
 export const hasItadKey = () => itadKey() !== '';
 
-const STEAM_SHOP_ID = 61; // ITAD가 Steam 상점에 붙인 상점 ID다
+/** ITAD가 Steam 상점에 붙인 상점 ID다. 할인 갱신(dealRefresh.ts)도 Steam 할인만 남길 때 쓴다. */
+export const STEAM_SHOP_ID = 61;
 const LOOKUP_BATCH = 200; // Lookup 한 번에 묶어 묻는 게임 수다
 // ITAD 요청 사이 간격 0.32초(320밀리초)다. db/collect.mjs와 같은 값이다.
-// 요청을 몰아 보내면 ITAD가 429로 막아서, 간격을 두고 하나씩 보낸다.
-// 429는 "요청이 너무 많다"는 HTTP 상태 코드다
+// 요청을 몰아 보내면 ITAD가 429(요청이 너무 많음)로 막아서, 간격을 두고 하나씩 보낸다
 const GAP_MS = 320;
 const TIMEOUT_MS = 10000; // 10초 안에 답이 없으면 실패로 본다
-// ITAD 게임 ID의 모양이다. 8-4-4-4-12자리의 영문과 숫자로 된 36자 고유값(UUID)이고, DB 칸도 36자다.
-// 끝의 i 때문에 대소문자는 가리지 않는다
-const ITAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * ITAD 게임 ID의 모양이다. 8-4-4-4-12자리의 영문과 숫자로 된 36자 고유값(UUID)이고, DB 칸도 36자다.
+ * 끝의 i 때문에 대소문자는 가리지 않는다. 할인 갱신(dealRefresh.ts)도 같은 모양으로 검사한다.
+ */
+export const ITAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // 모든 ITAD 요청이 이 한 줄에 선다.
 // 게임 정보 대기열, 할인 갱신, 게임 상세가 동시에 물어도 0.32초씩 떨어져 나간다
@@ -45,10 +45,7 @@ const waitTurn = spacer(GAP_MS);
 
 // ITAD 요청 하나를 보낸다. 모든 ITAD 요청이 이 함수를 거치므로 0.32초 간격이 늘 지켜진다.
 // body가 있으면 POST로, 없으면 GET으로 보낸다.
-// 연결이 안 되거나 10초가 지나 답이 없으면 오류를 내지 않고 null을 돌려준다. 부르는 쪽이 일시적 실패로 처리한다.
-// async와 await: 응답처럼 시간이 걸리는 일을 기다렸다가 다음 줄로 넘어가게 한다.
-// 그래서 async 함수는 값을 바로 주지 않고 Promise, 곧 "나중에 끝날 일"을 돌려준다.
-// try와 catch: try 안에서 오류가 나면 멈추지 않고 catch로 넘어간다
+// 연결이 안 되거나 10초가 지나 답이 없으면 오류를 내지 않고 null을 돌려준다. 부르는 쪽이 일시적 실패로 처리한다
 async function itadFetch(path: string, body?: unknown): Promise<Response | null> {
   await waitTurn();
   try {
@@ -178,7 +175,7 @@ export async function lookupSteamApps(itadIds: string[]): Promise<Got<Map<string
       .map((s) => (typeof s === 'string' ? /^app\/(\d+)$/.exec(s) : null)) // 정규식으로 "app/숫자"만 고른다
       .filter((m): m is RegExpExecArray => m !== null)
       .map((m) => Number(m[1]))
-      .filter((n) => n > 0 && n <= 4294967295); // DB의 Steam 앱 번호 칸(INT UNSIGNED)에 들어갈 수 있는 값만
+      .filter((n) => n > 0 && n <= MAX_UINT); // DB의 Steam 앱 번호 칸(INT UNSIGNED)에 들어갈 수 있는 값만
     apps.set(itadId, numbers);
   }
   return { kind: 'found', value: apps };
@@ -240,10 +237,10 @@ type GameInfo = {
 };
 
 /**
- * 글자를 n자까지 자른다. DB 칸 길이를 넘지 않게 할 때 쓴다.
+ * 글자를 n자까지 자른다. DB 칸 길이를 넘지 않게 할 때 쓴다. 할인 갱신(dealRefresh.ts)도 쓴다.
  * [...s]처럼 글자 단위로 나눠 자르므로 한글이나 이모지가 중간에 깨지지 않는다.
  */
-export const cut = (s: string, n: number) => [...s].slice(0, n).join('');
+export const truncate = (s: string, n: number) => [...s].slice(0, n).join('');
 // 출시일이 '2024-05-06' 모양이고 실제로 있는 날짜인지 검사한다. '2024-02-30' 같은 날짜는 뺀다.
 // 날짜로 바꿨다가 다시 글자로 바꿔 처음과 같은지 본다. 없는 날짜는 바꾸지 못하거나 다른 날짜로 바뀌기 때문이다
 const isDate = (s: unknown): s is string => {
@@ -264,7 +261,6 @@ export const pickAsset = (a: any): string | null => {
 // 그래서 "Rogue-like"와 "rogue-like", "Café"와 "Cafe"는 같은 태그로 본다. DB의 글자 비교 규칙과 맞춘 것이다.
 // 정규식 /\p{M}/gu는 악센트 같은 덧붙임 표시를 모두 찾는다
 const tagKey = (t: string) => t.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim();
-const MAX_UINT = 4294967295; // DB의 INT UNSIGNED 칸에 들어갈 수 있는 가장 큰 값이다
 
 // ITAD 게임 정보에서 DB에 넣을 값을 고르고, DB 칸에 맞지 않는 값은 뺀다.
 // - 평가: 여러 리뷰 출처 중 Steam 리뷰만 쓴다. 긍정 비율은 0에서 100 사이 정수로 맞춘다
@@ -291,12 +287,12 @@ function readInfo(info: any): GameInfo {
     for (const c of Array.isArray(list) ? list : []) {
       if (!Number.isInteger(c?.id) || c.id < 0 || c.id > MAX_UINT || typeof c.name !== 'string' || !c.name) continue;
       if (companies.some((x) => x.id === c.id && x.role === role)) continue;
-      companies.push({ id: c.id, name: cut(c.name, 255), role });
+      companies.push({ id: c.id, name: truncate(c.name, 255), role });
     }
   }
 
   return {
-    title: typeof info.title === 'string' && info.title !== '' ? cut(info.title, 255) : null,
+    title: typeof info.title === 'string' && info.title !== '' ? truncate(info.title, 255) : null,
     type: typeof info.type === 'string' && [...info.type].length <= 20 ? info.type : null,
     releaseDate: isDate(info.releaseDate) ? info.releaseDate : null,
     banner: pickAsset(info.assets),
@@ -308,8 +304,7 @@ function readInfo(info: any): GameInfo {
 
 // 태그 이름으로 tag 표의 태그 ID를 찾고, 없으면 새로 넣는다.
 // 대소문자와 악센트는 DB의 비교 규칙대로 가리지 않는다. "Indie"와 "indie"는 같은 태그다.
-// SQL의 ?는 값이 들어갈 빈자리다. 값을 글자로 이어 붙이지 않아서, 태그 이름에 따옴표가 있어도 쿼리가 망가지지 않는다.
-// conn.query는 [읽은 줄 목록, 칸 정보]를 돌려준다. [found]는 그중 읽은 줄 목록만 꺼내 담는다는 뜻이다
+// 태그 이름은 ?로 넣어서, 이름에 따옴표가 있어도 쿼리가 망가지지 않는다
 async function tagIdOf(conn: PoolConnection, name: string): Promise<number> {
   const [found] = await conn.query<RowDataPacket[]>('SELECT tag_id FROM tag WHERE tag_name = ?', [name]);
   if (found.length > 0) return found[0].tag_id;
@@ -323,7 +318,6 @@ async function tagIdOf(conn: PoolConnection, name: string): Promise<number> {
 }
 
 // 받은 게임 정보를 DB에 저장한다. 아래 일을 한 트랜잭션 안에서 한다.
-// 트랜잭션은 여러 DB 작업을 "전부 성공, 아니면 전부 취소"로 묶는 것이다.
 // 1. game 표에 없던 게임이면 먼저 넣는다
 // 2. ITAD 게임 ID를 붙이거나 바꾼다
 // 3. 이름, 종류, 출시일, 배너, 평가를 고친다
@@ -349,7 +343,7 @@ async function saveInfo(
       );
     }
     if (linkFrom !== undefined) {
-      // 불러오기(enter.ts)와 같은 규칙이다. 다른 게임이 이미 쓰는 ID면 IGNORE가 이 줄을 건너뛰어 ID가 그대로 남는다.
+      // 불러오기(steamSync.ts)와 같은 규칙이다. 다른 게임이 이미 쓰는 ID면 IGNORE가 이 줄을 건너뛰어 ID가 그대로 남는다.
       // itad_game_id <=> ? 조건: 우리가 확인했던 값 그대로일 때만 바꾼다.
       // <=>는 비어 있는 값(NULL)끼리도 같다고 보는 비교다. 보통의 =는 NULL끼리 같다고 보지 않는다
       await conn.query('UPDATE IGNORE game SET itad_game_id = ? WHERE steam_app_id = ? AND itad_game_id <=> ?', [
@@ -408,7 +402,7 @@ async function saveInfo(
     await conn.rollback();
     throw e;
   } finally {
-    conn.release(); // finally 안은 성공하든 실패하든 마지막에 한다. 빌린 연결을 돌려준다
+    conn.release(); // 성공하든 실패하든 빌린 연결을 돌려준다
   }
 }
 
@@ -453,7 +447,8 @@ export function fetchGameInfo(appId: number): Promise<InfoResult> {
 // - 7일이 지나 다시 받을 때 ID를 다시 확인했더니 다른 게임과 겹쳤다
 // - ID가 비어 있던 게임의 Lookup 결과가 다른 게임과 겹쳤다
 // - 저장 직전에 ID를 붙이지 못했다. 확인한 뒤 그사이 다른 게임이 그 ID를 가져갔다
-// 어떻게 처리할지는 실제 데이터를 보고 정하기로 했다. 지금은 ID를 붙이지 않고 기록만 남긴다
+// 겹친 ID는 붙이지 않고 서버 창에 기록만 남긴다. 두 게임 중 어느 쪽에 붙이는 것이 맞는지는
+// ITAD의 답만으로 알 수 없어서, 기록을 보고 사람이 정한다
 function warnTaken(appId: number, ours: string | null, given: string, owner: number): void {
   console.warn(`ITAD 번호 겹침: 게임 ${appId}(우리 번호 ${ours ?? '없음'})에 ITAD가 ${given}를 줌, ${given}는 게임 ${owner}가 씀`);
 }

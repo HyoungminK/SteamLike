@@ -18,14 +18,11 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
 import {
-  DEAL_COLUMNS, MIN_REVIEWS, MIN_SCORE, ON_SALE, likeContains, ownedAmong, ownedFlag, parsePage, parsePriceParam,
+  DEAL_COLUMNS, MIN_REVIEWS, MIN_SCORE, ON_SALE, likeContains, ownedAmong, ownedFlag, parseLimitOffset, parsePriceParam,
   parseRateParam, parseSearch, parseUserId, tagsByApp, toGameItem,
 } from './shapes';
 
-/**
- * 할인 목록 주소를 맡는 묶음이다.
- * Router는 주소별 담당을 모아 두는 묶음이다. index.ts가 이 묶음을 서버에 붙인다.
- */
+/** 할인 목록 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다. */
 export const dealsRouter = Router();
 
 // 정렬 이름마다 DB에 줄 정렬 순서다. 값이 같은 할인끼리는 명세서대로 다음 기준으로 가르고,
@@ -43,34 +40,28 @@ const ORDER_BY = {
 type Sort = keyof typeof ORDER_BY;
 
 // 보낸 sort 값이 위 네 가지 중 하나인지 확인한다.
-// (v) => ...는 v를 받아 =>의 오른쪽 값을 돌려주는 짧은 함수다.
 // v is Sort는 true를 돌려주면 그 뒤로 v를 정렬 이름으로 믿고 써도 된다는 표시다
 const isSort = (v: unknown): v is Sort => typeof v === 'string' && Object.hasOwn(ORDER_BY, v);
 
-// req는 화면이 보낸 요청, res는 돌려줄 응답이다.
-// async와 await: DB 응답처럼 시간이 걸리는 일을 기다렸다가 다음 줄로 넘어가게 한다
+// req는 화면이 보낸 요청, res는 돌려줄 응답이다
 dealsRouter.get('/deals', async (req, res) => {
   const q = req.query as Record<string, unknown>; // 쿼리는 주소 뒤의 ?sort=price&limit=20 같은 부분이다
 
   // ---- 쿼리 읽기
-  // 정렬이다. 보내지 않으면 할인율 순이다. ?sort= 처럼 빈 값을 보내면 잘못된 값으로 본다.
-  // 400은 요청이 잘못됐다는 HTTP 상태 코드다. throw로 던지면 errors.ts가 오류 응답을 만든다
+  // 정렬이다. 보내지 않으면 할인율 순이다. ?sort= 처럼 빈 값을 보내면 잘못된 값으로 보고 400으로 답한다
   const sort = q.sort === undefined ? 'discount' : q.sort;
   if (!isSort(sort)) {
     throw new ApiError(400, 'BAD_SORT', 'sort는 discount, price, ending, rating 중 하나여야 합니다.');
   }
 
-  // 한 쪽에 몇 개를 줄지(limit)와 앞에서 몇 개를 건너뛸지(offset)다. 규칙은 shapes.ts의 parsePage에 있다.
-  // { limit, offset } = ...는 돌려받은 묶음의 두 칸을 같은 이름의 변수 두 개에 나눠 담는다는 뜻이다
-  const { limit, offset } = parsePage(q);
+  // 한 쪽에 몇 개를 줄지(limit)와 앞에서 몇 개를 건너뛸지(offset)다. 규칙은 shapes.ts의 parseLimitOffset에 있다
+  const { limit, offset } = parseLimitOffset(q);
 
   // 보유 표시를 붙일 사용자다. 보내지 않아도 된다. 숫자가 아니면 excludeOwnedBy와 같은 400 BAD_USER_ID로 답한다
   const userId = q.userId === undefined ? null : parseUserId(q.userId);
 
   // 아래 조건들을 모아 WHERE 절을 만든다.
-  // where에는 조건 글을, params에는 그 조건의 ? 자리에 들어갈 값을 같은 순서로 쌓는다.
-  // SQL의 ?는 값이 들어갈 빈자리다. 값을 글자로 이어 붙이지 않아야,
-  // 검색어에 따옴표 같은 글자가 섞여도 쿼리가 망가지거나 다른 뜻으로 바뀌지 않는다.
+  // where에는 조건 글을, params에는 그 조건의 ? 자리에 들어갈 값을 같은 순서로 쌓는다. 검색어도 ?로만 넣는다.
   // 첫 조건은 "할인 중"의 기준(shapes.ts의 ON_SALE)이다. ? 자리가 없어서 params에 넣을 값도 없다
   const where: string[] = [ON_SALE];
   const params: unknown[] = [];
@@ -86,7 +77,7 @@ dealsRouter.get('/deals', async (req, res) => {
 
   if (q.tag !== undefined) {
     // 태그 필터다. 명세서에 이 값의 오류 코드가 없어서, 없는 태그를 보내면 오류 대신 빈 목록이 된다.
-    // EXISTS는 괄호 안 쿼리에 맞는 줄이 하나라도 있으면 참이다. 이 게임에 그 태그가 붙어 있는지 본다
+    // 이 게임에 그 태그가 붙어 있는지 EXISTS로 본다
     where.push(`EXISTS (SELECT 1 FROM game_tag gt JOIN tag t ON t.tag_id = gt.tag_id
                          WHERE gt.steam_app_id = g.steam_app_id AND t.tag_name = ?)`);
     params.push(String(q.tag));
@@ -129,8 +120,7 @@ dealsRouter.get('/deals', async (req, res) => {
   // 할인 표(d)에 게임 표(g)를 ITAD 게임 ID로 잇는다. 할인 중인지는 위 WHERE의 ON_SALE로 정한다.
   // 전체 개수(total)와 이번 쪽이 같은 from을 쓰므로, 끝난 할인은 목록에도 개수에도 들어가지 않는다.
   // 기본은 JOIN이라 game 표에 있는 게임만 남는다. 검증된 게임인지도 game 표의 평가로 거른다.
-  // LEFT JOIN은 짝이 없어도 왼쪽 표의 줄을 남기는 연결 방식이다.
-  // 그래서 all=true면 game 표에 없는 DLC나 묶음 상품도 할인 정보만으로 나온다
+  // all=true면 LEFT JOIN이라, game 표에 없는 DLC나 묶음 상품도 할인 정보만으로 나온다
   const from = `FROM discounted_game d
                 ${all ? 'LEFT JOIN' : 'JOIN'} game g ON g.itad_game_id = d.itad_game_id
                WHERE ${where.join(' AND ')}`;
@@ -159,7 +149,7 @@ dealsRouter.get('/deals', async (req, res) => {
   const [tags, owned] = await Promise.all([tagsByApp(appIds), ownedAmong(userId, appIds)]);
 
   // ---- 명세서 ⑤ 할인 게임 목록의 응답 모양으로 옮기기. 게임 항목 모양은 shapes.ts의 toGameItem이 정한다.
-  // ...toGameItem(r, tags)는 toGameItem이 만든 칸을 그대로 펼쳐 넣는다는 뜻이다. 그 뒤에 owned를 더한다
+  // toGameItem이 만든 칸을 그대로 펼쳐 넣고, 그 뒤에 owned를 더한다
   res.json({
     total: countRows[0].total,
     limit,

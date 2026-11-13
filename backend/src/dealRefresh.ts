@@ -15,10 +15,9 @@
  */
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
-import { cut, getDealsPage, hasItadKey, pickAsset } from './itad';
+import { ITAD_ID, STEAM_SHOP_ID, getDealsPage, hasItadKey, pickAsset, truncate } from './itad';
 import { COUNTRY } from './shapes';
 
-const STEAM_SHOP_ID = 61; // ITAD가 Steam 상점에 붙인 상점 ID다. Steam 할인만 남길 때 쓴다
 // 안전장치다. 300쪽(한 쪽 200개, 모두 6만 개)을 넘으면 끝까지 못 받은 것으로 보고 멈춘다.
 // ITAD가 잘못해서 "다음 쪽 있음"을 끝없이 주면 갱신이 영원히 끝나지 않기 때문이다.
 // 이때는 이번에 안 온 할인을 지우지 않는다
@@ -26,14 +25,10 @@ const MAX_PAGES = 300;
 const DEFAULT_MINUTES = 60; // DEAL_REFRESH_MINUTES를 비워 두면 60분마다 돈다
 // 주기의 최댓값이다. 자바스크립트의 setInterval은 약 24.8일보다 긴 간격을 받지 못해서 그 안으로 줄인다
 const MAX_MINUTES = 35791;
-// ITAD 게임 ID의 모양이다. 36자 고유값(UUID)이고 DB 칸도 36자다.
-// 정규식은 글자의 모양을 검사하는 식이다. 대소문자는 가리지 않는다
-const ITAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 let running = false; // 지금 갱신이 도는 중인지다. 한 번에 한 차례만 돌게 한다
 
-// 갱신 주기(분)를 환경 변수(process.env)의 DEAL_REFRESH_MINUTES에서 읽는다.
-// 환경 변수는 .env 파일처럼 코드 밖에서 정하는 설정 값이다.
+// 갱신 주기(분)를 환경 변수 DEAL_REFRESH_MINUTES에서 읽는다.
 // - 비어 있으면 60분이다
 // - 0 이상의 정수가 아니면 서버 창에 경고를 남기고 60분으로 한다
 // - 0이면 끈다. 끄는 일은 startDealRefresh가 한다
@@ -59,7 +54,7 @@ type DealRow = {
 // - 통화가 KRW처럼 대문자 세 글자여야 한다
 // - 할인율이 0에서 100 사이의 정수여야 한다
 // - 할인 페이지 주소가 500자 이하여야 한다
-// - ITAD 게임 ID가 36자 모양이고 이름이 있어야 한다. 없으면 DB에 넣을 수 없다
+// - ITAD 게임 ID가 36자 모양(itad.ts의 ITAD_ID)이고 이름이 있어야 한다. 없으면 DB에 넣을 수 없다
 // 이상한 할인 하나 때문에 그 쪽 전체의 저장이 실패하지 않게, 넣기 전에 미리 걸러 낸다
 function toRow(d: any): DealRow | null {
   const p = d?.deal?.price;
@@ -75,7 +70,7 @@ function toRow(d: any): DealRow | null {
   // 역대 최저가가 음수 같은 이상한 값이거나, 종료 시각을 날짜로 바꾸지 못하면 모르는 값(null)으로 둔다
   return {
     itadId: d.id.toLowerCase(),
-    title: cut(d.title, 255),
+    title: truncate(d.title, 255),
     type: typeof d.type === 'string' && [...d.type].length <= 20 ? d.type : null,
     regular: reg.amount,
     sale: p.amount,
@@ -98,7 +93,6 @@ function changed(old: RowDataPacket, r: DealRow): boolean {
 }
 
 // 할인 한 쪽(최대 200개)을 한 트랜잭션으로 덮어쓴다.
-// 트랜잭션은 여러 DB 작업을 "전부 성공, 아니면 전부 취소"로 묶는 것이다.
 // 받은 시각(fetched_at)은 모두 이번 갱신의 시작 시각으로 적는다. 나중에 이번에 안 온 할인을 이 시각으로 가려낸다.
 // 새로 생긴 할인 수와 값이 바뀐 할인 수를 돌려준다
 async function writePage(rows: DealRow[], startedAt: string): Promise<{ fresh: number; changed: number }> {
@@ -109,7 +103,7 @@ async function writePage(rows: DealRow[], startedAt: string): Promise<{ fresh: n
     // 덮어쓰기 전에 있던 값을 읽어 "새로"와 "고침"을 센다.
     // FOR UPDATE는 이 줄들을 트랜잭션이 끝날 때까지 다른 작업이 바꾸지 못하게 잠근다.
     // 센 숫자와 실제로 덮어쓴 결과가 어긋나지 않게 하려는 것이다.
-    // SQL의 ?는 값이 들어갈 빈자리다. IN (?)에는 이번 쪽의 ITAD 게임 ID 목록이 통째로 들어간다
+    // IN (?)에는 이번 쪽의 ITAD 게임 ID 목록이 통째로 들어간다
     const [old] = await conn.query<RowDataPacket[]>(
       `SELECT itad_game_id, title, type, regular_price, sale_price, discount_rate, store_low_price, currency,
               expires_at, image_url, deal_url
@@ -159,7 +153,6 @@ type Count = { written: number; fresh: number; changed: number; skipped: number 
 // - ITAD가 답하지 않거나 오류를 줬다
 // - 쪽을 저장하다 DB 오류가 났다
 // - 다음 쪽이 있다면서 다음 위치를 주지 않았다
-// async와 await: ITAD나 DB 응답처럼 시간이 걸리는 일을 기다렸다가 다음 줄로 넘어가게 한다
 async function fetchAll(startedAt: string, count: Count): Promise<string | null> {
   const seen = new Set<string>(); // 이미 받은 ITAD 게임 ID다. Set은 같은 값을 한 번만 담는 상자다
   let offset = 0; // 다음에 물을 위치, 곧 앞에서 몇 개를 건너뛸지다
@@ -182,8 +175,7 @@ async function fetchAll(startedAt: string, count: Count): Promise<string | null>
       seen.add(row.itadId);
       rows.push(row);
     }
-    // try와 catch: try 안에서 오류가 나면 멈추지 않고 catch로 넘어간다.
-    // 이 쪽의 저장은 트랜잭션이라 통째로 취소되고, 갱신은 여기서 멈춘다
+    // 저장 중 오류가 나면 이 쪽의 저장은 트랜잭션이라 통째로 취소되고, 갱신은 여기서 멈춘다
     try {
       const r = await writePage(rows, startedAt);
       count.written += rows.length;
