@@ -18,7 +18,7 @@
  * 8. refresh.ts: docs/api.md ①-1 새로고침을 맡는다. 불러오기를 5분 규칙 없이 부른다.
  * 9. users.ts: docs/api.md ② 내 정보를 맡는다. 다른 API가 함께 쓰는 사용자 확인(없으면 404)과 사용자 요약도 여기 있다.
  * 10. recommendations.ts: docs/api.md ③ 맞춤 추천을 맡는다.
- * 11. recommendSql.ts: 추천 점수를 계산하는 SQL(db/03_recommend.sql)을 실행한다. ③ 맞춤 추천과 ⑥ 게임 상세가 함께 쓴다.
+ * 11. recommendSql.ts: 추천 점수를 계산하는 SQL(db/03_recommend.sql)을 실행한다. ③ 맞춤 추천, ⑥ 게임 상세, ⑨ 내 게임이 함께 쓴다.
  * 12. wishlist.ts: docs/api.md ④ 위시리스트를 맡는다.
  * 13. deals.ts: docs/api.md ⑤ 할인 게임 목록을 맡는다.
  * 14. games.ts: docs/api.md ⑥ 게임 상세를 맡는다.
@@ -29,6 +29,7 @@
  * 19. throttle.ts: Steam과 ITAD에 요청을 너무 빨리 보내지 않게 간격을 지킨다.
  * 20. ask.ts: docs/api.md ⑦ 질문하기를 맡는다. llm 폴더의 NL2SQL 모듈에 질문을 넘기고 결과를 표로 바꾼다.
  * 21. library.ts: docs/api.md ⑨ 내 게임을 맡는다. 내 게임 탭과 맞춤 추천 화면의 "내 취향" 사이드바가 쓴다.
+ * 22. matchPoints.ts: ⑨ 내 게임의 매칭 점수를 ⑥ 게임 상세와 같은 계산으로 구하고 사용자마다 기억해 둔다.
  *
  * 처음 배우는 사람을 위한 기초 설명(=>, async와 await, Map, SQL의 ? 같은 것)은 이 순서에서 처음 나오는 파일에
  * 자세히 적고, 뒤 파일에서는 한 줄로 줄였다.

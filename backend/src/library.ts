@@ -5,15 +5,16 @@
  * 하는 일
  * 1. GET /users/{userId}/library 요청의 정렬 기준(sort)과 쪽(page)을 검사한다.
  * 2. 그 사용자의 보유 게임을 정한 순서로 한 쪽(20개)만큼 읽는다. 마지막 쪽을 넘으면 1쪽부터 다시 준다.
- * 3. 플레이 기록으로 내 취향 태그 1~5위를 계산한다. 맞춤 추천(db/03_recommend.sql)의 취향 계산과 같은 규칙이다.
- * 4. 명세서의 응답 모양으로 옮겨 돌려준다.
- *
- * 매칭 포인트(matchPoint)는 아직 계산하지 않고 늘 null로 준다. 그래서 "매칭 높은 순" 정렬도 아직 막아 둔다.
+ * 3. 게임마다 매칭 점수(matchPoint)를 붙인다. ⑥ 게임 상세와 같은 계산이고, matchPoints.ts가 구해서 기억해 둔다.
+ *    매칭 높은 순(MATCH)은 모든 보유 게임의 점수를 구한 뒤 줄 세우고, 다른 정렬은 이번 쪽의 게임만 구한다.
+ * 4. 플레이 기록으로 내 취향 태그 1~5위를 계산한다. 맞춤 추천(db/03_recommend.sql)의 취향 계산과 같은 규칙이다.
+ * 5. 명세서의 응답 모양으로 옮겨 돌려준다.
  */
 import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
+import { matchPointsOf } from './matchPoints';
 import { parsePageNumber, parseUserId } from './shapes';
 import { requireUser } from './users';
 
@@ -28,11 +29,21 @@ const PAGE_SIZE = 20;
 // - PLAYTIME: 지금까지 플레이한 시간이 많은 순이다
 // - RECENT: 마지막으로 플레이한 시각이 최근인 순이다. 한 번도 안 했거나 Steam이 알려 주지 않아
 //   시각을 모르는 게임(NULL)은 맨 뒤로 보낸다. IS NULL ASC는 "비어 있지 않은 것 먼저"라는 뜻이다
+// - MATCH: 매칭 점수가 높은 순이다. 점수는 DB 칸이 아니라서 DB에서는 PLAYTIME과 같은 순서로 모두 읽고,
+//   아래 sortByMatch가 점수 순으로 다시 줄 세운다. 그래서 점수가 같으면 많이 한 순, 그다음 앱 번호 순이다
 const ORDER_BY = {
   PLAYTIME: 'o.playtime_minutes DESC, o.steam_app_id ASC',
   RECENT: 'o.last_played_at IS NULL ASC, o.last_played_at DESC, o.steam_app_id ASC',
+  MATCH: 'o.playtime_minutes DESC, o.steam_app_id ASC',
 } as const;
 type Sort = keyof typeof ORDER_BY;
+
+// 매칭 점수가 높은 순으로 다시 줄 세운다. 점수는 0~100이라, 점수가 없는(null) 게임은 -1로 보아 맨 뒤로 보낸다.
+// 자바스크립트의 sort는 값이 같은 것끼리 원래 순서를 지키므로, 점수가 같으면 DB에서 읽은 순서가 그대로 남는다
+function sortByMatch(rows: RowDataPacket[], points: Map<number, number | null>): RowDataPacket[] {
+  const score = (r: RowDataPacket) => points.get(r.steam_app_id) ?? -1;
+  return [...rows].sort((a, b) => score(b) - score(a));
+}
 
 /**
  * 내 취향 태그 1~5위를 계산하는 SQL이다. ?에는 사용자 번호가 들어간다.
@@ -93,13 +104,9 @@ libraryRouter.get('/users/:userId/library', async (req, res) => {
   const userId = parseUserId(req.params.userId);
 
   // 정렬 기준이다. 보내지 않으면 PLAYTIME(많이 한 순)이다.
-  // 잘못된 값은 400이다. message는 화면 알림에 그대로 뜨므로 사람이 읽는 문장으로 쓴다
-  const sort = req.query.sort === undefined ? 'PLAYTIME' : req.query.sort;
-  if (sort === 'MATCH') {
-    // 매칭 높은 순은 매칭 포인트를 계산한 뒤에 연다. 화면에는 이미 버튼이 있어서 눌리면 이 안내가 뜬다
-    throw new ApiError(400, 'SORT_NOT_READY', '매칭 높은 순은 아직 준비 중이에요. 많이 한 순이나 최근 순으로 볼 수 있어요.');
-  }
+  // 잘못된 값은 400이다. message는 화면 알림에 그대로 뜨므로 사람이 읽는 문장으로 쓴다.
   // Object.hasOwn(ORDER_BY, sort)는 sort가 위에 적은 정렬 이름 중 하나인지 본다. 대문자까지 같아야 한다
+  const sort = req.query.sort === undefined ? 'PLAYTIME' : req.query.sort;
   if (typeof sort !== 'string' || !Object.hasOwn(ORDER_BY, sort)) {
     throw new ApiError(400, 'BAD_SORT', 'sort는 PLAYTIME, RECENT, MATCH 중 하나여야 합니다.');
   }
@@ -119,15 +126,25 @@ libraryRouter.get('/users/:userId/library', async (req, res) => {
 
   // 보유 게임 표(o)에 게임 표(g)를 이어 이름과 배너를 붙인다. 보유 게임은 늘 game 표에 있다(외래키).
   // 정렬 순서는 위 ORDER_BY에서 고른 것이고, 사용자가 보낸 글자가 아니라 코드에 정해 둔 글자라 쿼리에 바로 넣어도 된다
-  const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT o.steam_app_id, g.title, g.banner_url, o.playtime_minutes, o.playtime_2weeks_minutes, o.last_played_at
+  const select = `SELECT o.steam_app_id, g.title, g.banner_url, o.playtime_minutes, o.playtime_2weeks_minutes, o.last_played_at
        FROM owned_game o
        JOIN game g ON g.steam_app_id = o.steam_app_id
       WHERE o.user_id = ?
-      ORDER BY ${ORDER_BY[sort as Sort]}
-      LIMIT ? OFFSET ?`,
-    [userId, PAGE_SIZE, (shownPage - 1) * PAGE_SIZE],
-  );
+      ORDER BY ${ORDER_BY[sort as Sort]}`;
+  const offset = (shownPage - 1) * PAGE_SIZE;
+  let rows: RowDataPacket[];
+  let points: Map<number, number | null>; // Steam 앱 번호마다 매칭 점수다. 모르면 null이다
+  if (sort === 'MATCH') {
+    // 매칭 높은 순은 모든 보유 게임의 점수가 있어야 줄 세울 수 있다. 모두 읽고 점수를 구한 뒤 줄 세워 이번 쪽만 자른다.
+    // 처음에는 보유 게임 수만큼 추천 SQL을 실행해서 느리고, 그 뒤로는 기억해 둔 점수를 쓴다(matchPoints.ts)
+    const [all] = await db.query<RowDataPacket[]>(select, [userId]);
+    points = await matchPointsOf(userId, all.map((r) => r.steam_app_id as number));
+    rows = sortByMatch(all, points).slice(offset, offset + PAGE_SIZE);
+  } else {
+    [rows] = await db.query<RowDataPacket[]>(`${select}\n      LIMIT ? OFFSET ?`, [userId, PAGE_SIZE, offset]);
+    // 다른 정렬은 이번 쪽의 게임 점수만 구한다
+    points = await matchPointsOf(userId, rows.map((r) => r.steam_app_id as number));
+  }
   const tasteTags = await tasteTagsOf(userId);
 
   res.json({
@@ -145,7 +162,8 @@ libraryRouter.get('/users/:userId/library', async (req, res) => {
       playtime2Weeks: r.playtime_2weeks_minutes as number, // 최근 2주 동안의 플레이 시간(분)이다
       // 마지막으로 플레이한 시각이다. 한 번도 안 했거나 모르면 null이다
       lastPlayedAt: r.last_played_at as Date | null,
-      matchPoint: null, // 매칭 포인트는 아직 계산하지 않는다. 나중에 채운다
+      // 매칭 점수(0~100)다. ⑥ 게임 상세의 match.matchPoint와 같다. 취향을 아직 모르면 null이다
+      matchPoint: points.get(r.steam_app_id) ?? null,
     })),
   });
 });

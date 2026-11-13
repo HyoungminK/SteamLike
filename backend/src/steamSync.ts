@@ -15,6 +15,7 @@
 import { db } from './db';
 import { wakeInfoQueue } from './infoQueue';
 import { lookupItadIds } from './itad';
+import { forgetMatchPoints } from './matchPoints';
 import { appsInGame } from './shapes';
 import { getOwnedGames, getPlayerSummary, getStoreItems, getWishlist, type OwnedGame } from './steam';
 
@@ -76,6 +77,8 @@ async function loadFromSteam(userId: number, steamId: string, profileSaved: bool
   // 그 안에서 느린 Steam 응답을 기다리면 DB가 오래 붙잡힌다. 그래서 밖에서 먼저 받는다
   const newGames = await prepareNewGames(owned, wishlist);
   await replaceLibrary(userId, owned, wishlist, newGames); // 명세서 4단계와 5단계: DB에 저장한다
+  // 보유 게임과 플레이 시간이 바뀌었으니 이 사용자의 취향도 달라진다. ⑨ 내 게임이 기억해 둔 매칭 점수를 지운다
+  forgetMatchPoints(userId);
   // 새로 넣은 게임의 태그와 회사는 게임 정보 대기열이 채운다. 지금 바로 시작하라고 깨운다.
   // 그 일이 끝나기를 기다리지 않고 바로 답한다. 게임이 많으면 태그 채우기에 몇 분이 걸리기 때문이다.
   // 새 게임이 없을 때 깨워도 대기열은 고를 게임이 없으면 바로 끝난다

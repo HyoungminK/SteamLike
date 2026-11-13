@@ -6,9 +6,10 @@
  * 1. db/03_recommend.sql 파일을 요청마다 읽어 계산 부분만 떼어 낸다.
  * 2. 사용자, 정렬 기준, 쪽, 할인 조건 같은 입력 값을 SQL 변수(@로 시작하는 이름) 13개에 넣고 실행한다.
  * 3. 이번에 쓰려는 변수가 SQL에 있는지, 결과에 필요한 칸이 모두 있는지 확인한다. 없으면 500 오류로 알린다.
- * 4. 추천 이유를 화면에 보낼 모양으로 바꾼다.
+ * 4. 게임 하나의 매칭 결과(runMatchQuery)를 준다. ⑥ 게임 상세와 ⑨ 내 게임이 같은 함수를 쓴다.
+ * 5. 추천 이유를 화면에 보낼 모양으로 바꾼다.
  *
- * docs/api.md ③ 맞춤 추천과 ⑥ 게임 상세가 함께 쓴다.
+ * docs/api.md ③ 맞춤 추천, ⑥ 게임 상세, ⑨ 내 게임이 함께 쓴다.
  */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -138,6 +139,19 @@ export async function runRecommendQuery({ userId, priority, app, page, filter = 
   } finally {
     conn.release();
   }
+}
+
+/**
+ * 게임 하나의 매칭 결과 줄을 돌려준다. 추천 SQL을 이 게임 하나만으로(@app) 실행한다.
+ * ⑥ 게임 상세의 match와 ⑨ 내 게임의 matchPoint가 이 함수 하나를 함께 써서, 같은 게임이면 같은 점수가 나온다.
+ * 이미 가진 게임이나 검증된 게임이 아닌 게임도 점수를 준다. SQL이 @app을 받으면 후보 조건과 최소 매칭을 거치지 않기 때문이다.
+ * 할인 조건은 넘기지 않는다. 그래서 맞춤 추천에서 "할인하는 게임만 보기"를 켰는지와 상관없이 같은 점수가 나온다.
+ * 취향 태그가 0개, 곧 아직 취향을 알 수 없는 사용자면 null이다. 게임 정보가 덜 채워졌거나 플레이 기록이 없을 때다.
+ * 사용자가 있는지는 부르는 쪽이 먼저 본다.
+ */
+export async function runMatchQuery(userId: number, appId: number): Promise<RowDataPacket | null> {
+  const [r] = await runRecommendQuery({ userId, priority: 'MATCH', app: appId, page: 1 });
+  return r === undefined || r.taste_tags === 0 ? null : r;
 }
 
 /**

@@ -14,6 +14,7 @@
 import 'dotenv/config';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
+import { forgetAllMatchPoints } from './matchPoints';
 import { COUNTRY, MAX_UINT } from './shapes';
 import { spacer } from './throttle';
 
@@ -396,6 +397,9 @@ async function saveInfo(
     }
 
     await conn.commit(); // 여기까지 모두 성공했으면 한꺼번에 확정한다
+    // 태그나 회사가 바뀌었다. 태그 희소도는 모든 게임의 태그로 계산하므로, 이 게임을 갖지 않은 사람의 매칭 점수도
+    // 달라질 수 있다. ⑨ 내 게임이 기억해 둔 매칭 점수를 모두 지운다
+    forgetAllMatchPoints();
     return true;
   } catch (e) {
     // 중간에 오류가 나면 모두 되돌리고 오류를 위로 올린다

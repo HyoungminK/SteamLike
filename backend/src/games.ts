@@ -12,7 +12,7 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
 import { fetchGameInfo, hasItadKey, INFO_DAYS } from './itad';
-import { runRecommendQuery, toReasons } from './recommendSql';
+import { runMatchQuery, toReasons } from './recommendSql';
 import {
   DEAL_COLUMNS, MAX_UINT, ON_SALE, isVerified, parseId, parseUserId, storeUrlOf, toDeal, toReview,
 } from './shapes';
@@ -43,17 +43,15 @@ async function readGame(appId: number): Promise<RowDataPacket | null> {
   return rows.length > 0 ? rows[0] : null;
 }
 
-// 이 사용자에게 이 게임의 매칭 포인트를 계산한다. 추천 SQL을 이 게임 하나만으로(@app) 실행한다.
-// ③ 맞춤 추천의 항목과 이름도 계산 규칙도 같다.
-// 다만 이미 가진 게임이나 검증된 게임이 아닌 게임도 점수를 준다.
-// 할인 조건은 넘기지 않는다. 그래서 맞춤 추천에서 "할인하는 게임만 보기"를 켰는지와 상관없이 같은 점수가 나온다.
+// 이 사용자에게 이 게임의 매칭 포인트를 계산한다. ③ 맞춤 추천의 항목과 이름도 계산 규칙도 같다.
+// 계산은 recommendSql.ts의 runMatchQuery가 한다. ⑨ 내 게임의 matchPoint도 같은 함수를 쓴다.
 // 다음 경우에는 null이다.
 // - 없는 사용자다
 // - 취향 태그가 0개, 곧 아직 취향을 알 수 없는 사용자다. 게임 정보가 덜 채워졌거나 플레이 기록이 없을 때다
 async function matchFor(userId: number, appId: number) {
   if (!(await userExists(userId))) return null;
-  const [r] = await runRecommendQuery({ userId, priority: 'MATCH', app: appId, page: 1 });
-  if (r === undefined || r.taste_tags === 0) return null;
+  const r = await runMatchQuery(userId, appId);
+  if (r === null) return null;
   return {
     recPoint: r.rec_point,
     matchPoint: r.match_point,

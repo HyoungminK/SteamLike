@@ -606,7 +606,7 @@ http://localhost:3000/deals?q=dominion&userId=1
 | `deal` | 공통 `deal`. 할인 중이 아니면 `null` |
 | `owned` | 이 사용자가 가진 게임이면 `true`. `userId`를 안 보냈으면 `null` |
 | `wishlisted` | 위시리스트에 있으면 `true`. `userId`를 안 보냈으면 `null` |
-| `match` | 이 사용자에게 이 게임의 매칭 포인트. ③ 맞춤 추천 항목과 같은 이름, 같은 규칙의 `recPoint`·`matchPoint`·`tagPoint`·`companyPoint`·`discountBonus`·`reasons`다. 가진 게임이나 검증 기준에 못 미치는 게임도 준다. `userId`를 안 보냈거나, 없는 사용자이거나, 취향을 아직 모르면(취향 태그가 0개) `null` |
+| `match` | 이 사용자에게 이 게임의 매칭 포인트. ③ 맞춤 추천 항목과 같은 이름, 같은 규칙의 `recPoint`·`matchPoint`·`tagPoint`·`companyPoint`·`discountBonus`·`reasons`다. 가진 게임이나 검증 기준에 못 미치는 게임도 준다. ⑨ 내 게임의 `matchPoint`와 같은 계산이다. `userId`를 안 보냈거나, 없는 사용자이거나, 취향을 아직 모르면(취향 태그가 0개) `null` |
 
 `match`는 ③과 같은 계산이라, ③에 나온 게임이면 그 항목의 점수·이유와 같다. ③과 달리 50점 미만이어도 준다.
 
@@ -888,7 +888,7 @@ http://localhost:3000/games?q=lantern&source=itad
 
 ## ⑨ 내 게임: `GET /users/{userId}/library`
 
-입장한 사용자의 보유 게임을 플레이 기록과 함께 한 쪽에 20개씩 준다. 내 취향 태그 1~5위(`tasteTags`)도 함께 준다. 내 게임 탭과, 맞춤 추천 화면 왼쪽의 "내 취향" 사이드바가 부른다. DB에 있는 것만 읽고 Steam에서 다시 불러오지는 않는다.
+입장한 사용자의 보유 게임을 플레이 기록, 매칭 점수와 함께 한 쪽에 20개씩 준다. 내 취향 태그 1~5위(`tasteTags`)도 함께 준다. 내 게임 탭과, 맞춤 추천 화면 왼쪽의 "내 취향" 사이드바가 부른다. DB에 있는 것만 읽고 Steam에서 다시 불러오지는 않는다.
 
 **보낼 것**
 
@@ -902,9 +902,9 @@ http://localhost:3000/games?q=lantern&source=itad
 | --- | --- | --- |
 | `PLAYTIME` (기본) | 많이 한 순 | 지금까지 플레이한 시간이 많은 순 |
 | `RECENT` | 최근 순 | 마지막으로 플레이한 시각이 최근인 순. 시각을 모르는 게임은 맨 뒤 |
-| `MATCH` | 매칭 높은 순 | 아직 준비 중. 400 `SORT_NOT_READY` |
+| `MATCH` | 매칭 높은 순 | 매칭 점수(`matchPoint`)가 높은 순. 같으면 많이 한 순. 점수가 없는(`null`) 게임은 맨 뒤 |
 
-값이 같은 게임끼리는 Steam 게임 번호(`appId`) 순이라, 같은 요청에는 늘 같은 순서가 나오고 쪽을 넘겨도 겹치거나 빠지지 않는다. 마지막 쪽을 넘는 `page`를 보내면 ③ 맞춤 추천처럼 1쪽부터 다시 센다(3쪽까지 있으면 4쪽은 1쪽).
+값이 같은 게임끼리는 Steam 게임 번호(`appId`) 순이라(`MATCH`는 많이 한 순 다음에 게임 번호 순), 같은 요청에는 늘 같은 순서가 나오고 쪽을 넘겨도 겹치거나 빠지지 않는다. 마지막 쪽을 넘는 `page`를 보내면 ③ 맞춤 추천처럼 1쪽부터 다시 센다(3쪽까지 있으면 4쪽은 1쪽).
 
 **받는 것** (200). 아래는 더미 DB 1번 사용자의 결과 17개 중 첫 번째만 적은 것이다.
 
@@ -917,7 +917,7 @@ http://localhost:3000/games?q=lantern&source=itad
   "count": 17,
   "tasteTags": ["Strategy", "Resource Management", "4X", "Turn-Based", "Survival"],
   "items": [
-    {"appId": 9000010, "title": "Iron Crown: Dominion", "bannerUrl": null, "playtimeForever": 8880, "playtime2Weeks": 0, "lastPlayedAt": "2026-10-18T03:01:25.000Z", "matchPoint": null}
+    {"appId": 9000010, "title": "Iron Crown: Dominion", "bannerUrl": null, "playtimeForever": 8880, "playtime2Weeks": 0, "lastPlayedAt": "2026-10-18T03:01:25.000Z", "matchPoint": 86}
   ]
 }
 ```
@@ -933,20 +933,20 @@ http://localhost:3000/games?q=lantern&source=itad
 | `playtimeForever` | 지금까지 플레이한 시간 (분). 화면은 60으로 나눠 시간으로 보여준다 |
 | `playtime2Weeks` | 최근 2주 동안의 플레이 시간 (분). 안 했으면 `0` |
 | `lastPlayedAt` | 마지막으로 플레이한 시각 (UTC). 한 번도 안 했거나 Steam이 알려 주지 않으면 `null` |
-| `matchPoint` | 매칭 포인트. 아직 계산하지 않아서 늘 `null` |
+| `matchPoint` | 매칭 포인트(0~100 정수). ⑥ 게임 상세의 `match.matchPoint`와 같은 계산이라 같은 게임이면 같은 값이다. 아직 취향을 알 수 없으면(취향 태그 0개) `null`. Steam 평점이 50% 미만인 게임도 추천 SQL이 계산하지 못해서 `null` |
 
 **서버가 하는 일** (백엔드용)
 
 1. `userId`, `sort`, `page`를 검사하고 사용자를 찾는다. 검사 순서는 `userId`, `sort`, `page`, 사용자가 있는지다.
-2. `owned_game`에 `game`을 이어 고른 순서로 20개를 읽는다. 마지막 쪽을 넘으면 1쪽을 읽는다.
-3. `tasteTags`는 `backend/src/library.ts`의 SQL로 계산한다. `db/03_recommend.sql`의 취향 계산(`mine`, `rarity`, `tag_rank`, `taste`)과 같은 규칙이라, 그쪽을 바꾸면 여기도 같이 바꾼다. 플레이 기록이 있는 게임만 쓴다(`playtime_minutes > 0`).
+2. `owned_game`에 `game`을 이어 고른 순서로 20개를 읽는다. 마지막 쪽을 넘으면 1쪽을 읽는다. `MATCH`는 보유 게임을 모두 읽어 매칭 점수 순으로 줄 세운 뒤 그 쪽의 20개를 자른다.
+3. `matchPoint`는 ⑥ 게임 상세와 같은 함수로 `db/03_recommend.sql`을 게임 하나씩(`@app`) 실행해 구한다. `MATCH`는 보유 게임 전체, 다른 순서는 그 쪽의 게임만 구한다. 넷씩 동시에 구하고(보유 게임 148개에 약 0.6초), 구한 점수는 사용자마다 서버 메모리에 기억해 다음 요청에 다시 쓴다. 기억은 그 사용자의 입장·새로고침 불러오기가 보유 게임을 바꾸면 그 사용자 것을, 게임 정보(태그·회사)를 새로 저장하면 모두 지우고, 10분이 지나도 다시 구한다.
+4. `tasteTags`는 `backend/src/library.ts`의 SQL로 계산한다. `db/03_recommend.sql`의 취향 계산(`mine`, `rarity`, `tag_rank`, `taste`)과 같은 규칙이라, 그쪽을 바꾸면 여기도 같이 바꾼다. 플레이 기록이 있는 게임만 쓴다(`playtime_minutes > 0`).
 
 **안 될 때**
 
 | 상태 | error | 언제 |
 | --- | --- | --- |
 | 400 | `BAD_USER_ID` | `userId`가 숫자가 아님 |
-| 400 | `SORT_NOT_READY` | `sort=MATCH`. message: "매칭 높은 순은 아직 준비 중이에요. 많이 한 순이나 최근 순으로 볼 수 있어요." |
 | 400 | `BAD_SORT` | `sort`가 세 가지 중 하나가 아님 (소문자, 빈 값, 두 번 보냄) |
 | 400 | `BAD_PAGE` | `page`가 1 이상의 정수가 아님 (0, 음수, 소수, 글자, 빈 값) |
 | 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 |
@@ -954,15 +954,16 @@ http://localhost:3000/games?q=lantern&source=itad
 **화면 팁**
 
 - 내 게임 탭의 "다른 게임 보기"는 `page`를 1씩 올려 다시 부른다. 마지막 쪽 다음에는 1쪽이 다시 온다. `total`이 20 이하면 버튼을 숨긴다.
-- "매칭 높은 순" 버튼은 `SORT_NOT_READY`의 message를 알림으로 보여주거나, 준비될 때까지 숨긴다.
+- "매칭 높은 순"(`MATCH`)은 처음 부를 때 보유 게임 수만큼 점수를 구해서 몇백 ms에서 몇 초 걸릴 수 있다(보유 게임 148개에 약 0.7초). 그동안 "불러오는 중" 표시를 한다. 같은 사용자의 다음 요청은 기억해 둔 점수를 써서 빠르다.
+- `matchPoint`가 `null`이면 점수 자리에 "-"를 보여준다.
 - `tasteTags`가 `[]`이면 아직 취향을 알 수 없다는 안내를 보여준다. 플레이 기록이 있어도 그 게임들의 태그 정보가 아직 DB에 없으면 `[]`일 수 있다.
 - Steam이 마지막 플레이 시각을 주지 않는 계정이 있다. 그러면 `lastPlayedAt`이 모두 `null`이라 `RECENT` 순서는 게임 번호 순과 같아진다.
 
-**직접 해보기**: 브라우저 주소창에 `http://localhost:3000/users/1/library?sort=RECENT`를 넣는다.
+**직접 해보기**: 브라우저 주소창에 `http://localhost:3000/users/1/library?sort=MATCH`를 넣는다.
 
 ## 오류 코드 전체
 
-오류 코드는 아래 33개가 전부다. 화면은 상태 코드보다 `error` 코드를 보고 판단한다.
+오류 코드는 아래 32개가 전부다. 화면은 상태 코드보다 `error` 코드를 보고 판단한다.
 
 | 상태 | error | 뜻 | 나오는 API | 화면에서 할 일 |
 | --- | --- | --- | --- | --- |
@@ -972,7 +973,6 @@ http://localhost:3000/games?q=lantern&source=itad
 | 400 | `BAD_PRIORITY` | 추천 정렬 기준이 정해진 값이 아님 | ③ | 화면 코드를 고친다 |
 | 400 | `BAD_PAGE` | 쪽 번호가 1 이상의 정수가 아님 | ③⑨ | 화면 코드를 고친다 |
 | 400 | `BAD_SORT` | 목록 순서가 정해진 값이 아님 | ⑤⑨ | 화면 코드를 고친다 |
-| 400 | `SORT_NOT_READY` | 아직 준비 중인 순서 (내 게임의 `MATCH`) | ⑨ | message를 알림으로 보여준다 |
 | 400 | `BAD_SEARCH` | 검색어가 없거나 비었거나 100자를 넘음 | ⑤⑧ | "검색어를 1~100자로 넣어 주세요" |
 | 400 | `BAD_SOURCE` | 검색의 `source`가 `itad`가 아님 | ⑧ | 화면 코드를 고친다 |
 | 400 | `BAD_MAX_PRICE` | `maxPrice`가 숫자가 아님 | ③⑤ | 가격 입력 칸을 확인한다 |
@@ -1055,7 +1055,7 @@ const res2 = await fetch(`${API_BASE}/enter`, {
 - [x] ①-1 새로고침 `/users/{userId}/refresh`: ①의 불러오기를 5분 규칙 없이 한다. 같은 사용자는 10초에 한 번, 진행 중인 불러오기는 함께 기다린다
 - [x] ⑥ `/games/{appId}`와 ④ `/users/{userId}/wishlist`
 - [x] ⑤ 할인 목록에 `userId` → 항목마다 `owned`. 한 쪽의 게임을 쿼리 한 번으로 본다
-- [x] ⑨ 내 게임 `/users/{userId}/library`: 보유 게임을 많이 한 순, 최근 순으로 20개씩(마지막 쪽 다음은 1쪽), 내 취향 태그 1~5위(`tasteTags`). `matchPoint`와 `sort=MATCH`는 아직(400 `SORT_NOT_READY`)
+- [x] ⑨ 내 게임 `/users/{userId}/library`: 보유 게임을 많이 한 순, 최근 순으로 20개씩(마지막 쪽 다음은 1쪽), 내 취향 태그 1~5위(`tasteTags`), 게임마다 `matchPoint`(⑥ 게임 상세와 같은 계산, 사용자마다 기억)와 매칭 높은 순(`sort=MATCH`)
 - [x] ⑧ 게임 검색 `/games?q=`: DB에서 찾고(기본은 종류가 game이거나 모르는 게임 전체, 리뷰 기준은 보지 않고 `verified`로 알림), 0개이거나 `source=itad`면 ITAD 제목 검색(게임만, Steam 앱 번호가 있는 것만, 최대 20개). DB에 쓰지 않는다. ITAD 결과는 검색어별로 10분 기억
 - [x] ③ 추천
 - [x] ⑦ 질문하기 `/ask`: `llm` 폴더의 `askQuestion`에 연결한다. AI가 만든 SQL은 nl2sql 계정 연결로만 실행하고, 서버에 AI 설정이 없으면 501. 결과의 줄은 칸 순서대로 값이 든 목록으로 바꾼다

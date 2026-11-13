@@ -1,0 +1,123 @@
+/**
+ * 화면에서 "내 게임" 탭을 열면 게임마다 매칭 점수가 붙는다. 그 점수를 이 파일이 구하고 사용자마다 기억해 둔다.
+ *
+ * 하는 일
+ * 1. 보유 게임의 매칭 점수를 ⑥ 게임 상세와 같은 함수(recommendSql.ts의 runMatchQuery)로 하나씩 구한다.
+ *    그래서 같은 게임이면 게임 상세의 match.matchPoint와 같은 점수가 나온다.
+ * 2. 한 번에 넷씩 동시에 구한다. 추천 SQL은 게임 하나에 십몇 ms가 걸려서, 하나씩 구하면 보유 게임이 많을 때 느리다.
+ * 3. 구한 점수를 사용자마다 기억해 두고 다음 요청에 다시 쓴다. 쪽을 넘기거나 정렬을 바꿀 때마다 다시 구하지 않게 하려는 것이다.
+ * 4. 점수가 달라질 수 있는 일이 생기면 기억을 지운다.
+ *    - 그 사용자의 보유 게임이나 플레이 시간이 바뀜: 입장과 새로고침의 불러오기(steamSync.ts)가 끝난 뒤. 그 사용자만 지운다
+ *    - 어느 게임이든 태그나 회사가 바뀜: 게임 정보 받기(itad.ts)가 저장한 뒤. 게임 정보 대기열과 ⑥ 게임 상세가 여기를 거친다.
+ *      태그 희소도는 모든 게임의 태그로 계산하므로 다른 사람의 점수도 달라질 수 있어서 모두 지운다
+ *    - 할인이 바뀌는 것(할인 갱신)은 지우지 않는다. 매칭 점수에는 할인 가산점이 들어가지 않기 때문이다
+ * 5. 서버 밖에서 DB를 바꾼 경우(데이터를 다시 넣는 등)에 대비해, 기억한 지 10분이 지나면 다시 구한다.
+ */
+import { runMatchQuery } from './recommendSql';
+
+// 한 번에 동시에 구하는 게임 수다. DB 연결 묶음은 연결이 10개라서, 다른 요청이 쓸 연결을 남겨 두려고 넷으로 둔다.
+// 실제 DB에서 보유 게임 148개를 하나씩 구하면 약 2초, 넷씩 구하면 약 0.6초였다
+const PARALLEL = 4;
+// 기억한 점수를 쓰는 시간이다. 10분(600,000밀리초)이다. 서버가 모르는 DB 변화가 이보다 오래 남지 않게 한다
+const REMEMBER_MS = 10 * 60_000;
+// 기억해 둘 사용자 수의 한도다. 넘으면 가장 오래 쓰지 않은 사용자부터 잊는다. 서버 메모리가 끝없이 커지지 않게 하려는 것이다
+const REMEMBER_MAX = 500;
+
+// 사용자 번호마다, Steam 앱 번호별 매칭 점수와 처음 기억한 시각이다. 점수를 알 수 없는 게임은 null로 기억한다.
+// Map은 넣은 순서를 기억해서, 맨 앞이 가장 오래 쓰지 않은 사용자다
+const remembered = new Map<number, { at: number; points: Map<number, number | null> }>();
+// 지운 횟수다. 모두 지우면 everyone이, 한 사람만 지우면 그 사람의 수가 1씩 는다.
+// 계산을 시작할 때 이 수를 적어 두었다가 끝날 때 달라졌으면, 계산하는 사이에 점수가 바뀌었을 수 있어서 기억하지 않는다
+let everyone = 0;
+const perUser = new Map<number, number>();
+const stampOf = (userId: number) => `${everyone}:${perUser.get(userId) ?? 0}`;
+// 사용자마다 지금 하고 있는 계산이다. 같은 사람의 계산은 하나씩 차례로 해서, 같은 게임을 두 번 구하지 않게 한다.
+// 예를 들어 화면이 같은 요청을 거의 동시에 두 번 보내면, 늦은 쪽은 앞 계산이 끝난 뒤 기억에서 꺼내 쓴다
+const running = new Map<number, Promise<unknown>>();
+
+/** 이 사용자의 기억한 점수를 지운다. 불러오기(steamSync.ts)가 보유 게임을 바꾼 뒤에 부른다. */
+export function forgetMatchPoints(userId: number): void {
+  remembered.delete(userId);
+  perUser.set(userId, (perUser.get(userId) ?? 0) + 1);
+}
+
+/** 모든 사용자의 기억한 점수를 지운다. 게임 정보 받기(itad.ts)가 태그와 회사를 저장한 뒤에 부른다. */
+export function forgetAllMatchPoints(): void {
+  remembered.clear();
+  perUser.clear();
+  everyone++;
+}
+
+/**
+ * 이 사용자의 게임들의 매칭 점수를 돌려준다. 결과는 Steam 앱 번호마다 점수를 담은 Map이고, 모르면 null이다.
+ * 기억해 둔 점수는 그대로 쓰고, 없는 게임만 새로 구한다.
+ * 사용자가 있는지는 부르는 쪽이 먼저 본다.
+ */
+export function matchPointsOf(userId: number, appIds: number[]): Promise<Map<number, number | null>> {
+  // 앞 계산이 실패했어도 이번 계산은 따로 한다. 그래서 앞 계산의 오류는 여기서 무시한다
+  const before = running.get(userId);
+  const job = (before ? before.catch(() => undefined) : Promise.resolve()).then(() => fill(userId, appIds));
+  running.set(userId, job);
+  // 끝나면 성공이든 실패든 진행 중 목록에서 뺀다. 그사이 뒤 계산이 들어왔으면 그것은 남긴다
+  return job.finally(() => {
+    if (running.get(userId) === job) running.delete(userId);
+  });
+}
+
+// 기억에서 꺼내고, 없는 게임은 넷씩 구해서 기억에 더한다
+async function fill(userId: number, appIds: number[]): Promise<Map<number, number | null>> {
+  const now = Date.now();
+  let saved = remembered.get(userId);
+  if (saved && now - saved.at >= REMEMBER_MS) saved = undefined; // 10분이 지난 기억은 쓰지 않는다
+  const known = saved?.points ?? new Map<number, number | null>();
+  const missing = [...new Set(appIds)].filter((a) => !known.has(a));
+
+  const fresh = new Map<number, number | null>();
+  if (missing.length > 0) {
+    const stamp = stampOf(userId);
+    const t0 = Date.now();
+    let failed = 0;
+    // 일꾼 넷이 남은 게임을 하나씩 가져가 구한다. next는 다음에 구할 게임의 자리다
+    let next = 0;
+    const worker = async () => {
+      while (next < missing.length) {
+        const appId = missing[next++];
+        fresh.set(appId, await pointOf(userId, appId, () => failed++));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(PARALLEL, missing.length) }, worker));
+    // 계산하는 사이에 기억을 지웠으면(보유 게임이나 태그가 바뀜) 이번 결과는 이번 응답에만 쓰고 기억하지 않는다
+    if (stamp === stampOf(userId)) {
+      const points = saved ? saved.points : new Map<number, number | null>();
+      for (const [a, p] of fresh) points.set(a, p);
+      remember(userId, saved ? saved.at : now, points);
+    }
+    console.log(`내 게임 매칭 점수: 사용자 ${userId} · 게임 ${missing.length}개 계산 · ${Date.now() - t0}ms`
+      + (failed > 0 ? ` · 추천 SQL이 계산하지 못해 점수 없음 ${failed}개 (오류 1690)` : ''));
+  } else if (saved) {
+    remember(userId, saved.at, saved.points); // 쓴 사용자를 맨 뒤(가장 최근)로 보낸다
+  }
+  return new Map(appIds.map((a) => [a, fresh.has(a) ? fresh.get(a)! : (known.get(a) ?? null)]));
+}
+
+// 게임 하나의 매칭 점수다. 취향을 모르면 runMatchQuery가 null을 준다.
+// 추천 SQL은 Steam 평점이 50% 미만인 게임에서 보정 평점을 구하다 MySQL 오류 1690(값이 범위를 넘음)을 낸다.
+// 평점 칸이 부호 없는 수라서 (평점 - 50)이 음수가 되면 생긴다. ⑥ 게임 상세는 그 게임에서 500으로 답한다.
+// 내 게임은 그 게임 하나 때문에 목록 전체가 500이 되지 않게 그 게임만 점수 없이(null) 준다. 다른 오류는 그대로 올린다
+async function pointOf(userId: number, appId: number, onOutOfRange: () => void): Promise<number | null> {
+  try {
+    const r = await runMatchQuery(userId, appId);
+    return r === null ? null : (r.match_point as number);
+  } catch (e) {
+    if ((e as { errno?: number })?.errno !== 1690) throw e;
+    onOutOfRange();
+    return null;
+  }
+}
+
+// 사용자의 점수를 기억한다. 한도를 넘으면 가장 오래 쓰지 않은 사용자부터 잊는다
+function remember(userId: number, at: number, points: Map<number, number | null>): void {
+  remembered.delete(userId); // 다시 넣어서 맨 뒤(가장 최근)로 보낸다
+  remembered.set(userId, { at, points });
+  while (remembered.size > REMEMBER_MAX) remembered.delete(remembered.keys().next().value!);
+}
