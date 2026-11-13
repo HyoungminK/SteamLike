@@ -42,9 +42,10 @@ export async function findUserSummary(userId: number) {
     // SteamID는 17자리라서 숫자로 바꾸면 자바스크립트가 끝자리를 정확히 담지 못한다. 그래서 늘 글자로 준다
     steamId: u.steam_id as string,
     // Steam 닉네임과 프로필 주소다. 화면 위쪽 내 정보에 이름으로 보인다.
+    // 닉네임 칸 이름은 DB 칸 이름과 같은 nickname이다. 프로필 주소는 다른 응답 칸처럼 단어마다 대문자로 profileUrl이다.
     // 닉네임 칸을 나중에 더한 DB(db/alter_add_nickname.sql)에서 아직 Steam에서 받지 못한 사용자는 빈 글자라서 null로 준다.
     // a || null은 a가 빈 글자면 null을 쓴다는 뜻이다. docs/api.md는 값이 없을 때 null을 주기로 했다
-    personaName: (u.nickname as string) || null,
+    nickname: (u.nickname as string) || null,
     profileUrl: (u.profile_url as string) || null,
     ownedCount: u.owned_count as number,
     wishlistCount: u.wishlist_count as number,

@@ -89,7 +89,7 @@ enterRouter.post('/enter', async (req, res) => {
   res.status(isNew ? 201 : 200).json({
     userId: user.userId,
     steamId: user.steamId,
-    personaName: user.personaName,
+    nickname: user.nickname,
     profileUrl: user.profileUrl,
     isNew,
     synced,
