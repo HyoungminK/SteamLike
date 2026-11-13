@@ -11,9 +11,11 @@ Node.js + TypeScript API 서버 (담당: 백엔드)
 - 주기 작업 (서버가 켜져 있는 동안, ITAD 키가 없으면 하지 않음. ITAD 요청은 모두 같은 320ms 간격)
   - 게임 정보 대기열 (`src/infoQueue.ts`): `itad_checked_at`이 빈 게임의 태그·회사·리뷰를 보유 플레이시간이 긴 순으로 ITAD에서 받고, 그다음 받은 지 7일(`INFO_DAYS`, ⑥ 상세 화면과 같은 값)이 넘은 보유 게임(플레이시간이 긴 순)과 위시리스트 게임을 다시 받는다. 다시 받을 때는 ITAD 번호도 Lookup으로 다시 확인한다. 서버를 켤 때 한 번, 그다음 1분마다, ① 입장 뒤 바로
   - 할인 갱신 (`src/dealRefresh.ts`): `DEAL_REFRESH_MINUTES`분마다(기본 60, 0이면 끔) ITAD에서 한국 Steam 할인을 끝까지 받아 `discounted_game`에 덮어쓴다. 종료 시각이 지난 할인은 매번 지우고, 이번에 안 온 할인은 끝까지 받았을 때만 지운다(300쪽 = 6만 개를 넘으면 멈추고 지우지 않음). 서버를 켤 때 마지막 갱신이 그보다 오래됐거나 할인이 없으면 바로 한 번
-- NL2SQL 실행: nl2sql 계정 연결에서 `SET @app_uid = ?` → 검사를 통과한 SQL 한 문장 → `SET @app_uid = NULL`
+- 질문하기: ⑦ `POST /users/{userId}/ask`는 `llm` 폴더의 NL2SQL 모듈(`askQuestion`)에 질문을 넘긴다. 모듈이 AI로 SQL을 만들고, 검사기로 검사하고, nl2sql 계정 연결에서 `SET @app_uid = ?` → SQL 한 문장 → `SET @app_uid = NULL`로 실행한다. AI의 SQL은 nl2sql 계정 연결로만 실행하고 `src/ask.ts`는 `db.ts`를 가져오지 않는다. `llm` 폴더는 서버를 켤 때가 아니라 질문하기를 처음 쓸 때 불러온다(`import type`으로 타입만 가져오고, 함수는 `import()`로 한 번 불러와 기억). AI와 연결은 첫 요청 때 한 번 만들고, 태그 이름은 10분 기억한다. `LLM_API_KEY`나 `NL2SQL_DB_PASSWORD`가 비었거나, `NL2SQL_DB_USER`가 `DB_USER`와 같거나, `llm` 폴더를 불러오지 못하면 501로 답한다. 요청마다 서버 창에 한 줄(사용자 번호, 결과, 시도 횟수, LLM·DB 시간, 실패 단계와 오류)을 남기고, 그 줄에 키나 비밀번호 값이 섞이면 이름으로 바꿔 가린다 (`src/ask.ts`)
 
 설정은 `.env.example`을 `.env`로 복사해서 채운다. `.env`는 저장소에 올리지 않는다.
+
+설치는 이 폴더에서 `npm install` 한 번이면 된다. 끝에 `postinstall`이 `llm` 폴더의 패키지도 `npm ci`로 설치한다(`llm/node_modules`). 질문하기가 `llm/src/index.ts`를 가져다 쓰고, 그 파일들이 쓰는 mysql2는 `llm/node_modules`에서 찾기 때문이다. `llm` 폴더에서 따로 `npm install`할 필요는 없다. main을 받은 뒤 이 설치를 빼먹어 `llm/node_modules`가 없어도 서버와 다른 기능은 켜지고, 질문하기만 501로 답하며 서버 창에 `llm 폴더 패키지가 설치되지 않음`을 남긴다. 타입 검사는 `npm run typecheck`이고, `llm` 폴더의 파일도 함께 검사한다.
 
 서버는 기본으로 `127.0.0.1:3000`에서만 받는다(이 컴퓨터 안에서만). 브라우저·프론트 개발 서버·curl은 그대로 `http://localhost:3000`으로 붙는다. 다른 컴퓨터에서 붙어야 할 때만 `.env`에 `HOST=0.0.0.0`을 넣는다. 그러면 같은 망의 누구나 붙을 수 있고, 공용 Wi-Fi에서는 Windows 방화벽 허용 창이 뜬다.
 
