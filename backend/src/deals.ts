@@ -18,8 +18,8 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
 import {
-  DEAL_COLUMNS, MIN_REVIEWS, MIN_SCORE, ON_SALE, likeContains, ownedAmong, ownedFlag, parsePage, parseSearch,
-  parseUserId, tagsByApp, toGameItem,
+  DEAL_COLUMNS, MIN_REVIEWS, MIN_SCORE, ON_SALE, likeContains, ownedAmong, ownedFlag, parsePage, parsePriceParam,
+  parseRateParam, parseSearch, parseUserId, tagsByApp, toGameItem,
 } from './shapes';
 
 /**
@@ -46,8 +46,6 @@ type Sort = keyof typeof ORDER_BY;
 // (v) => ...는 v를 받아 =>의 오른쪽 값을 돌려주는 짧은 함수다.
 // v is Sort는 true를 돌려주면 그 뒤로 v를 정렬 이름으로 믿고 써도 된다는 표시다
 const isSort = (v: unknown): v is Sort => typeof v === 'string' && Object.hasOwn(ORDER_BY, v);
-// 정규식은 글자의 모양을 검사하는 식이다. NUMBER는 "1000"이나 "1000.5" 같은 0 이상의 숫자를 통과시킨다
-const NUMBER = /^\d+(\.\d+)?$/;
 
 // req는 화면이 보낸 요청, res는 돌려줄 응답이다.
 // async와 await: DB 응답처럼 시간이 걸리는 일을 기다렸다가 다음 줄로 넘어가게 한다
@@ -104,22 +102,19 @@ dealsRouter.get('/deals', async (req, res) => {
     params.push(likeContains(search));
   }
 
-  if (q.maxPrice !== undefined) {
-    // 최고 가격(원)이다. 할인가가 이 값 이하인 할인만 남긴다
-    if (typeof q.maxPrice !== 'string' || !NUMBER.test(q.maxPrice)) {
-      throw new ApiError(400, 'BAD_MAX_PRICE', 'maxPrice는 숫자(원)여야 합니다.');
-    }
+  // 최고 가격(원)이다. 할인가가 이 값 이하인 할인만 남긴다. 0 이상의 숫자만 받고, 보내지 않았으면 null이다.
+  // 검사는 맞춤 추천의 가격 범위와 같은 shapes.ts의 parsePriceParam이 한다
+  const maxPrice = parsePriceParam(q.maxPrice, 'maxPrice', 'BAD_MAX_PRICE');
+  if (maxPrice !== null) {
     where.push('d.sale_price <= ?');
-    params.push(Number(q.maxPrice));
+    params.push(maxPrice);
   }
-
-  if (q.minDiscount !== undefined) {
-    // 최소 할인율(%)이다. 0에서 100 사이 숫자만 받는다
-    if (typeof q.minDiscount !== 'string' || !NUMBER.test(q.minDiscount) || Number(q.minDiscount) > 100) {
-      throw new ApiError(400, 'BAD_MIN_DISCOUNT', 'minDiscount는 0~100 숫자여야 합니다.');
-    }
+  // 최소 할인율(%)이다. 0에서 100 사이 숫자만 받고, 보내지 않았으면 null이다.
+  // 검사는 맞춤 추천의 할인율 범위와 같은 shapes.ts의 parseRateParam이 한다
+  const minDiscount = parseRateParam(q.minDiscount, 'minDiscount', 'BAD_MIN_DISCOUNT');
+  if (minDiscount !== null) {
     where.push('d.discount_rate >= ?');
-    params.push(Number(q.minDiscount));
+    params.push(minDiscount);
   }
 
   if (q.excludeOwnedBy !== undefined) {

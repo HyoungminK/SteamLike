@@ -299,6 +299,13 @@ curl -X POST http://localhost:3000/users/1/refresh
 | `{userId}` (주소 안) | 꼭 | 사용자 번호 | `1` |
 | `priority` (쿼리) | 아니요 | 정렬 기준(대문자). 안 보내면 `MATCH` | `DISCOUNT` |
 | `page` (쿼리) | 아니요 | 몇째 쪽(1 이상 정수). 안 보내면 `1` | `2` |
+| `onSaleOnly` (쿼리) | 아니요 | "할인하는 게임만 보기". `true`면 지금 할인 중인 게임만 추천한다. `true`나 `false`만 받는다. 안 보내면 `false` | `true` |
+| `minDiscount`, `maxDiscount` (쿼리) | 아니요 | 할인율(%) 범위. 0~100 숫자. `onSaleOnly=true`일 때만 보낼 수 있다 | `50` |
+| `minPrice`, `maxPrice` (쿼리) | 아니요 | 할인가(원) 범위. 0 이상 숫자. `onSaleOnly=true`일 때만 보낼 수 있다 | `20000` |
+
+**할인 조건**: `onSaleOnly=true`면 추천 후보 중 지금 할인 중인 게임만 남긴다. "할인 중"의 기준은 공통 `deal`과 같아서, 결과의 모든 항목에 `deal`이 있다. 범위는 양 끝을 포함한다(`minDiscount=50`이면 50% 할인도 나온다). 범위의 한쪽만 보내도 된다. `total`과 쪽 나누기도 조건에 맞는 후보만으로 센다. 할인율과 가격의 검사 규칙과 오류 코드는 ⑤ 할인 게임 목록의 `minDiscount`, `maxPrice`와 같다.
+
+할인 조건은 추천 SQL(`db/03_recommend.sql`)의 변수 `@only_discount`, `@min_cut`, `@max_cut`, `@min_price`, `@max_price`로 전해진다. 지금 저장소의 SQL에는 이 변수가 없어서 `onSaleOnly=true`를 보내면 500 `SERVER_ERROR`가 나고, 서버 창에 빠진 변수 이름이 남는다. 할인 조건이 있는 새 추천 SQL로 바뀌면 그대로 동작한다. 조건을 보내지 않는 요청은 두 SQL 모두에서 된다.
 
 정렬 기준대로 줄 세워 `page`쪽의 20개를 준다(1쪽은 1~20번째, 2쪽은 21~40번째). 마지막 쪽을 넘는 `page`를 보내면 1쪽부터 다시 센다. 예를 들어 3쪽까지 있으면 4쪽은 1쪽, 5쪽은 2쪽이다. 50점을 넘은 후보가 20개보다 많으면 기준에 따라 나오는 게임도 달라진다.
 
@@ -319,6 +326,7 @@ curl -X POST http://localhost:3000/users/1/refresh
   "page": 1,
   "total": 10,
   "count": 10,
+  "emptyReason": null,
   "items": [
     {
       "appId": 9000110,
@@ -345,8 +353,9 @@ curl -X POST http://localhost:3000/users/1/refresh
 | 칸 | 뜻 |
 | --- | --- |
 | `page` | 실제로 준 쪽. 마지막 쪽을 넘는 `page`를 보내면 1쪽부터 다시 센 쪽이 온다. 추천이 0개면 `1` |
-| `total` | 50점을 넘은 후보의 전체 수(모든 쪽을 합친 수). 추천이 0개면 `0` |
+| `total` | 50점을 넘고 할인 조건에 맞는 후보의 전체 수(모든 쪽을 합친 수). 추천이 0개면 `0` |
 | `count` | 이번 쪽의 추천 개수. 0이면 `items`는 `[]` |
+| `emptyReason` | 추천이 0개일 때 그 까닭. `NO_TASTE`: 플레이 기록이 있는 보유 게임이 하나도 없어서 취향을 알 수 없음. `NO_MATCH`: 플레이 기록은 있지만 50점을 넘거나 할인 조건에 맞는 게임이 없음. 추천이 1개 이상이면 `null` |
 | `appId`, `title`, `bannerUrl` | Steam 게임 번호, 이름, 배너 그림 주소(없으면 `null`) |
 | `recPoint` | 추천 점수 = `matchPoint` + `discountBonus` (0~110) |
 | `matchPoint` | 일치 점수 = `tagPoint` + `companyPoint` (0~100) |
@@ -378,16 +387,25 @@ curl -X POST http://localhost:3000/users/1/refresh
 | 400 | `BAD_USER_ID` | `userId`가 숫자가 아님 |
 | 400 | `BAD_PRIORITY` | `priority`가 다섯 가지 중 하나가 아님 |
 | 400 | `BAD_PAGE` | `page`가 1 이상의 정수가 아님 (0, 음수, 소수, 글자, 빈 값) |
+| 400 | `BAD_ON_SALE_ONLY` | `onSaleOnly`가 `true`나 `false`가 아님 (`TRUE`, `1`, 빈 값, 두 번 보냄) |
+| 400 | `BAD_MIN_DISCOUNT`, `BAD_MAX_DISCOUNT` | 할인율이 0~100 숫자가 아님 |
+| 400 | `BAD_MIN_PRICE`, `BAD_MAX_PRICE` | 가격이 0 이상의 숫자가 아님 |
+| 400 | `BAD_DISCOUNT_RANGE` | `minDiscount`가 `maxDiscount`보다 큼 |
+| 400 | `BAD_PRICE_RANGE` | `minPrice`가 `maxPrice`보다 큼 |
+| 400 | `ON_SALE_ONLY_REQUIRED` | 할인율이나 가격 범위를 보냈는데 `onSaleOnly=true`가 아님 |
 | 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 |
+| 500 | `SERVER_ERROR` | 추천 SQL에 쓰려는 변수가 없거나 결과 칸이 빠짐. 지금 저장소 SQL에서 `onSaleOnly=true`를 보낼 때 |
+
+400 검사는 이 순서로 한다: `priority`, `page`, `onSaleOnly`, 할인율과 가격의 값, 범위의 앞뒤, `onSaleOnly` 없는 범위. 앞에서 걸리면 뒤는 보지 않는다.
 
 **화면 팁**
 
 - "다른 게임 보기" 버튼은 `page`를 1씩 올려 다시 부른다. 마지막 쪽 다음에는 1쪽이 다시 온다. `total`이 20 이하면(한 쪽뿐) 버튼을 숨긴다.
-- `count`가 0이면 "아직 추천할 게임이 없어요"와 함께 평가 좋은 할인 게임(`GET /deals?sort=rating&excludeOwnedBy={userId}`)을 대신 보여준다. 보유 게임의 태그 정보가 DB에 아직 없으면 0개일 수 있다.
+- `count`가 0이면 `emptyReason`으로 안내를 고른다. `NO_TASTE`면 아직 취향을 알 수 없다는 안내와 함께 평가 좋은 할인 게임(`GET /deals?sort=rating&excludeOwnedBy={userId}`)을 대신 보여준다. `NO_MATCH`면 조건에 맞는 게임이 없다는 안내를 하고, 할인 조건을 걸었다면 조건을 넓혀 보라고 권한다. 보유 게임의 태그 정보가 DB에 아직 없을 때도 `NO_MATCH`가 나올 수 있다(플레이 기록은 있지만 취향 태그를 아직 모름).
 - 추천 이유는 문장으로 풀어 쓴다. 예: "Iron Crown: Dominion(148시간)과 취향 태그 4개가 겹쳐요".
 - 할인 중이 아니면 가격 정보가 없다. "Steam에서 보기" 버튼은 `https://store.steampowered.com/app/{appId}/`로 연결한다.
 
-**직접 해보기**: 브라우저 주소창에 `http://localhost:3000/users/1/recommendations?priority=DISCOUNT`를 넣는다.
+**직접 해보기**: 브라우저 주소창에 `http://localhost:3000/users/1/recommendations?priority=DISCOUNT`를 넣는다. 할인 조건은 `http://localhost:3000/users/1/recommendations?onSaleOnly=true&minDiscount=50&maxPrice=20000`처럼 붙인다(할인 조건이 있는 추천 SQL일 때).
 
 ## ④ 위시리스트: `GET /users/{userId}/wishlist`
 
@@ -796,7 +814,7 @@ http://localhost:3000/games?q=lantern&source=itad
 
 ## 오류 코드 전체
 
-오류 코드는 아래 19개가 전부다(⑦의 초안 제외). 화면은 상태 코드보다 `error` 코드를 보고 판단한다.
+오류 코드는 아래 25개가 전부다(⑦의 초안 제외). 화면은 상태 코드보다 `error` 코드를 보고 판단한다.
 
 | 상태 | error | 뜻 | 나오는 API | 화면에서 할 일 |
 | --- | --- | --- | --- | --- |
@@ -808,8 +826,14 @@ http://localhost:3000/games?q=lantern&source=itad
 | 400 | `BAD_SORT` | 할인 목록 순서가 정해진 값이 아님 | ⑤ | 화면 코드를 고친다 |
 | 400 | `BAD_SEARCH` | 검색어가 없거나 비었거나 100자를 넘음 | ⑤⑧ | "검색어를 1~100자로 넣어 주세요" |
 | 400 | `BAD_SOURCE` | 검색의 `source`가 `itad`가 아님 | ⑧ | 화면 코드를 고친다 |
-| 400 | `BAD_MAX_PRICE` | `maxPrice`가 숫자가 아님 | ⑤ | 가격 입력 칸을 확인한다 |
-| 400 | `BAD_MIN_DISCOUNT` | `minDiscount`가 0~100 숫자가 아님 | ⑤ | 할인율 입력 칸을 확인한다 |
+| 400 | `BAD_MAX_PRICE` | `maxPrice`가 숫자가 아님 | ③⑤ | 가격 입력 칸을 확인한다 |
+| 400 | `BAD_MIN_PRICE` | `minPrice`가 숫자가 아님 | ③ | 가격 입력 칸을 확인한다 |
+| 400 | `BAD_MIN_DISCOUNT` | `minDiscount`가 0~100 숫자가 아님 | ③⑤ | 할인율 입력 칸을 확인한다 |
+| 400 | `BAD_MAX_DISCOUNT` | `maxDiscount`가 0~100 숫자가 아님 | ③ | 할인율 입력 칸을 확인한다 |
+| 400 | `BAD_ON_SALE_ONLY` | `onSaleOnly`가 `true`나 `false`가 아님 | ③ | 화면 코드를 고친다 |
+| 400 | `BAD_DISCOUNT_RANGE` | 최소 할인율이 최대 할인율보다 큼 | ③ | "최소값이 최대값보다 커요" |
+| 400 | `BAD_PRICE_RANGE` | 최소 가격이 최대 가격보다 큼 | ③ | "최소값이 최대값보다 커요" |
+| 400 | `ON_SALE_ONLY_REQUIRED` | 할인율이나 가격 범위를 `onSaleOnly=true` 없이 보냄 | ③ | 화면 코드를 고친다 |
 | 400 | `BAD_APP_ID` | 게임 번호가 숫자가 아님 | ⑥ | 화면 코드를 고친다 |
 | 404 | `STEAM_ID_NOT_FOUND` | Steam 계정을 못 찾음. 서버에 Steam API 키가 없어서 새 사용자를 만들 수 없을 때도 | ① | "Steam 계정을 찾지 못했어요" |
 | 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 | ①-1 ②③④ | 기억한 번호를 지우고 입장 화면으로 |
@@ -884,7 +908,7 @@ const res2 = await fetch(`${API_BASE}/enter`, {
 **백엔드가 꼭 지킬 것**
 
 - 키와 비밀번호(`STEAM_API_KEY`, DB 비밀번호, 나중의 LLM 키)는 `.env`에만 두고 코드와 GitHub에는 넣지 않는다.
-- 추천은 `03_recommend.sql`의 쿼리를 그대로 실행한다. `SET @uid, @cc='KR', @min_score=80, @min_reviews=500, @min_match=50, @priority, @app, @page`와 쿼리를 같은 DB 연결에서 실행해야 한다. @변수는 연결마다 따로다.
+- 추천은 `03_recommend.sql`의 쿼리를 그대로 실행한다. `SET @uid, @cc='KR', @min_score=80, @min_reviews=500, @min_match=50, @priority, @app, @page`와 할인 조건 `@only_discount`(0 또는 1), `@min_cut`, `@max_cut`, `@min_price`, `@max_price`, 모두 13개를 쿼리와 같은 DB 연결에서 실행해야 한다. @변수는 연결마다 따로이고 다음에 넣기 전까지 그 연결에 남으므로, 쓰지 않는 할인 조건도 매번 0이나 `NULL`로 넣는다. 쓰려는 변수가 SQL에 없으면 실행하지 않고 500으로 알린다.
 - mysql2 연결 설정에 `charset: 'UTF8MB4_0900_AI_CI'`를 넣는다. 없으면 @변수 비교에서 'Illegal mix of collations' 오류가 난다.
 - 같은 설정에 `decimalNumbers: true`(가격을 숫자로)와 `dateStrings: ['DATE']`(출시일을 날짜 글자로)를 넣는다. 시간대(`timezone`)는 기본값 그대로 둔다.
 - 추천 쿼리 결과에 없는 `bannerUrl`, `regularPrice`, `dealUrl`은 `game`과 `discounted_game`에서 따로 가져와 붙인다.

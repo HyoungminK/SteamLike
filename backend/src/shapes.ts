@@ -74,6 +74,35 @@ export function parseId(value: unknown, code: string, message: string): number {
 export const parseUserId = (value: unknown) =>
   parseId(value, 'BAD_USER_ID', '사용자 번호(userId)는 숫자여야 합니다.');
 
+// NUMBER는 "1000"이나 "1000.5" 같은 0 이상의 숫자를 통과시킨다.
+// 음수, 1e5 같은 지수 표기, 빈 글자는 통과하지 못한다
+const NUMBER = /^\d+(\.\d+)?$/;
+
+/**
+ * 가격(원) 조건 하나를 검사한다. 할인 목록의 maxPrice와 맞춤 추천의 minPrice, maxPrice가 같은 규칙으로 쓴다.
+ * 보내지 않았으면 null이다. 0 이상의 숫자가 아니면 400과 함께 code로 받은 오류 코드로 답한다.
+ * 오류 코드는 "BAD_" 뒤에 쿼리 이름을 대문자로 쓴 것이다. 예를 들어 maxPrice=abc는 400 BAD_MAX_PRICE다.
+ * 같은 이름을 두 번 보내면 글자가 아니라 목록으로 들어와서 역시 400이다
+ */
+export function parsePriceParam(value: unknown, name: string, code: string): number | null {
+  if (value === undefined) return null;
+  if (typeof value !== 'string' || !NUMBER.test(value)) throw new ApiError(400, code, `${name}는 숫자(원)여야 합니다.`);
+  return Number(value);
+}
+
+/**
+ * 할인율(%) 조건 하나를 검사한다. 할인 목록의 minDiscount와 맞춤 추천의 minDiscount, maxDiscount가 같은 규칙으로 쓴다.
+ * 보내지 않았으면 null이다. 0에서 100 사이 숫자가 아니면 400과 함께 code로 받은 오류 코드로 답한다.
+ * 예를 들어 minDiscount=101은 400 BAD_MIN_DISCOUNT다
+ */
+export function parseRateParam(value: unknown, name: string, code: string): number | null {
+  if (value === undefined) return null;
+  if (typeof value !== 'string' || !NUMBER.test(value) || Number(value) > 100) {
+    throw new ApiError(400, code, `${name}는 0~100 숫자여야 합니다.`);
+  }
+  return Number(value);
+}
+
 /**
  * deal 묶음을 만드는 데 필요한 칸 목록이다. 할인 표를 d라는 이름으로 붙인 쿼리에 끼워 넣어 쓴다.
  * is_lowest는 지금 할인가가 Steam 역대 최저가 이하이면 1이 된다.

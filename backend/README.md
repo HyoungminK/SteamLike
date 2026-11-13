@@ -2,7 +2,7 @@
 
 Node.js + TypeScript API 서버 (담당: 백엔드)
 
-- 추천: 같은 DB 연결에서 `SET @uid = ?, @cc = ?, @min_score = ?, @min_reviews = ?, @min_match = ?, @priority = ?, @app = ?, @page = ?`를 먼저 실행하고, `db/03_recommend.sql`의 `WITH`부터 끝까지를 실행한다 (`src/recommend.ts`)
+- 추천: 같은 DB 연결에서 `SET @uid = ?, @cc = ?, @min_score = ?, @min_reviews = ?, @min_match = ?, @priority = ?, @app = ?, @page = ?, @only_discount = ?, @min_cut = ?, @max_cut = ?, @min_price = ?, @max_price = ?`(13개, 쓰지 않는 할인 조건도 0이나 NULL로 매번)를 먼저 실행하고, `db/03_recommend.sql`의 `WITH`부터 끝까지를 실행한다. 쓰려는 변수가 SQL에 없으면 500으로 알린다 (`src/recommend.ts`). ③ `onSaleOnly`와 할인율·가격 범위는 `src/recommendations.ts`가 검사한다
 - 동기화: ① 입장할 때 Steam GetOwnedGames·GetWishlist로 보유 게임·위시리스트를 바꾼다 (`db/collect.mjs`와 같은 순서와 요청 간격)
 - 닉네임: 새 사용자는 Steam GetPlayerSummaries로 닉네임(`nickname`)과 프로필 주소(`profile_url`)를 먼저 받아 INSERT 한 번에 같이 넣는다. Steam이 그 사용자를 안 주면 404 `STEAM_ID_NOT_FOUND`, Steam이 실패하면 502 `STEAM_ERROR`로 끝나고 사용자를 만들지 않는다. **`STEAM_API_KEY`가 없으면 새 사용자를 만들 수 없다** (404, 서버 창에 이유가 남음). 이미 있는 사용자는 키가 없어도 입장한다. 불러올 때마다(①의 5분 규칙, ①-1 새로고침) 두 값도 갱신하고, 게임 세부 정보가 비공개여도 갱신한다. 닉네임이 빈 사용자(`db/alter_add_nickname.sql`로 칸을 더한 DB)는 5분과 상관없이 다시 불러온다. 응답에는 `nickname`(DB 칸과 같은 이름), `profileUrl`로 나간다 (`src/enter.ts`, `src/steam.ts`, `src/users.ts`)
 - 할인 목록 보유 표시: ⑤ `GET /deals?userId=`면 항목마다 `owned`. 한 쪽의 게임을 쿼리 한 번으로 본다 (`src/shapes.ts`의 `ownedAmong`)
