@@ -74,6 +74,20 @@ export function parseId(value: unknown, code: string, message: string): number {
 export const parseUserId = (value: unknown) =>
   parseId(value, 'BAD_USER_ID', '사용자 번호(userId)는 숫자여야 합니다.');
 
+/**
+ * 쪽 번호(page)를 검사한다. 1 이상의 정수만 받는다. 맞춤 추천과 내 게임이 같은 규칙으로 쓴다.
+ * 0, 음수, 소수, 글자, 빈 값, 같은 이름을 두 번 보낸 값은 400 BAD_PAGE로 답한다.
+ * 자바스크립트는 아주 큰 정수(약 9천조 이상)를 정확히 다루지 못해서, 그보다 크면 잘못된 값으로 본다.
+ * 보내지 않았을 때의 기본값(1쪽)은 부르는 쪽이 정한다
+ */
+export function parsePageNumber(value: unknown): number {
+  const page = typeof value === 'string' && INTEGER.test(value) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(page) || page < 1) {
+    throw new ApiError(400, 'BAD_PAGE', 'page는 1 이상의 정수여야 합니다.');
+  }
+  return page;
+}
+
 // NUMBER는 "1000"이나 "1000.5" 같은 0 이상의 숫자를 통과시킨다.
 // 음수, 1e5 같은 지수 표기, 빈 글자는 통과하지 못한다
 const NUMBER = /^\d+(\.\d+)?$/;

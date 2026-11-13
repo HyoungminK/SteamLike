@@ -27,6 +27,7 @@
  * 17. dealRefresh.ts: 할인 갱신이다. 뒤에서 기본 1시간마다 할인을 새로 받는다.
  * 18. throttle.ts: Steam과 ITAD에 요청을 너무 빨리 보내지 않게 간격을 지킨다.
  * 19. ask.ts: docs/api.md ⑦ 질문하기를 맡는다. 아직 준비 중이다.
+ * 20. library.ts: docs/api.md ⑨ 내 게임을 맡는다. 내 게임 탭과 맞춤 추천 화면의 "내 취향" 사이드바가 쓴다.
  */
 import 'dotenv/config'; // .env 파일의 설정을 읽어 둔다. 아래에서 HOST를 읽기 전에 먼저 해야 한다
 import cors from 'cors';
@@ -38,6 +39,7 @@ import { enterRouter } from './enter';
 import { errorHandler, notFound } from './errors';
 import { gamesRouter } from './games';
 import { startInfoQueue } from './infoQueue';
+import { libraryRouter } from './library';
 import { recommendationsRouter } from './recommendations';
 import { refreshRouter } from './refresh';
 import { searchRouter } from './search';
@@ -67,6 +69,7 @@ app.use(gamesRouter); // docs/api.md ⑥ 게임 상세를 맡는다
 // docs/api.md ⑧ 게임 검색을 맡는다. 주소가 GET /games 하나라서 ⑥ 게임 상세의 GET /games/{appId}와 겹치지 않는다
 app.use(searchRouter);
 app.use(askRouter); // docs/api.md ⑦ 질문하기를 맡는다. 아직 준비 중이라 501로 답한다
+app.use(libraryRouter); // docs/api.md ⑨ 내 게임을 맡는다
 
 // 위의 어느 주소에도 맞지 않으면 여기까지 내려온다. 그래서 순서가 중요하고, 반드시 맨 끝에 둔다.
 // notFound는 404 NOT_FOUND로 답하고, errorHandler는 모든 오류를 {error, message} 모양으로 바꾼다.

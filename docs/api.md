@@ -97,7 +97,7 @@
 
 ## 한눈에 보기
 
-API는 모두 10개이고, 그중 화면이 지금 쓰는 것은 ①~⑥과 ①-1, ⑧, 8개다.
+API는 모두 11개이고, 그중 화면이 지금 쓰는 것은 ①~⑥과 ①-1, ⑧, ⑨, 9개다.
 
 | 번호 | 하는 일 | 방식 | 주소 | 쓰는 화면 |
 | --- | --- | --- | --- | --- |
@@ -111,6 +111,7 @@ API는 모두 10개이고, 그중 화면이 지금 쓰는 것은 ①~⑥과 ①-
 | ⑥ | 게임 상세 | GET | `/games/{appId}` | 게임을 눌렀을 때 |
 | ⑦ | 질문하기 (나중에) | POST | `/users/{userId}/ask` | 아직 없음 |
 | ⑧ | 게임 검색 (더 찾기는 `&source=itad`) | GET | `/games?q=검색어` | 검색 창 |
+| ⑨ | 내 게임과 내 취향 태그 | GET | `/users/{userId}/library` | 내 게임 탭, 맞춤 추천 왼쪽 "내 취향" 사이드바 |
 
 ⓪은 응답이 `{"ok": true}` 하나뿐이라 따로 절을 두지 않는다. 서버를 켜면 브라우저에서 `http://localhost:3000/health`를 열어 이 글자가 나오는지부터 본다.
 
@@ -812,18 +813,93 @@ http://localhost:3000/games?q=lantern&userId=1
 http://localhost:3000/games?q=lantern&source=itad
 ```
 
+## ⑨ 내 게임: `GET /users/{userId}/library`
+
+입장한 사용자의 보유 게임을 플레이 기록과 함께 한 쪽에 20개씩 준다. 내 취향 태그 1~5위(`tasteTags`)도 함께 준다. 내 게임 탭과, 맞춤 추천 화면 왼쪽의 "내 취향" 사이드바가 부른다. DB에 있는 것만 읽고 Steam에서 다시 불러오지는 않는다.
+
+**보낼 것**
+
+| 자리 | 꼭? | 뜻 | 예 |
+| --- | --- | --- | --- |
+| `{userId}` (주소 안) | 꼭 | 사용자 번호 | `1` |
+| `sort` (쿼리) | 아니요 | 순서(대문자). 안 보내면 `PLAYTIME` | `RECENT` |
+| `page` (쿼리) | 아니요 | 몇째 쪽(1 이상 정수). 안 보내면 `1` | `2` |
+
+| sort | 화면 버튼 예 | 순서 |
+| --- | --- | --- |
+| `PLAYTIME` (기본) | 많이 한 순 | 지금까지 플레이한 시간이 많은 순 |
+| `RECENT` | 최근 순 | 마지막으로 플레이한 시각이 최근인 순. 시각을 모르는 게임은 맨 뒤 |
+| `MATCH` | 매칭 높은 순 | 아직 준비 중. 400 `SORT_NOT_READY` |
+
+값이 같은 게임끼리는 Steam 게임 번호(`appId`) 순이라, 같은 요청에는 늘 같은 순서가 나오고 쪽을 넘겨도 겹치거나 빠지지 않는다. 마지막 쪽을 넘는 `page`를 보내면 ③ 맞춤 추천처럼 1쪽부터 다시 센다(3쪽까지 있으면 4쪽은 1쪽).
+
+**받는 것** (200). 아래는 더미 DB 1번 사용자의 결과 17개 중 첫 번째만 적은 것이다.
+
+```json
+{
+  "userId": 1,
+  "sort": "PLAYTIME",
+  "page": 1,
+  "total": 17,
+  "count": 17,
+  "tasteTags": ["Strategy", "Resource Management", "4X", "Turn-Based", "Survival"],
+  "items": [
+    {"appId": 9000010, "title": "Iron Crown: Dominion", "bannerUrl": null, "playtimeForever": 8880, "playtime2Weeks": 0, "lastPlayedAt": "2026-10-18T03:01:25.000Z", "matchPoint": null}
+  ]
+}
+```
+
+| 칸 | 뜻 |
+| --- | --- |
+| `sort` | 실제로 쓴 순서 |
+| `page` | 실제로 준 쪽. 마지막 쪽을 넘는 `page`를 보내면 1쪽부터 다시 센 쪽이 온다. 게임이 없으면 `1` |
+| `total` | 보유 게임 전체 수(모든 쪽을 합친 수) |
+| `count` | 이번 쪽의 게임 수. 0이면 `items`는 `[]` |
+| `tasteTags` | 내 취향 태그 이름 1~5위(목록, 1위부터). ③ 맞춤 추천의 `reasons.matchedTags`에 붙는 "N위"와 같은 순위다. 플레이 기록(플레이 시간 1분 이상)이 있는 보유 게임이 없으면 `[]` |
+| `appId`, `title`, `bannerUrl` | Steam 게임 번호, 이름, 배너 그림 주소(없으면 `null`) |
+| `playtimeForever` | 지금까지 플레이한 시간 (분). 화면은 60으로 나눠 시간으로 보여준다 |
+| `playtime2Weeks` | 최근 2주 동안의 플레이 시간 (분). 안 했으면 `0` |
+| `lastPlayedAt` | 마지막으로 플레이한 시각 (UTC). 한 번도 안 했거나 Steam이 알려 주지 않으면 `null` |
+| `matchPoint` | 매칭 포인트. 아직 계산하지 않아서 늘 `null` |
+
+**서버가 하는 일** (백엔드용)
+
+1. `userId`, `sort`, `page`를 검사하고 사용자를 찾는다. 검사 순서는 `userId`, `sort`, `page`, 사용자가 있는지다.
+2. `owned_game`에 `game`을 이어 고른 순서로 20개를 읽는다. 마지막 쪽을 넘으면 1쪽을 읽는다.
+3. `tasteTags`는 `backend/src/library.ts`의 SQL로 계산한다. `db/03_recommend.sql`의 취향 계산(`mine`, `rarity`, `tag_rank`, `taste`)과 같은 규칙이라, 그쪽을 바꾸면 여기도 같이 바꾼다. 플레이 기록이 있는 게임만 쓴다(`playtime_minutes > 0`).
+
+**안 될 때**
+
+| 상태 | error | 언제 |
+| --- | --- | --- |
+| 400 | `BAD_USER_ID` | `userId`가 숫자가 아님 |
+| 400 | `SORT_NOT_READY` | `sort=MATCH`. message: "매칭 높은 순은 아직 준비 중이에요. 많이 한 순이나 최근 순으로 볼 수 있어요." |
+| 400 | `BAD_SORT` | `sort`가 세 가지 중 하나가 아님 (소문자, 빈 값, 두 번 보냄) |
+| 400 | `BAD_PAGE` | `page`가 1 이상의 정수가 아님 (0, 음수, 소수, 글자, 빈 값) |
+| 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 |
+
+**화면 팁**
+
+- 내 게임 탭의 "다른 게임 보기"는 `page`를 1씩 올려 다시 부른다. 마지막 쪽 다음에는 1쪽이 다시 온다. `total`이 20 이하면 버튼을 숨긴다.
+- "매칭 높은 순" 버튼은 `SORT_NOT_READY`의 message를 알림으로 보여주거나, 준비될 때까지 숨긴다.
+- `tasteTags`가 `[]`이면 아직 취향을 알 수 없다는 안내를 보여준다. 플레이 기록이 있어도 그 게임들의 태그 정보가 아직 DB에 없으면 `[]`일 수 있다.
+- Steam이 마지막 플레이 시각을 주지 않는 계정이 있다. 그러면 `lastPlayedAt`이 모두 `null`이라 `RECENT` 순서는 게임 번호 순과 같아진다.
+
+**직접 해보기**: 브라우저 주소창에 `http://localhost:3000/users/1/library?sort=RECENT`를 넣는다.
+
 ## 오류 코드 전체
 
-오류 코드는 아래 25개가 전부다(⑦의 초안 제외). 화면은 상태 코드보다 `error` 코드를 보고 판단한다.
+오류 코드는 아래 26개가 전부다(⑦의 초안 제외). 화면은 상태 코드보다 `error` 코드를 보고 판단한다.
 
 | 상태 | error | 뜻 | 나오는 API | 화면에서 할 일 |
 | --- | --- | --- | --- | --- |
 | 400 | `BAD_JSON` | 요청 본문이 올바른 JSON이 아님 | ①⑦ | 화면 코드를 고친다 |
 | 400 | `STEAM_ID_REQUIRED` | `steamId`가 비었음 | ① | "Steam 주소를 넣어 주세요" |
-| 400 | `BAD_USER_ID` | 사용자 번호가 숫자가 아님 | ①-1 ②③④⑤⑥⑧ | 기억한 번호를 지우고 입장 화면으로 |
+| 400 | `BAD_USER_ID` | 사용자 번호가 숫자가 아님 | ①-1 ②③④⑤⑥⑧⑨ | 기억한 번호를 지우고 입장 화면으로 |
 | 400 | `BAD_PRIORITY` | 추천 정렬 기준이 정해진 값이 아님 | ③ | 화면 코드를 고친다 |
-| 400 | `BAD_PAGE` | 추천 쪽 번호가 1 이상의 정수가 아님 | ③ | 화면 코드를 고친다 |
-| 400 | `BAD_SORT` | 할인 목록 순서가 정해진 값이 아님 | ⑤ | 화면 코드를 고친다 |
+| 400 | `BAD_PAGE` | 쪽 번호가 1 이상의 정수가 아님 | ③⑨ | 화면 코드를 고친다 |
+| 400 | `BAD_SORT` | 목록 순서가 정해진 값이 아님 | ⑤⑨ | 화면 코드를 고친다 |
+| 400 | `SORT_NOT_READY` | 아직 준비 중인 순서 (내 게임의 `MATCH`) | ⑨ | message를 알림으로 보여준다 |
 | 400 | `BAD_SEARCH` | 검색어가 없거나 비었거나 100자를 넘음 | ⑤⑧ | "검색어를 1~100자로 넣어 주세요" |
 | 400 | `BAD_SOURCE` | 검색의 `source`가 `itad`가 아님 | ⑧ | 화면 코드를 고친다 |
 | 400 | `BAD_MAX_PRICE` | `maxPrice`가 숫자가 아님 | ③⑤ | 가격 입력 칸을 확인한다 |
@@ -836,7 +912,7 @@ http://localhost:3000/games?q=lantern&source=itad
 | 400 | `ON_SALE_ONLY_REQUIRED` | 할인율이나 가격 범위를 `onSaleOnly=true` 없이 보냄 | ③ | 화면 코드를 고친다 |
 | 400 | `BAD_APP_ID` | 게임 번호가 숫자가 아님 | ⑥ | 화면 코드를 고친다 |
 | 404 | `STEAM_ID_NOT_FOUND` | Steam 계정을 못 찾음. 서버에 Steam API 키가 없어서 새 사용자를 만들 수 없을 때도 | ① | "Steam 계정을 찾지 못했어요" |
-| 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 | ①-1 ②③④ | 기억한 번호를 지우고 입장 화면으로 |
+| 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 | ①-1 ②③④⑨ | 기억한 번호를 지우고 입장 화면으로 |
 | 404 | `GAME_NOT_FOUND` | 그런 게임이 없음 | ⑥ | "게임 정보를 찾을 수 없어요" |
 | 404 | `NOT_FOUND` | 그런 주소가 없음 | 모두 | 주소 오타를 고친다 |
 | 500 | `SERVER_ERROR` | 서버 안에서 오류가 남 | 모두 | "잠시 후 다시 시도해 주세요". 백엔드에 알린다 |
@@ -899,6 +975,7 @@ const res2 = await fetch(`${API_BASE}/enter`, {
 - [x] ①-1 새로고침 `/users/{userId}/refresh`: ①의 불러오기를 5분 규칙 없이 한다. 같은 사용자는 10초에 한 번, 진행 중인 불러오기는 함께 기다린다
 - [x] ⑥ `/games/{appId}`와 ④ `/users/{userId}/wishlist`
 - [x] ⑤ 할인 목록에 `userId` → 항목마다 `owned`. 한 쪽의 게임을 쿼리 한 번으로 본다
+- [x] ⑨ 내 게임 `/users/{userId}/library`: 보유 게임을 많이 한 순, 최근 순으로 20개씩(마지막 쪽 다음은 1쪽), 내 취향 태그 1~5위(`tasteTags`). `matchPoint`와 `sort=MATCH`는 아직(400 `SORT_NOT_READY`)
 - [x] ⑧ 게임 검색 `/games?q=`: DB에서 찾고(기본은 종류가 game이거나 모르는 게임 전체, 리뷰 기준은 보지 않고 `verified`로 알림), 0개이거나 `source=itad`면 ITAD 제목 검색(게임만, Steam 앱 번호가 있는 것만, 최대 20개). DB에 쓰지 않는다. ITAD 결과는 검색어별로 10분 기억
 - [x] ③ 추천
 - [ ] ⑦ 질문하기 `/ask`. 지금은 501만 돌려준다

@@ -15,25 +15,13 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
 import { isPriority, runRecommendQuery, toReasons, type RecommendFilter } from './recommend';
-import { ON_SALE, parsePriceParam, parseRateParam, parseUserId, toDeal } from './shapes';
+import { ON_SALE, parsePageNumber, parsePriceParam, parseRateParam, parseUserId, toDeal } from './shapes';
 
 /**
  * 맞춤 추천 주소를 맡는 묶음이다.
  * Router는 주소별 담당을 모아 두는 묶음이다. index.ts가 이 묶음을 서버에 붙인다.
  */
 export const recommendationsRouter = Router();
-
-// 쪽 번호를 검사한다. 1 이상의 정수만 받는다.
-// 자바스크립트는 아주 큰 정수(약 9천조 이상)를 정확히 다루지 못해서, 그보다 크면 잘못된 값으로 본다.
-// 정규식은 글자의 모양을 검사하는 식이다. /^\d+$/는 "처음부터 끝까지 숫자만"이라는 뜻이다.
-// 400은 요청이 잘못됐다는 HTTP 상태 코드다. throw로 던지면 errors.ts가 오류 응답을 만든다
-function parsePage(value: unknown): number {
-  const page = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
-  if (!Number.isSafeInteger(page) || page < 1) {
-    throw new ApiError(400, 'BAD_PAGE', 'page는 1 이상의 정수여야 합니다.');
-  }
-  return page;
-}
 
 // "할인하는 게임만 보기"와 할인율, 가격 범위를 검사해서 할인 조건 하나로 묶는다.
 // 다음 경우는 400으로 답한다. 조용히 0개나 조건 없는 결과를 주면 화면에서 잘못을 알아채기 어렵기 때문이다.
@@ -76,7 +64,7 @@ recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => 
   }
   // 쪽이다. 보내지 않으면 1쪽이다. 마지막 쪽을 넘으면 db/03_recommend.sql이 1쪽부터 다시 준다.
   // 그래서 화면의 "다른 게임 보기"는 page를 하나씩 늘려 보내기만 하면 된다
-  const page = req.query.page === undefined ? 1 : parsePage(req.query.page);
+  const page = req.query.page === undefined ? 1 : parsePageNumber(req.query.page);
   // 할인 조건이다. 아무것도 보내지 않으면 조건 없이 모든 추천 후보를 본다
   const filter = parseFilter(req.query as Record<string, unknown>);
 
