@@ -7,12 +7,17 @@
  * 2. 정보를 아직 받지 않은 게임, 받은 지 7일이 지난 보유 게임, 7일이 지난 위시리스트 게임 순서로 고른다.
  * 3. 고른 게임을 하나씩 itad.ts의 게임 정보 받기로 ITAD에서 받아 저장한다.
  * 4. 연달아 세 번 실패하면 ITAD에 문제가 있다고 보고 1분 뒤에 다시 한다.
+ * 5. 한 차례에서 매칭 점수에 쓰이는 정보(태그, 개발사·배급사, 평점, 종류)가 바뀐 게임이 하나라도 있었으면,
+ *    차례가 끝날 때 ⑨ 내 게임이 기억해 둔 점수와 취향을 한 번만 모두 지운다.
+ *    게임마다 지우면 7일마다 수백 개를 다시 받는 동안 기억이 거의 쓸모없어지기 때문이다.
+ *    그래서 차례가 도는 동안(몇 분)은 내 게임이 그 차례 앞의 점수를 줄 수 있다.
  *
- * 서버에 ITAD 키가 없으면 아무것도 하지 않는다.
+ * 서버에 ITAD 키가 없으면 아무것도 하지 않는다. 그때는 서버를 켤 때 index.ts가 서버 창에 경고를 한 줄 남긴다.
  */
 import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
-import { fetchGameInfo, hasItadKey, INFO_DAYS, type InfoResult } from './itad';
+import { fetchGameInfoForQueue, hasItadKey, INFO_DAYS, type InfoResult } from './itad';
+import { forgetAllMatchPoints } from './matchPoints';
 
 const EVERY_MS = 60_000; // 1분(60,000밀리초)마다 확인한다
 // 연달아 이만큼 실패하면 ITAD가 안 되는 것으로 보고 이번 차례를 멈춘다.
@@ -60,33 +65,42 @@ async function runOnce(): Promise<void> {
   // 결과별 개수다. 끝에 서버 창에 요약으로 남긴다
   const count: Record<InfoResult, number> = { saved: 0, missing: 0, failed: 0 };
   let fails = 0; // 연달아 실패한 횟수다
-  for (;;) {
-    const appId = await nextGame(tried);
-    if (appId === null) {
-      // 고를 게임이 없다. 다만 마지막으로 고르던 때와 거의 같은 순간에 누가 깨웠으면,
-      // 그사이 불러오기로 새 게임이 들어왔을 수 있어서 한 번 더 본다
-      if (!wokenWhileRunning) break;
-      wokenWhileRunning = false;
-      continue;
+  let scoresChanged = 0; // 이번 차례에서 매칭 점수에 쓰이는 정보가 바뀐 게임 수다
+  // 차례가 어떻게 끝나든(다 받음, 연달아 실패해서 멈춤, DB 오류) 바뀐 게임이 있었으면 finally에서 기억을 한 번 지운다
+  try {
+    for (;;) {
+      const appId = await nextGame(tried);
+      if (appId === null) {
+        // 고를 게임이 없다. 다만 마지막으로 고르던 때와 거의 같은 순간에 누가 깨웠으면,
+        // 그사이 불러오기로 새 게임이 들어왔을 수 있어서 한 번 더 본다
+        if (!wokenWhileRunning) break;
+        wokenWhileRunning = false;
+        continue;
+      }
+      tried.push(appId);
+      let result: InfoResult;
+      // DB 오류처럼 예상하지 못한 오류도 실패로 세고 다음 게임으로 넘어간다
+      try {
+        const done = await fetchGameInfoForQueue(appId);
+        result = done.result;
+        if (done.scoresChanged) scoresChanged++;
+      } catch (e) {
+        console.error(`게임 정보 대기열: 게임 ${appId} 처리 중 오류`, e);
+        result = 'failed';
+      }
+      count[result]++;
+      fails = result === 'failed' ? fails + 1 : 0;
+      if (fails >= STOP_AFTER_FAILS) {
+        console.warn(`게임 정보 대기열: ${STOP_AFTER_FAILS}번 연달아 실패해서 이번 차례를 멈춤 (1분 뒤 다시)`);
+        break;
+      }
     }
-    tried.push(appId);
-    let result: InfoResult;
-    // DB 오류처럼 예상하지 못한 오류도 실패로 세고 다음 게임으로 넘어간다
-    try {
-      result = await fetchGameInfo(appId);
-    } catch (e) {
-      console.error(`게임 정보 대기열: 게임 ${appId} 처리 중 오류`, e);
-      result = 'failed';
-    }
-    count[result]++;
-    fails = result === 'failed' ? fails + 1 : 0;
-    if (fails >= STOP_AFTER_FAILS) {
-      console.warn(`게임 정보 대기열: ${STOP_AFTER_FAILS}번 연달아 실패해서 이번 차례를 멈춤 (1분 뒤 다시)`);
-      break;
-    }
+  } finally {
+    if (scoresChanged > 0) forgetAllMatchPoints();
   }
   if (tried.length > 0) {
-    console.log(`게임 정보 대기열: ${tried.length}개 (받음 ${count.saved} · ITAD에 없음 ${count.missing} · 실패 ${count.failed})`);
+    console.log(`게임 정보 대기열: ${tried.length}개 (받음 ${count.saved} · ITAD에 없음 ${count.missing} · 실패 ${count.failed})`
+      + (scoresChanged > 0 ? ` · 점수에 쓰이는 정보가 바뀐 게임 ${scoresChanged}개라서 내 게임 점수와 취향 기억을 지움` : ''));
   }
 }
 

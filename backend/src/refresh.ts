@@ -4,12 +4,13 @@
  *
  * 하는 일
  * 1. POST /users/{userId}/refresh 요청을 받는다. 없는 사용자면 404 USER_NOT_FOUND로 답한다.
- * 2. ① 입장하기와 같은 불러오기(steamSync.ts의 syncLibrary)로 Steam에서 닉네임과 프로필 주소, 보유 게임과 위시리스트를
- *    다시 받는다.
+ * 2. ① 입장하기와 같은 불러오기(steamSync.ts의 syncLibrary)로 Steam에서 닉네임과 프로필 사진 주소, 보유 게임과 위시리스트를
+ *    다시 받는다. 사진 주소는 steam_user.profile_url(프로필 사진 주소 칸)에 들어간다.
  *    ① 입장하기와 달리 5분 규칙이 없어서, 방금 불러왔어도 다시 받는다.
+ *    Steam이 실패하면 ① 입장하기와 달리 오류(502 STEAM_ERROR)를 그대로 준다. 사용자가 직접 누른 것이라 실패를 알려야 하기 때문이다.
  * 3. 같은 사용자의 불러오기가 이미 진행 중이면(입장 포함) Steam에 또 묻지 않고 그 결과를 함께 기다린다.
  * 4. 그렇지 않은데 같은 사용자가 10초 안에 다시 불렀으면 Steam에 묻지 않고 지금 정보를 돌려준다.
- * 5. ② 내 정보와 같은 모양에 refreshed와 isPrivate를 더해 답한다. 10초 규칙에 걸리면 retryAfterSeconds도 더한다.
+ * 5. ② 내 정보와 같은 모양(avatarUrl 포함)에 refreshed와 isPrivate를 더해 답한다. 10초 규칙에 걸리면 retryAfterSeconds도 더한다.
  *
  * 보유 게임과 위시리스트를 늘 함께 받는다. 찜한 게임을 사면 Steam이 위시리스트에서 빼는데,
  * 위시리스트만 다시 받으면 보유 게임에는 아직 없어서 그 게임이 우리 화면에서 사라지기 때문이다.
@@ -30,6 +31,7 @@ const COOLDOWN_MS = 10_000;
 // 사용자 번호마다 마지막으로 새로고침을 받아들인 시각이다. Date.now()가 주는 밀리초 값이다.
 // DB가 아니라 서버 메모리에 둔다. 그래서 서버를 다시 켜면 비워진다.
 // ① 입장하기의 불러오기는 여기에 적지 않는다. 입장하자마자 Steam에서 찜하고 돌아와도 바로 반영되게 하려는 것이다.
+// 입장하기의 5분 규칙이 보는 "Steam에 마지막으로 물은 시각"은 이것과 따로 steamSync.ts가 적는다. 새로고침으로 물은 것도 거기에 적힌다.
 // Map은 열쇠로 값을 바로 찾는 상자다
 const lastRefreshAt = new Map<number, number>();
 
@@ -70,7 +72,8 @@ refreshRouter.post('/users/:userId/refresh', async (req, res) => {
   lastRefreshAt.set(userId, now);
 
   // 불러오기는 ① 입장하기와 같은 함수다. 비공개면 아무것도 지우지 않고 isPrivate가 true로 온다.
-  // Steam이 실패하면 syncLibrary가 502 STEAM_ERROR를 던지고, DB는 그대로다
+  // Steam이 실패하면 syncLibrary가 502 STEAM_ERROR를 던지고, DB는 그대로다.
+  // ① 입장하기는 이 오류를 DB 값으로 바꿔 답하지만, 새로고침은 받지 않고 그대로 올려 화면에 502가 간다
   const { synced, isPrivate } = await syncLibrary(userId, before.steamId);
 
   // 바뀐 개수와 불러온 시각을 다시 읽어서 답한다.

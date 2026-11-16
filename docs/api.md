@@ -1,6 +1,6 @@
 # 스팀조아 API 명세서
 
-> 원본은 Claude 문서 「스팀조아 API 명세서」이고, 이 파일은 2026-11-04 기준 사본이다. 고칠 때는 원본 문서를 고친다.
+> 이 파일이 API 명세서의 원본이다. 코드를 바꾸면 이 파일도 같이 고친다.
 
 2026-11-03 · 김영진
 
@@ -36,7 +36,7 @@
 낱말을 한데 모으면 이렇게 된다. 화면이 `GET http://localhost:3000/users/1`을 보내면 "1번 사용자 정보를 주세요"라는 뜻이다. 서버는 상태 코드 200과 함께 아래 JSON을 돌려준다.
 
 ```json
-{"userId": 1, "steamId": "76561198000000001", "nickname": "전략 마니아", "profileUrl": "https://steamcommunity.com/profiles/76561198000000001/", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-02T05:54:34.000Z"}
+{"userId": 1, "steamId": "76561198000000001", "nickname": "전략 마니아", "profileUrl": "https://steamcommunity.com/profiles/76561198000000001/", "avatarUrl": null, "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-02T05:54:34.000Z"}
 ```
 
 ## 모든 API에 공통인 약속
@@ -61,7 +61,14 @@
 
 **검증된 게임**: Steam 긍정 비율 80% 이상이고 리뷰가 500개 이상인 게임이다. 추천과 할인 목록은 기본으로 검증된 게임만 보여준다. 할인은 한국(KR) Steam 할인만 다룬다.
 
-**쓰지 않는 조건**: 쿼리에 넣지 않을 조건은 주소에서 아예 뺀다. `?sort=`처럼 값을 비워 보내면 잘못된 값으로 보고 400이 온다.
+**쓰지 않는 조건**: 쿼리에 넣지 않을 조건은 주소에서 아예 뺀다. 값을 비워(`?sort=`) 보내거나 공백만(`?sort=%20`) 보내면, 대부분의 쿼리는 잘못된 값으로 보고 400이 온다. 몇 개만 안 보낸 것으로 본다. 모든 API의 쿼리에 빈 값과 공백을 실제로 보내 본 결과다.
+
+| 빈 값이나 공백을 보내면 | 쿼리 |
+| --- | --- |
+| 400 (그 쿼리의 오류 코드) | ③ `priority`, `page`, `onSaleOnly`, `minDiscount`, `maxDiscount`, `minPrice`, `maxPrice` · ⑤ `sort`, `q`, `maxPrice`, `minDiscount`, `excludeOwnedBy`, `userId` · ⑥ `userId` · ⑧ `q`, `userId`, `source` · ⑨ `sort`, `page` |
+| 안 보낸 것으로 봄 | ⑤ `limit`, `offset`, `all`, `tag` · ⑧ `limit`, `offset`, `all` |
+
+`limit`과 `offset`은 숫자가 아닌 값도 기본값으로 바꾸고(⑤, ⑧ 절 참고), `all`은 `true`가 아니면 모두 `false`로 본다.
 
 ### 자주 나오는 묶음 2가지
 
@@ -97,31 +104,31 @@
 
 ## 한눈에 보기
 
-API는 모두 11개이고, 그중 화면이 지금 쓰는 것은 ⓪을 뺀 10개다.
+API는 모두 11개이고, 그중 지금 화면(`frontend/src`)이 부르는 것은 7개다. ①-1 새로고침, ② 내 정보, ⑧ 게임 검색은 백엔드에는 있지만 화면에서 아직 안 쓴다.
 
 | 번호 | 하는 일 | 방식 | 주소 | 쓰는 화면 |
 | --- | --- | --- | --- | --- |
 | ⓪ | 서버가 켜져 있는지 확인 | GET | `/health` | 개발 중 확인용 |
-| ① | 입장하기: Steam 계정 등록·불러오기 | POST | `/enter` | 첫 화면 |
-| ①-1 | 새로고침: 보유 게임·위시리스트 다시 불러오기 | POST | `/users/{userId}/refresh` | 새로고침 버튼, 우리 탭으로 돌아올 때 |
-| ② | 내 정보 | GET | `/users/{userId}` | 위쪽 내 정보 |
-| ③ | 맞춤 추천 | GET | `/users/{userId}/recommendations` | 추천 화면 |
-| ④ | 위시리스트 | GET | `/users/{userId}/wishlist` | 위시리스트 화면 |
-| ⑤ | 할인 게임 목록 | GET | `/deals` | 할인 화면 |
+| ① | 입장하기: Steam 계정 등록·불러오기 | POST | `/enter` | 첫 화면 "시작하기"와 위쪽 입력 칸, 페이지를 열 때 기억한 SteamID로 자동 입장 |
+| ①-1 | 새로고침: 보유 게임·위시리스트 다시 불러오기 | POST | `/users/{userId}/refresh` | 화면에서 아직 안 씀 |
+| ② | 내 정보 | GET | `/users/{userId}` | 화면에서 아직 안 씀. 위쪽 내 정보는 ① 입장 응답으로 그린다 |
+| ③ | 맞춤 추천 | GET | `/users/{userId}/recommendations` | 맞춤 추천 탭 |
+| ④ | 위시리스트 | GET | `/users/{userId}/wishlist` | 위시리스트 탭 |
+| ⑤ | 할인 게임 목록 | GET | `/deals` | 할인 목록 탭, 맞춤 추천이 0개일 때 대신 보여 줄 게임 |
 | ⑥ | 게임 상세 | GET | `/games/{appId}` | 게임을 눌렀을 때 |
 | ⑦ | 질문하기: 우리말 질문을 AI가 SQL로 바꿔 표로 답함 | POST | `/users/{userId}/ask` | 자연어 질문 탭 |
-| ⑧ | 게임 검색 (더 찾기는 `&source=itad`) | GET | `/games?q=검색어` | 검색 창 |
+| ⑧ | 게임 검색 (더 찾기는 `&source=itad`) | GET | `/games?q=검색어` | 화면에서 아직 안 씀 |
 | ⑨ | 내 게임과 내 취향 태그 | GET | `/users/{userId}/library` | 내 게임 탭, 맞춤 추천 왼쪽 "내 취향" 사이드바 |
 
 ⓪은 응답이 `{"ok": true}` 하나뿐이라 따로 절을 두지 않는다. 서버를 켜면 브라우저에서 `http://localhost:3000/health`를 열어 이 글자가 나오는지부터 본다.
 
-(그림: 스팀조아 화면 흐름 · 입장 후 화면 5개 — 원본 문서에서 볼 수 있음)
+(그림: 스팀조아 화면 흐름 · 입장 후 화면 5개 — 예전 Claude 문서 「스팀조아 API 명세서」에 있음)
 
 입장(①)에서 받은 `userId`를 브라우저에 저장해 두고, ①-1 새로고침, ②~⑤ 화면, ⑦ 질문하기, ⑨ 내 게임을 부를 때 주소에 넣는다. 추천·위시리스트·할인 목록·검색(⑧)에서 게임을 누르면 ⑥ 상세로 간다.
 
 ## ① 입장하기: `POST /enter`
 
-Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 게임과 위시리스트를 Steam에서 불러온다. 첫 화면의 "시작" 버튼이 부른다. 이미 등록된 계정이면 새로 만들지 않고 같은 `userId`를 돌려준다. 처음 등록할 때는 Steam에서 닉네임과 프로필 주소를 받아 함께 저장한다. 둘 다 꼭 있어야 하는 값이라, 받지 못하면 등록하지 않는다.
+Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 게임과 위시리스트를 Steam에서 불러온다. 첫 화면의 "시작" 버튼이 부른다. 이미 등록된 계정이면 새로 만들지 않고 같은 `userId`를 돌려준다. 처음 등록할 때는 Steam에서 닉네임과 프로필 사진 주소를 받아 함께 저장한다. 꼭 있어야 하는 값은 닉네임이라, 닉네임을 받지 못하면 등록하지 않는다. 사진은 없어도 등록한다.
 
 **보낼 것** (요청 본문, JSON)
 
@@ -136,7 +143,7 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 **받는 것**: 처음 등록이면 상태 코드 201, 이미 있던 계정이면 200. 모양은 같다.
 
 ```json
-{"userId": 6, "steamId": "76561198000000101", "nickname": "Mock Commander ☕", "profileUrl": "https://steamcommunity.com/profiles/76561198000000101/", "isNew": true, "synced": true, "isPrivate": false, "ownedCount": 11, "wishlistCount": 0, "lastSyncedAt": "2026-11-02T06:06:36.000Z"}
+{"userId": 6, "steamId": "76561198000000101", "nickname": "Mock Commander ☕", "profileUrl": "https://steamcommunity.com/profiles/76561198000000101/", "avatarUrl": "https://avatars.steamstatic.com/fef49e7fa7e1997310d705b2a6158ff8dc1cdfeb_full.jpg", "isNew": true, "synced": true, "isPrivate": false, "ownedCount": 11, "wishlistCount": 0, "lastSyncedAt": "2026-11-02T06:06:36.000Z"}
 ```
 
 | 칸 | 뜻 |
@@ -144,10 +151,11 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 | `userId` | 우리 사용자 번호. 화면은 이 값을 기억했다가 다른 API 주소에 넣는다 |
 | `steamId` | 찾아낸 17자리 SteamID (글자) |
 | `nickname` | Steam 닉네임 (글자). 화면 위쪽에 이름으로 보여준다. DB 칸 `steam_user.nickname`과 같은 이름이다. 아직 Steam에서 닉네임을 받지 못한 사용자면 `null` |
-| `profileUrl` | Steam 프로필 주소 (글자). `nickname`과 같은 때에 `null` |
+| `profileUrl` | Steam 프로필 페이지 주소 (글자). DB에서 읽지 않고 `steamId`로 만든다: `https://steamcommunity.com/profiles/{steamId}/`. 그래서 늘 있다 |
+| `avatarUrl` | Steam 프로필 사진 주소 (글자, https). 화면 위쪽 동그라미에 보여준다. DB 칸 `steam_user.profile_url`(Steam 프로필 사진 주소, `avatarfull`)에서 읽는다. 처음 등록할 때 넣고, Steam에서 불러올 때마다(이 API의 불러오기와 ①-1 새로고침) Steam `GetPlayerSummaries`의 `avatarfull`(가장 큰 크기)로 갱신된다. 그래서 입장할 때 사진 때문에 Steam에 묻지 않는다. 다음 경우에는 `null`이다: 칸이 빈 글자(Steam이 준 사진이 비었거나, https 주소가 아니거나, 500자를 넘어서 빈 글자로 저장함), 칸이 예전 값(`https://steamcommunity.com/`으로 시작하는 프로필 페이지 주소. 예전 백엔드, 더미 데이터, `db/collect.mjs`가 넣은 값이다. 다음에 불러올 때 사진 주소로 바뀐다). 위 예시 값은 Steam 기본 사진의 주소 모양이다. ② 내 정보와 ①-1 새로고침 응답에도 같은 값이 있다 |
 | `isNew` | 이번에 처음 등록했으면 `true` |
-| `synced` | 이번에 Steam에서 보유 게임·위시리스트를 새로 불러왔으면 `true` |
-| `isPrivate` | Steam 프로필의 게임 정보가 비공개라서 못 불러왔으면 `true` |
+| `synced` | 이번에 Steam에서 보유 게임·위시리스트를 새로 불러왔으면 `true`. 5분 안이라 묻지 않았거나, 이미 있는 사용자인데 Steam이 실패했으면 `false` |
+| `isPrivate` | Steam 프로필의 게임 정보가 비공개라서 못 불러왔으면 `true`. 5분 안이라 Steam에 묻지 않았으면 지난번에 물었을 때의 값이다(서버 메모리에 기억, 기억이 없으면 `false`). Steam이 실패했으면 `false` |
 | `ownedCount` | DB에 있는 보유 게임 수 |
 | `wishlistCount` | DB에 있는 위시리스트 게임 수 |
 | `lastSyncedAt` | 마지막으로 불러온 시각 (UTC). 한 번도 못 불러왔으면 `null` |
@@ -155,14 +163,16 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 **서버가 하는 일** (백엔드용)
 
 1. `steamId`를 17자리로 바꾼다. 17자리 숫자나 `/profiles/` 주소는 그대로 쓰고, 이름이나 `/id/` 주소면 Steam의 `ResolveVanityURL`로 찾는다.
-2. `steam_user`에서 찾는다. 없으면 Steam의 `GetPlayerSummaries`로 닉네임(`personaname`)과 프로필 주소(`profileurl`)를 먼저 받아, 함께 넣어 새로 만든다. 게임 세부 정보가 비공개인 프로필도 이 둘은 받을 수 있어서 등록된다. 다음 경우에는 새로 만들지 않는다.
+2. `steam_user`에서 찾는다. 없으면 Steam의 `GetPlayerSummaries`로 닉네임(`personaname`)과 프로필 사진 주소(`avatarfull`)를 먼저 받아, 함께 넣어 새로 만든다. 사진 주소는 `steam_user.profile_url`(Steam 프로필 사진 주소) 칸에 넣는다. 꼭 있어야 하는 값은 닉네임 하나다. 사진이 비었거나, https 주소가 아니거나, 500자를 넘으면 그 칸을 빈 글자로 두고 그대로 만든다(칸이 NOT NULL이라 빈 글자). 이때 서버 창에 `프로필 사진: 사용자 … · profile_url을 빈 글자로 저장 (까닭)`이 남는다. Steam 프로필 페이지 주소(`profileurl`)는 받지 않는다. 게임 세부 정보가 비공개인 프로필도 닉네임과 사진은 받을 수 있어서 등록된다. 다음 경우에는 새로 만들지 않는다.
    - 서버에 `STEAM_API_KEY`가 없음: 404 `STEAM_ID_NOT_FOUND`. 서버 창에 "STEAM_API_KEY가 없어서 새 사용자를 만들지 못함"이 남는다
    - Steam이 그 SteamID의 사용자를 주지 않음 (Steam에 없는 번호): 404 `STEAM_ID_NOT_FOUND`
-   - Steam이 대답하지 않거나 키가 틀림: 502 `STEAM_ERROR`
-3. 새 사용자이거나 마지막 불러오기가 5분 넘게 지났으면 Steam에서 다시 불러온다. 닉네임이 빈 사용자도 5분과 상관없이 다시 불러온다. 그 밖에 5분 안이면 DB에 있는 것을 그대로 쓴다 (`synced: false`).
-4. 불러올 때는 먼저 닉네임과 프로필 주소(`GetPlayerSummaries`)를 받아 바꾼다. 새 사용자는 2단계에서 받은 값을 쓰고 다시 묻지 않는다. Steam이 그 사용자를 주지 않으면 있던 닉네임을 그대로 둔다. 그다음 보유 게임(`GetOwnedGames`)과 위시리스트(`GetWishlist`)를 받아 그 사용자의 `owned_game`, `wishlist`를 통째로 바꾼다. 중간에 실패하면 전부 되돌린다 (트랜잭션).
+   - Steam이 대답하지 않거나, 키가 틀리거나, 닉네임이 빈 이상한 답을 줌: 502 `STEAM_ERROR`
+3. 새 사용자이거나, Steam에 마지막으로 물은 지 5분이 넘었으면 Steam에서 다시 불러온다. "마지막으로 물은 시각"은 서버 메모리에 사용자마다 적어 두는 시각이다. 이 API와 ①-1 새로고침의 불러오기가 성공하거나 비공개로 끝나면 적고, 이미 있는 사용자의 불러오기가 Steam 문제(오류, 10초 시간 초과, 키가 틀림)로 실패해도 적는다. 그래서 비공개 사용자나 Steam이 실패한 사용자도 5분 안에는 다시 묻지 않는다. 새 사용자의 첫 불러오기가 실패했을 때와, DB 오류처럼 Steam 문제가 아닌 실패는 적지 않는다(7단계). 서버를 다시 켜서 이 기억이 없으면 지금처럼 DB의 마지막 불러온 시각(`last_library_synced_at`, 성공했을 때만 적힘)으로 판단한다. 기억은 사용자 500명까지 두고, 넘으면 오래 안 쓴 사용자부터 잊는다(잊은 사용자는 DB 시각으로 판단). 닉네임이 빈 사용자는 5분과 상관없이 다시 불러온다. 그 밖에 5분 안이면 DB에 있는 것을 그대로 쓴다 (`synced: false`). 이때 `isPrivate`는 지난번에 물었을 때의 값이다.
+4. 불러올 때는 먼저 닉네임과 프로필 사진 주소(`GetPlayerSummaries`)를 받아 바꾼다. 새 사용자는 2단계에서 받은 값을 쓰고 다시 묻지 않는다. Steam이 그 사용자를 주지 않으면 있던 닉네임과 사진 주소를 그대로 둔다. 그다음 보유 게임(`GetOwnedGames`)과 위시리스트(`GetWishlist`)를 받아 그 사용자의 `owned_game`, `wishlist`를 통째로 바꾼다. 중간에 실패하면 전부 되돌린다 (트랜잭션).
 5. `game` 테이블에 없는 게임은 먼저 `game`에 넣는다. 보유 게임은 Steam이 함께 준 이름을 쓰고, 위시리스트 게임은 Steam 상점에서 이름과 평가를 따로 받는다. 이름을 못 받으면 `Steam App {번호}`로 넣는다. 처음 보는 게임은 ITAD에서 번호를 찾아 연결한다. 못 찾거나 ITAD 호출이 실패하면 번호 없이 넣는다.
-6. Steam이 게임 목록을 주지 않으면(프로필 비공개) 있던 보유 게임·위시리스트를 지우지 않는다 (`isPrivate: true`, `synced: false`). 닉네임과 프로필 주소는 4단계에서 이미 바뀌었다.
+6. Steam이 게임 목록을 주지 않으면(프로필 비공개) 있던 보유 게임·위시리스트를 지우지 않는다 (`isPrivate: true`, `synced: false`). 닉네임과 사진 주소는 4단계에서 이미 바뀌었다.
+7. 이미 있는 사용자를 불러오다 Steam이 실패하면(오류, 10초 시간 초과, 키가 틀림) 502 대신 DB에 있는 값으로 200을 준다 (`synced: false`, `isPrivate: false`). 보유 게임·위시리스트는 바꾸기 전에 실패하므로 그대로다. 서버 창에 경고 한 줄(`입장 불러오기 실패: 사용자 … · DB에 있는 값으로 200 (synced false) · 까닭`)을 남긴다. 화면은 자동 입장이 실패하면 기억한 사용자를 지우므로, Steam이 잠깐 안 될 때 로그아웃되지 않게 하려는 것이다. 새 사용자는 지금처럼 502다. 2단계에서 만든 뒤 4단계에서 실패해도 502이고, 그때 사용자는 이미 만들어졌으므로 다음 입장은 이미 있는 사용자로 처리된다. 이 실패는 3단계의 "마지막으로 물은 시각"에 적지 않으므로, 바로 다시 입장해도 5분을 기다리지 않고 Steam에서 다시 불러온다. 보유 게임 0개인 채로 5분 동안 입장하지 않게 하려는 것이다. DB 오류처럼 Steam 문제가 아닌 실패는 이미 있는 사용자도 오류(500)로 답하고, 이것도 적지 않는다. ①-1 새로고침은 사용자가 직접 누른 것이라 오류를 그대로 준다.
+8. 응답의 `avatarUrl`과 `profileUrl`은 ② 내 정보와 같은 함수로 만든다. 사진은 DB에서 읽으므로 입장할 때 사진 때문에 Steam에 묻지 않는다.
 
 처음 보는 17자리 번호는 2단계의 `GetPlayerSummaries`로 Steam에 계정이 있는지 확인한다. 번호를 잘못 넣으면 404 `STEAM_ID_NOT_FOUND`가 나온다.
 
@@ -175,9 +185,9 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 | 400 | `STEAM_ID_REQUIRED` | `steamId`를 안 보냈거나 빈 글자 |
 | 400 | `BAD_JSON` | 본문이 올바른 JSON이 아님 |
 | 404 | `STEAM_ID_NOT_FOUND` | 이름이나 /id/ 주소로 계정을 못 찾음, 처음 보는 SteamID인데 Steam에 그 계정이 없음, 서버에 Steam API 키가 없어서 새 사용자를 만들 수 없음, 알아볼 수 없는 입력 |
-| 502 | `STEAM_ERROR` | Steam이 대답하지 않거나 Steam API 키가 틀림. 새 사용자는 만들지 않는다 |
+| 502 | `STEAM_ERROR` | 처음 등록하는 사용자인데 Steam이 대답하지 않거나 Steam API 키가 틀림. 닉네임을 받기 전에 실패하면 새 사용자는 만들지 않는다. 만든 뒤 보유 게임을 불러오다 실패해도 502이고, 다시 입장하면 바로 Steam에서 다시 불러온다(위 7단계). 이미 있는 사용자는 이 오류 대신 DB 값으로 200이 온다 |
 
-**화면 팁**: 위쪽 내 정보의 이름 자리에는 `nickname`을 보여준다. `null`이면 사용자 번호 등으로 대신 보여준다. `isPrivate`가 `true`면 "Steam 프로필 → 개인 정보 설정에서 게임 세부 정보를 공개로 바꿔 주세요"라고 안내한다. 공개로 바꾼 뒤 다시 입장하면 불러온다.
+**화면 팁**: 위쪽 내 정보의 이름 자리에는 `nickname`을 보여준다. `null`이면 사용자 번호 등으로 대신 보여준다. 동그라미에는 `avatarUrl`이 있으면 사진을, `null`이면 닉네임 첫 글자를 보여준다. `synced`가 `false`면 저장된 기록으로 입장한 것이다(5분 안에 다시 왔거나 Steam이 잠깐 안 됨). Steam이 잠깐 안 돼서 저장된 기록으로 들어온 뒤에는 5분 안에 다시 입장해도 Steam에 다시 묻지 않는다. 바로 다시 불러오려면 ①-1 새로고침을 부른다. 처음 입장에서 502 `STEAM_ERROR`가 오면 잠시 뒤 다시 입장하라고 안내한다. 이때는 5분을 기다리지 않아도 다시 입장하면 Steam에서 다시 불러온다. `isPrivate`가 `true`면 "Steam 프로필 → 개인 정보 설정에서 게임 세부 정보를 공개로 바꿔 주세요"라고 안내한다. 공개로 바꾼 뒤 ①-1 새로고침을 부르거나, 5분이 지나 다시 입장하면 불러온다. 5분 안의 입장은 Steam에 다시 묻지 않는다.
 
 **직접 해보기**: POST는 브라우저 주소창으로 못 보낸다. cmd 창에서 아래 줄을 실행한다. 더미 DB라면 1번 사용자가 이미 있어서 `"isNew":false`가 나온다.
 
@@ -187,7 +197,7 @@ curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d 
 
 ## ①-1 새로고침: `POST /users/{userId}/refresh`
 
-입장한 사용자의 보유 게임과 위시리스트를 Steam에서 지금 다시 불러온다. ① 입장하기는 마지막으로 불러온 지 5분이 지나야 다시 불러오지만, 이 API는 5분을 기다리지 않는다. 새로고침 버튼과, "Steam에서 찜하기"로 연 Steam 상점 탭에서 우리 탭으로 돌아올 때 부른다.
+입장한 사용자의 보유 게임과 위시리스트를 Steam에서 지금 다시 불러온다. ① 입장하기는 Steam에 마지막으로 물은 지 5분이 지나야 다시 불러오지만, 이 API는 5분을 기다리지 않는다. 새로고침 버튼과, "Steam에서 찜하기"로 연 Steam 상점 탭에서 우리 탭으로 돌아올 때 부르도록 만든 API다. 지금 화면에서는 아직 부르지 않는다.
 
 보유 게임과 위시리스트는 늘 함께 불러온다. 찜한 게임을 사면 Steam이 위시리스트에서 빼는데, 위시리스트만 다시 받으면 보유 게임에는 아직 없어서 그 게임이 화면에서 사라지기 때문이다.
 
@@ -199,21 +209,21 @@ curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d 
 
 요청 본문은 없다.
 
-**받는 것** (200). 앞의 일곱 칸은 ② 내 정보와 같고, 새로고침한 뒤의 값이다.
+**받는 것** (200). 앞의 여덟 칸은 ② 내 정보와 같고, 새로고침한 뒤의 값이다. `avatarUrl`도 새로고침 때 받은 사진 주소로 바뀌어 있다.
 
 ```json
-{"userId": 1, "steamId": "76561198000000001", "nickname": "전략 마니아", "profileUrl": "https://steamcommunity.com/profiles/76561198000000001/", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-08T07:41:09.000Z", "refreshed": true, "isPrivate": false}
+{"userId": 1, "steamId": "76561198000000001", "nickname": "전략 마니아", "profileUrl": "https://steamcommunity.com/profiles/76561198000000001/", "avatarUrl": "https://avatars.steamstatic.com/fef49e7fa7e1997310d705b2a6158ff8dc1cdfeb_full.jpg", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-08T07:41:09.000Z", "refreshed": true, "isPrivate": false}
 ```
 
 같은 사용자가 10초 안에 다시 부르면 Steam에 묻지 않고 지금 정보를 이렇게 돌려준다.
 
 ```json
-{"userId": 1, "steamId": "76561198000000001", "nickname": "전략 마니아", "profileUrl": "https://steamcommunity.com/profiles/76561198000000001/", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-08T07:41:09.000Z", "refreshed": false, "isPrivate": false, "retryAfterSeconds": 10}
+{"userId": 1, "steamId": "76561198000000001", "nickname": "전략 마니아", "profileUrl": "https://steamcommunity.com/profiles/76561198000000001/", "avatarUrl": "https://avatars.steamstatic.com/fef49e7fa7e1997310d705b2a6158ff8dc1cdfeb_full.jpg", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-08T07:41:09.000Z", "refreshed": false, "isPrivate": false, "retryAfterSeconds": 10}
 ```
 
 | 칸 | 뜻 |
 | --- | --- |
-| `userId`, `steamId`, `nickname`, `profileUrl`, `ownedCount`, `wishlistCount`, `lastSyncedAt` | ② 내 정보와 같다 |
+| `userId`, `steamId`, `nickname`, `profileUrl`, `avatarUrl`, `ownedCount`, `wishlistCount`, `lastSyncedAt` | ② 내 정보와 같다 |
 | `refreshed` | 이번에 Steam에서 보유 게임·위시리스트를 새로 불러왔으면 `true`. ①의 `synced`와 같은 뜻 |
 | `isPrivate` | Steam 프로필의 게임 정보가 비공개라서 못 불러왔으면 `true`. Steam에 묻지 않았을 때(10초 규칙, 서버에 키 없음)는 `false` |
 | `retryAfterSeconds` | 10초 규칙에 걸렸을 때만 있다. 몇 초 뒤에 다시 부르면 되는지 (1~10) |
@@ -223,9 +233,9 @@ curl -X POST http://localhost:3000/enter -H "Content-Type: application/json" -d 
 1. `userId`를 검사하고 사용자를 찾는다. 오류는 ② 내 정보와 같다.
 2. 서버에 `STEAM_API_KEY`가 없으면 Steam에 묻지 않고 지금 정보를 돌려준다 (`refreshed: false`). ①과 같은 태도다.
 3. 같은 사용자의 불러오기가 이미 진행 중이면(① 입장 포함) Steam에 또 묻지 않고 그 결과를 함께 기다린다. 이것을 10초 규칙보다 먼저 본다.
-4. 진행 중이 아닌데 같은 사용자가 10초 안에 다시 불렀으면 Steam에 묻지 않고 `refreshed: false`와 `retryAfterSeconds`를 돌려준다. 마지막 시각은 서버 메모리에 두므로 서버를 다시 켜면 비워진다. ① 입장하기의 불러오기는 이 10초에 넣지 않는다.
-5. 불러오기는 ① 입장하기의 4~6단계와 같은 코드다. 닉네임과 프로필 주소를 Steam 값으로 바꾸고, 보유 게임과 위시리스트를 통째로 바꾸고, `game`에 없는 게임은 먼저 넣고, 비공개면 있던 것을 지우지 않는다 (`isPrivate: true`, `refreshed: false`). `lastSyncedAt`도 ①처럼 바뀐다. 다 끝나면 게임 정보 대기열을 깨운다.
-6. Steam이 실패하면 아무것도 지우지 않고 502 `STEAM_ERROR`로 답한다.
+4. 진행 중이 아닌데 같은 사용자가 10초 안에 다시 불렀으면 Steam에 묻지 않고 `refreshed: false`와 `retryAfterSeconds`를 돌려준다. 마지막 시각은 서버 메모리에 두므로 서버를 다시 켜면 비워진다. ① 입장하기의 불러오기는 이 10초에 넣지 않는다. 대신 새로고침으로 Steam에 물은 것도 ①의 5분 규칙이 보는 "Steam에 마지막으로 물은 시각"에 적힌다.
+5. 불러오기는 ① 입장하기의 4~6단계와 같은 코드다. 닉네임과 프로필 사진 주소(`steam_user.profile_url`)를 Steam 값으로 바꾸고, 보유 게임과 위시리스트를 통째로 바꾸고, `game`에 없는 게임은 먼저 넣고, 비공개면 있던 것을 지우지 않는다 (`isPrivate: true`, `refreshed: false`). `lastSyncedAt`도 ①처럼 바뀐다. 다 끝나면 게임 정보 대기열을 깨운다.
+6. Steam이 실패하면 아무것도 지우지 않고 502 `STEAM_ERROR`로 답한다. ① 입장하기와 달리 DB 값으로 바꿔 주지 않는다. 사용자가 직접 누른 것이라 실패를 알려야 하기 때문이다.
 
 **안 될 때**
 
@@ -262,7 +272,7 @@ curl -X POST http://localhost:3000/users/1/refresh
 
 ## ② 내 정보: `GET /users/{userId}`
 
-입장한 사용자의 요약(닉네임, 프로필 주소, 보유 게임 수, 위시리스트 수, 마지막으로 불러온 시각)을 준다. 화면 위쪽 내 정보와, 새로고침 때 기억해 둔 `userId`가 아직 맞는지 확인할 때 쓴다.
+입장한 사용자의 요약(닉네임, 프로필 주소, 프로필 사진 주소, 보유 게임 수, 위시리스트 수, 마지막으로 불러온 시각)을 준다. 화면 위쪽 내 정보와, 새로고침 때 기억해 둔 `userId`가 아직 맞는지 확인할 때 쓰도록 만든 API다. 지금 화면에서는 아직 부르지 않는다(위쪽 내 정보는 ① 입장 응답으로 그린다).
 
 **보낼 것**
 
@@ -270,11 +280,13 @@ curl -X POST http://localhost:3000/users/1/refresh
 | --- | --- | --- | --- |
 | `{userId}` (주소 안) | 꼭 | 입장할 때 받은 사용자 번호 | `1` |
 
-**받는 것** (200). 칸 뜻은 ① 입장하기의 같은 이름 칸과 같다.
+**받는 것** (200). 칸 뜻은 ① 입장하기의 같은 이름 칸과 같다. 아래는 더미 데이터의 1번 사용자라서 `steam_user.profile_url`에 예전 값(프로필 페이지 주소)이 들어 있어 `avatarUrl`이 `null`이다.
 
 ```json
-{"userId": 1, "steamId": "76561198000000001", "nickname": "전략 마니아", "profileUrl": "https://steamcommunity.com/profiles/76561198000000001/", "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-02T05:54:34.000Z"}
+{"userId": 1, "steamId": "76561198000000001", "nickname": "전략 마니아", "profileUrl": "https://steamcommunity.com/profiles/76561198000000001/", "avatarUrl": null, "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-02T05:54:34.000Z"}
 ```
+
+`avatarUrl`과 `profileUrl`은 ① 입장하기, ①-1 새로고침과 같은 함수가 만들어서 세 API가 늘 같은 값을 준다. `avatarUrl`은 DB의 `steam_user.profile_url`(Steam 프로필 사진 주소)에서 읽고, `profileUrl`은 `steamId`로 만든다.
 
 이 API는 Steam에서 다시 불러오지 않는다. 다시 불러오려면 ①-1 새로고침을 부른다.
 
@@ -306,7 +318,7 @@ curl -X POST http://localhost:3000/users/1/refresh
 
 **할인 조건**: `onSaleOnly=true`면 추천 후보 중 지금 할인 중인 게임만 남긴다. "할인 중"의 기준은 공통 `deal`과 같아서, 결과의 모든 항목에 `deal`이 있다. 범위는 양 끝을 포함한다(`minDiscount=50`이면 50% 할인도 나온다). 범위의 한쪽만 보내도 된다. `total`과 쪽 나누기도 조건에 맞는 후보만으로 센다. 할인율과 가격의 검사 규칙과 오류 코드는 ⑤ 할인 게임 목록의 `minDiscount`, `maxPrice`와 같다.
 
-할인 조건은 추천 SQL(`db/03_recommend.sql`)의 변수 `@only_discount`, `@min_cut`, `@max_cut`, `@min_price`, `@max_price`로 전해진다. 지금 저장소의 SQL에는 이 변수가 없어서 `onSaleOnly=true`를 보내면 500 `SERVER_ERROR`가 나고, 서버 창에 빠진 변수 이름이 남는다. 할인 조건이 있는 새 추천 SQL로 바뀌면 그대로 동작한다. 조건을 보내지 않는 요청은 두 SQL 모두에서 된다.
+할인 조건은 추천 SQL(`db/03_recommend.sql`)의 변수 `@only_discount`, `@min_cut`, `@max_cut`, `@min_price`, `@max_price`로 전해진다. 지금 저장소의 SQL에는 이 변수가 없어서 `onSaleOnly=true`를 보내면 501 `NOT_IMPLEMENTED`("할인 중인 게임만 보기는 새 추천 SQL이 들어오면 쓸 수 있어요.")가 오고, 서버 창에 빠진 변수 이름(`맞춤 추천: 03_recommend.sql에 할인 변수가 없어서 onSaleOnly=true에 501로 답함 (없는 변수: …)`)이 남는다. SQL에 `@only_discount`가 생기면 코드를 고치지 않아도 바로 동작한다. `@only_discount`는 있는데 보낸 범위의 변수(`@min_cut` 등)가 없거나 결과 칸이 빠진 것처럼 SQL 설정이 잘못된 경우는 500 `SERVER_ERROR`다. 조건을 보내지 않는 요청은 두 SQL 모두에서 된다.
 
 정렬 기준대로 줄 세워 `page`쪽의 20개를 준다(1쪽은 1~20번째, 2쪽은 21~40번째). 마지막 쪽을 넘는 `page`를 보내면 1쪽부터 다시 센다. 예를 들어 3쪽까지 있으면 4쪽은 1쪽, 5쪽은 2쪽이다. 50점을 넘은 후보가 20개보다 많으면 기준에 따라 나오는 게임도 달라진다.
 
@@ -395,9 +407,10 @@ curl -X POST http://localhost:3000/users/1/refresh
 | 400 | `BAD_PRICE_RANGE` | `minPrice`가 `maxPrice`보다 큼 |
 | 400 | `ON_SALE_ONLY_REQUIRED` | 할인율이나 가격 범위를 보냈는데 `onSaleOnly=true`가 아님 |
 | 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 |
-| 500 | `SERVER_ERROR` | 추천 SQL에 쓰려는 변수가 없거나 결과 칸이 빠짐. 지금 저장소 SQL에서 `onSaleOnly=true`를 보낼 때 |
+| 500 | `SERVER_ERROR` | 추천 SQL에 쓰려는 변수(`@only_discount` 말고)가 없거나 결과 칸이 빠짐, SET 줄이 잘못됨 |
+| 501 | `NOT_IMPLEMENTED` | `onSaleOnly=true`인데 추천 SQL에 `@only_discount`가 없음. 지금 저장소 SQL이 그렇다. message는 "할인 중인 게임만 보기는 새 추천 SQL이 들어오면 쓸 수 있어요." |
 
-400 검사는 이 순서로 한다: `priority`, `page`, `onSaleOnly`, 할인율과 가격의 값, 범위의 앞뒤, `onSaleOnly` 없는 범위. 앞에서 걸리면 뒤는 보지 않는다.
+400 검사는 이 순서로 한다: `priority`, `page`, `onSaleOnly`, 할인율과 가격의 값, 범위의 앞뒤, `onSaleOnly` 없는 범위. 앞에서 걸리면 뒤는 보지 않는다. 400 검사와 사용자 확인(404)을 모두 통과한 뒤에 501을 본다.
 
 **화면 팁**
 
@@ -406,7 +419,7 @@ curl -X POST http://localhost:3000/users/1/refresh
 - 추천 이유는 문장으로 풀어 쓴다. 예: "Iron Crown: Dominion(148시간)과 취향 태그 4개가 겹쳐요".
 - 할인 중이 아니면 가격 정보가 없다. "Steam에서 보기" 버튼은 `https://store.steampowered.com/app/{appId}/`로 연결한다.
 
-**직접 해보기**: 브라우저 주소창에 `http://localhost:3000/users/1/recommendations?priority=DISCOUNT`를 넣는다. 할인 조건은 `http://localhost:3000/users/1/recommendations?onSaleOnly=true&minDiscount=50&maxPrice=20000`처럼 붙인다(할인 조건이 있는 추천 SQL일 때).
+**직접 해보기**: 브라우저 주소창에 `http://localhost:3000/users/1/recommendations?priority=DISCOUNT`를 넣는다. 할인 조건은 `http://localhost:3000/users/1/recommendations?onSaleOnly=true&minDiscount=50&maxPrice=20000`처럼 붙인다(할인 조건이 있는 추천 SQL일 때. 지금 저장소 SQL에서는 501이 온다).
 
 ## ④ 위시리스트: `GET /users/{userId}/wishlist`
 
@@ -451,7 +464,7 @@ curl -X POST http://localhost:3000/users/1/refresh
 | `appId`, `title`, `bannerUrl` | Steam 게임 번호, 이름, 배너 그림 주소(없으면 `null`) |
 | `review`, `deal` | 공통 묶음. 없으면 `null` |
 
-위시리스트는 ① 입장할 때 Steam에서 불러온 것이다. Steam에서 바뀐 내용은 다시 입장해야 반영된다. DB의 게임 목록(`game` 테이블)에 없던 게임도 입장할 때 이름과 평가를 받아 추가되지만, 태그와 할인 정보는 비어 있을 수 있다.
+위시리스트는 ① 입장이나 ①-1 새로고침 때 Steam에서 불러온 것이다. Steam에서 바뀐 내용은 ①-1 새로고침을 부르거나, Steam에 마지막으로 물은 지 5분이 지나 다시 입장해야 반영된다. DB의 게임 목록(`game` 테이블)에 없던 게임도 입장할 때 이름과 평가를 받아 추가되지만, 태그와 할인 정보는 비어 있을 수 있다.
 
 **안 될 때**
 
@@ -464,7 +477,7 @@ curl -X POST http://localhost:3000/users/1/refresh
 
 ## ⑤ 할인 게임 목록: `GET /deals`
 
-지금 한국 Steam에서 할인 중인 게임을 준다. 기본은 검증된 게임만, 할인율 높은 순으로 20개씩이다. 로그인 없이도 부를 수 있다. "할인 중"의 기준은 공통 `deal` 설명과 같아서, 할인율 0%인 할인과 이미 끝난 할인은 목록에도 `total`에도 들어가지 않는다. 할인은 서버가 1시간마다 ITAD에서 받아 덮어쓴다. 종료 시각(`expiresAt`)이 지난 할인은 갱신할 때마다 지우고, ITAD 목록에서 빠진 할인은 목록을 끝까지 받았을 때 지운다.
+지금 한국 Steam에서 할인 중인 게임을 준다. 기본은 검증된 게임만, 할인율 높은 순으로 20개씩이다. 로그인 없이도 부를 수 있다. "할인 중"의 기준은 공통 `deal` 설명과 같아서, 할인율 0%인 할인과 이미 끝난 할인은 목록에도 `total`에도 들어가지 않는다. 할인은 서버가 1시간마다 ITAD에서 받아 덮어쓴다. 종료 시각(`expiresAt`)이 지난 할인은 갱신할 때마다 지우고, ITAD 목록에서 빠진 할인은 목록을 끝까지 받았을 때 지운다. 서버에 `ITAD_API_KEY`가 없으면 갱신하지 않아서 DB에 있던 할인을 그대로 쓰고, 서버를 켤 때 서버 창에 경고를 한 줄 남긴다(⑥ 게임 상세의 키 설명과 같은 한 줄).
 
 **보낼 것** (모두 쿼리, 모두 안 보내도 됨)
 
@@ -474,7 +487,7 @@ curl -X POST http://localhost:3000/users/1/refresh
 | `limit` | 한 번에 받을 개수, 1~100 | `20` | `10` |
 | `offset` | 앞에서 건너뛸 개수 | `0` | `20` |
 | `q` | 제목에 이 글자가 들어간 게임만. 대소문자를 가리지 않고, `%`·`_`도 글자 그대로 찾는다. 앞뒤 공백을 뗀 뒤 1~100자 | 없음 | `frost` |
-| `tag` | 이 태그가 붙은 게임만 | 없음 | `Strategy` |
+| `tag` | 이 태그가 붙은 게임만. 대소문자는 가리지 않는다. 비었거나 공백뿐이면(`tag=`, `tag=%20`) 안 보낸 것으로 본다. 없는 태그는 0개다 | 없음 | `Strategy` |
 | `maxPrice` | 할인가가 이 값(원) 이하인 게임만 | 없음 | `20000` |
 | `minDiscount` | 할인율이 이 값(%) 이상인 게임만, 0~100 | 없음 | `50` |
 | `excludeOwnedBy` | 이 사용자(`userId`)가 가진 게임은 뺀다 | 없음 | `1` |
@@ -621,7 +634,7 @@ http://localhost:3000/deals?q=dominion&userId=1
 
 서버는 켜져 있는 동안 같은 규칙으로 게임 정보를 채운다(게임 정보 대기열). 1분마다 확인하고, ① 입장하기가 보유 게임을 새로 불러오면 바로 시작한다. 먼저 게임 정보를 아직 받지 않은 게임(`itad_checked_at`이 빔)을 보유 게임 중 플레이시간이 긴 게임부터 받고, 그다음 누가 가진 게임 중 받은 지 7일이 넘은 게임을 플레이시간이 긴 순으로, 마지막으로 위시리스트에 있는 게임 중 받은 지 7일이 넘은 게임을 다시 받는다. 다시 받을 때는 위 4처럼 ITAD 번호도 다시 확인한다. 아무도 갖지 않았고 위시리스트에도 없는 게임은 이 API를 부를 때만 다시 받는다(위 2). ③ 추천에 쓰는 태그·회사도 이 작업이 채운다.
 
-서버에 `ITAD_API_KEY`가 없으면 ITAD에 묻지 않는다. `game`에 있는 게임은 DB 값 그대로 주고, 없는 게임은 404 `GAME_NOT_FOUND`다.
+서버에 `ITAD_API_KEY`가 없으면 ITAD에 묻지 않는다. `game`에 있는 게임은 DB 값 그대로 주고, 없는 게임은 404 `GAME_NOT_FOUND`다. 게임 정보 대기열과 ⑤의 할인 갱신도 돌지 않는다. 그래서 입장이나 새로고침으로 새로 들어온 게임은 태그가 없어서 ⑨ 내 게임의 매칭 점수와 ③ 추천에 쓰이지 않는다. 이때 서버를 켜면 서버 창에 경고 한 줄(`ITAD_API_KEY가 없어서 게임 정보 받기(태그·회사)와 할인 갱신을 하지 않음. 새로 들어온 게임은 태그가 없어 내 게임 점수와 추천에 쓰이지 않음`)이 한 번 남는다. 키가 있으면 남지 않는다.
 
 **안 될 때**
 
@@ -685,14 +698,20 @@ SQL에 같은 칸 이름이 두 번 나오면(예: `g.title`과 `d.title`) `colu
 
 1. 사용자 번호와 `question`을 검사하고, 그 사용자가 있는지 본다.
 2. AI 설정을 확인한다. `LLM_API_KEY`나 `NL2SQL_DB_PASSWORD`가 비었거나, `NL2SQL_DB_USER`가 비었거나 백엔드 계정(`DB_USER`)과 같으면 501로 답한다. 설정이 다 있으면 `llm` 폴더를 처음 한 번 불러온다. 서버를 켤 때는 불러오지 않아서, `llm` 폴더의 패키지가 설치되지 않았어도 서버와 다른 API는 그대로 되고 질문하기만 501로 답한다. 무엇 때문인지는 서버 창에만 남긴다. AI와 nl2sql 계정의 연결은 첫 질문 때 한 번 만들고 다시 쓴다.
-3. 태그 이름 목록을 nl2sql 계정으로 읽는다. AI가 태그 이름을 정확히 쓰게 하려고 AI에게 주는 설명에 넣는다. 태그는 하루에 몇 개 늘까 말까라서 10분 동안 기억해 두고 다시 쓴다.
-4. `llm` 모듈의 `askQuestion`에 질문, 사용자 번호, 나라(`KR`), 태그 목록을 넘긴다. 모듈이 하는 일은 이렇다.
+3. 같은 사용자가 같은 질문(앞뒤 공백을 뗀 글자가 같음)을 또 보냈는지 본다. 질문하기 버튼을 두 번 누르거나 같은 질문을 바로 다시 보내도 AI를 다시 부르지 않게 하려는 것이다.
+   - 같은 질문을 처리하는 중이면 AI를 다시 부르지 않고 진행 중인 결과를 같이 준다. 그 결과가 실패면 같은 실패를 준다.
+   - 1분 안에 성공(200)한 같은 질문이 있으면 그 결과를 그대로 준다. 그래서 1분 안에는 그사이 DB가 바뀌었어도 같은 표가 온다.
+   - 실패(422, 502, 504, 500)는 기억하지 않아서, 다시 보내면 AI에 다시 묻는다.
+   - 기억은 사용자마다 따로이고, 서버 메모리에 질문 200개까지 둔다. 넘거나 1분이 지난 것은 오래된 것부터 지운다. 서버를 다시 켜면 비워진다.
+   - 이때 서버 창의 한 줄에 `1분 안 같은 질문의 기억한 결과 · AI 0번` 또는 `처리 중인 같은 질문의 결과를 함께 받음 · AI 0번`이 붙는다.
+4. 태그 이름 목록을 nl2sql 계정으로 읽는다. AI가 태그 이름을 정확히 쓰게 하려고 AI에게 주는 설명에 넣는다. 태그는 하루에 몇 개 늘까 말까라서 10분 동안 기억해 두고 다시 쓴다.
+5. `llm` 모듈의 `askQuestion`에 질문, 사용자 번호, 나라(`KR`), 태그 목록을 넘긴다. 모듈이 하는 일은 이렇다.
    - AI에게 표 구조와 규칙과 질문을 주고 `{answerable, sql, reason}`을 받는다. AI가 답할 수 없다고 하면 여기서 끝난다(422 `UNANSWERABLE`).
    - 검사기로 SQL을 검사한다. `LIMIT`이 없으면 `LIMIT 100`을 붙인다.
    - nl2sql 계정 연결에서 `SET @app_uid = 사용자 번호` → 3초 제한 → SQL 한 문장 → `SET @app_uid = NULL` 순서로 실행한다.
    - 검사나 실행에서 실패하면 그 오류를 AI에게 알려 주고 한 번 더 만든다. 그래서 많아야 2번 시도한다. AI 서비스 자체의 오류는 다시 묻지 않는다.
-5. 결과를 위 모양으로 바꿔 준다. 실패했으면 마지막 시도가 어느 단계에서 실패했는지로 오류 코드를 고른다(아래 "안 될 때").
-6. 요청마다 서버 창에 한 줄을 남긴다. 사용자 번호, 결과, 시도 횟수, AI 시간, DB 시간, 실패한 단계와 오류다. 예: `질문하기 · 사용자 1 · 200 · 결과 ok · 시도 1번 · LLM 1911ms · DB 4ms · 전체 1920ms`. AI 서비스의 오류 원문은 서버 창에만 남기고 화면에는 보내지 않는다. 그 줄에 키나 비밀번호 값이 섞이면 `(LLM_API_KEY 값)`처럼 이름으로 바꿔 가린다.
+6. 결과를 위 모양으로 바꿔 준다. 실패했으면 마지막 시도가 어느 단계에서 실패했는지로 오류 코드를 고른다(아래 "안 될 때").
+7. 요청마다 서버 창에 한 줄을 남긴다. 사용자 번호, 결과, 시도 횟수, AI 시간, DB 시간, 실패한 단계와 오류다. 예: `질문하기 · 사용자 1 · 200 · 결과 ok · 시도 1번 · LLM 1911ms · DB 4ms · 전체 1920ms`. AI 서비스의 오류 원문은 서버 창에만 남기고 화면에는 보내지 않는다. 그 줄에 키나 비밀번호 값이 섞이면 `(LLM_API_KEY 값)`처럼 이름으로 바꿔 가린다.
 
 **AI가 만든 SQL을 막는 세 겹** (백엔드용). AI가 실수하거나 누가 질문으로 속이려 해도, 다른 사용자의 데이터를 보거나 DB를 바꾸지 못하게 세 겹으로 막는다. 한 겹이 뚫려도 다음 겹이 막는다.
 
@@ -902,9 +921,12 @@ http://localhost:3000/games?q=lantern&source=itad
 | --- | --- | --- |
 | `PLAYTIME` (기본) | 많이 한 순 | 지금까지 플레이한 시간이 많은 순 |
 | `RECENT` | 최근 순 | 마지막으로 플레이한 시각이 최근인 순. 시각을 모르는 게임은 맨 뒤 |
+| `RECENT_PLAYTIME` | 요즘 많이 한 순 | 최근 2주 플레이 시간(`playtime2Weeks`)이 많은 순. 같으면(모두 0분일 때 포함) 마지막 플레이 순, 곧 `RECENT`와 같은 순서 |
 | `MATCH` | 매칭 높은 순 | 매칭 점수(`matchPoint`)가 높은 순. 같으면 많이 한 순. 점수가 없는(`null`) 게임은 맨 뒤 |
 
-값이 같은 게임끼리는 Steam 게임 번호(`appId`) 순이라(`MATCH`는 많이 한 순 다음에 게임 번호 순), 같은 요청에는 늘 같은 순서가 나오고 쪽을 넘겨도 겹치거나 빠지지 않는다. 마지막 쪽을 넘는 `page`를 보내면 ③ 맞춤 추천처럼 1쪽부터 다시 센다(3쪽까지 있으면 4쪽은 1쪽).
+맞춤 추천 화면 왼쪽 "내 취향" 사이드바의 "요즘 하는 게임"은 `sort=RECENT_PLAYTIME`의 1쪽을 쓰면 된다. 2주 플레이 시간은 Steam에서 마지막으로 불러온 때(입장하기·새로고침, 내 정보의 `lastSyncedAt`)의 값이라, 그 뒤에 한 게임은 다음 불러오기 때 반영된다.
+
+값이 같은 게임끼리는 Steam 게임 번호(`appId`) 순이라(`MATCH`는 많이 한 순 다음에, `RECENT_PLAYTIME`은 마지막 플레이 순 다음에 게임 번호 순), 같은 요청에는 늘 같은 순서가 나오고 쪽을 넘겨도 겹치거나 빠지지 않는다. 마지막 쪽을 넘는 `page`를 보내면 ③ 맞춤 추천처럼 1쪽부터 다시 센다(3쪽까지 있으면 4쪽은 1쪽).
 
 **받는 것** (200). 아래는 더미 DB 1번 사용자의 결과 17개 중 첫 번째만 적은 것이다.
 
@@ -931,7 +953,7 @@ http://localhost:3000/games?q=lantern&source=itad
 | `tasteTags` | 내 취향 태그 이름 1~5위(목록, 1위부터). ③ 맞춤 추천의 `reasons.matchedTags`에 붙는 "N위"와 같은 순위다. 플레이 기록(플레이 시간 1분 이상)이 있는 보유 게임이 없으면 `[]` |
 | `appId`, `title`, `bannerUrl` | Steam 게임 번호, 이름, 배너 그림 주소(없으면 `null`) |
 | `playtimeForever` | 지금까지 플레이한 시간 (분). 화면은 60으로 나눠 시간으로 보여준다 |
-| `playtime2Weeks` | 최근 2주 동안의 플레이 시간 (분). 안 했으면 `0` |
+| `playtime2Weeks` | 최근 2주 동안의 플레이 시간 (분). 안 했으면 `0`. Steam에서 마지막으로 불러온 때의 값이다 |
 | `lastPlayedAt` | 마지막으로 플레이한 시각 (UTC). 한 번도 안 했거나 Steam이 알려 주지 않으면 `null` |
 | `matchPoint` | 매칭 포인트(0~100 정수). ⑥ 게임 상세의 `match.matchPoint`와 같은 계산이라 같은 게임이면 같은 값이다. 아직 취향을 알 수 없으면(취향 태그 0개) `null`. 추천 SQL이 그 게임에서 DB 오류를 내면(예: Steam 평점 50% 미만 게임) 그 게임만 `null`이고 목록은 그대로 온다 |
 
@@ -939,25 +961,32 @@ http://localhost:3000/games?q=lantern&source=itad
 
 1. `userId`, `sort`, `page`를 검사하고 사용자를 찾는다. 검사 순서는 `userId`, `sort`, `page`, 사용자가 있는지다.
 2. `owned_game`에 `game`을 이어 고른 순서로 20개를 읽는다. 마지막 쪽을 넘으면 1쪽을 읽는다. `MATCH`는 보유 게임을 모두 읽어 매칭 점수 순으로 줄 세운 뒤 그 쪽의 20개를 자른다.
-3. `matchPoint`는 ⑥ 게임 상세와 같은 함수로 `db/03_recommend.sql`을 게임 하나씩(`@app`) 실행해 구한다. `MATCH`는 보유 게임 전체, 다른 순서는 그 쪽의 게임만 구한다. 넷씩 동시에 구하고(보유 게임 148개에 약 0.6초), 구한 점수는 사용자마다 서버 메모리에 기억해 다음 요청에 다시 쓴다. 기억은 그 사용자의 입장·새로고침 불러오기가 보유 게임을 바꾸면 그 사용자 것을, 게임 정보(태그·회사)를 새로 저장하면 모두 지우고, 10분이 지나도 다시 구한다. ⑥ 게임 상세와 같은 규칙으로, 추천 SQL이 DB 오류를 낸 게임은 점수를 `null`로 주고 서버 창의 계산 기록 한 줄에 오류 번호별 개수를 남긴다. 그 게임은 기억하지 않고 다음 요청에서 다시 구한다. 잠깐 생긴 오류가 10분 동안 `null`로 남지 않게 하려는 것이다.
-4. `tasteTags`는 `backend/src/library.ts`의 SQL로 계산한다. `db/03_recommend.sql`의 취향 계산(`mine`, `rarity`, `tag_rank`, `taste`)과 같은 규칙이라, 그쪽을 바꾸면 여기도 같이 바꾼다. 플레이 기록이 있는 게임만 쓴다(`playtime_minutes > 0`).
+3. `matchPoint`는 ⑥ 게임 상세와 같은 함수로 `db/03_recommend.sql`을 게임 하나씩(`@app`) 실행해 구한다. `MATCH`는 보유 게임 전체, 다른 순서는 그 쪽의 게임만 구한다. 넷씩 동시에 구하고(보유 게임 148개에 약 0.6초), 구한 점수는 사용자마다 서버 메모리에 기억해 다음 요청에 다시 쓴다. 기억을 지우는 때는 아래와 같다. 바뀐 게 없으면 지우지 않는다.
+   - 그 사용자의 입장·새로고침 불러오기가 보유 게임 목록이나 플레이 시간(총, 2주)을 바꿈: 그 사용자 것만 지운다
+   - 게임 정보 중 점수에 쓰이는 값(태그, 개발사·배급사, 평점, 종류)이 실제로 바뀜: 모두 지운다. ⑥ 게임 상세가 게임 하나를 새로 받으면 바로 지우고, 게임 정보 대기열은 여러 게임을 연달아 받으므로 한 차례가 끝날 때 한 번 지운다. 그래서 대기열이 도는 동안(몇 분)은 그 차례 앞의 점수가 나올 수 있다
+   - 추천 SQL 파일(`db/03_recommend.sql`)의 수정 시각이 바뀜: 모두 지운다. 이 API를 부를 때마다 수정 시각을 보므로, SQL 파일을 고치면 서버를 다시 켜지 않아도 바로 반영된다. SQL 파일은 수정 시각이 바뀌었을 때만 다시 읽는다
+   - 기억한 지 10분이 지남: 다시 구한다
+
+   사용자 500명까지 기억하고, 넘으면 오래 안 쓴 사용자부터 잊는다. 서버 밖에서 DB를 직접 고친 경우(`db/collect.mjs`로 다시 넣기, 직접 SQL)는 서버가 알 수 없어서 최대 10분 동안 옛 점수가 나온다. 바로 바꾸려면 서버를 다시 켠다. ⑥ 게임 상세와 같은 규칙으로, 추천 SQL이 DB 오류를 낸 게임은 점수를 `null`로 주고 서버 창의 계산 기록 한 줄에 오류 번호별 개수를 남긴다. 그 게임은 기억하지 않고 다음 요청에서 다시 구한다. 잠깐 생긴 오류가 10분 동안 `null`로 남지 않게 하려는 것이다.
+4. `tasteTags`는 `backend/src/library.ts`의 SQL로 계산한다. `db/03_recommend.sql`의 취향 계산(`mine`, `rarity`, `tag_rank`, `taste`)과 같은 규칙이라, 그쪽을 바꾸면 여기도 같이 바꾼다. 플레이 기록이 있는 게임만 쓴다(`playtime_minutes > 0`). 계산한 취향 태그도 3번의 점수와 함께 사용자마다 기억하고, 같은 때 지우고, 같은 한도(500명, 10분)를 쓴다. 그래서 맞춤 추천의 "내 취향" 사이드바와 내 게임 탭이 연달아 불러도 취향 SQL은 한 번만 돈다. 같은 사용자의 요청이 거의 동시에 와도 하나씩 차례로 처리해서 한 번만 계산한다.
 
 **안 될 때**
 
 | 상태 | error | 언제 |
 | --- | --- | --- |
 | 400 | `BAD_USER_ID` | `userId`가 숫자가 아님 |
-| 400 | `BAD_SORT` | `sort`가 세 가지 중 하나가 아님 (소문자, 빈 값, 두 번 보냄) |
+| 400 | `BAD_SORT` | `sort`가 네 가지 중 하나가 아님 (소문자, 빈 값, 두 번 보냄). message: "sort는 PLAYTIME, RECENT, RECENT_PLAYTIME, MATCH 중 하나여야 합니다." |
 | 400 | `BAD_PAGE` | `page`가 1 이상의 정수가 아님 (0, 음수, 소수, 글자, 빈 값) |
 | 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 |
 
 **화면 팁**
 
 - 내 게임 탭의 "다른 게임 보기"는 `page`를 1씩 올려 다시 부른다. 마지막 쪽 다음에는 1쪽이 다시 온다. `total`이 20 이하면 버튼을 숨긴다.
-- "매칭 높은 순"(`MATCH`)은 처음 부를 때 보유 게임 수만큼 점수를 구해서 몇백 ms에서 몇 초 걸릴 수 있다(보유 게임 148개에 약 0.7초). 그동안 "불러오는 중" 표시를 한다. 같은 사용자의 다음 요청은 기억해 둔 점수를 써서 빠르다.
+- "매칭 높은 순"(`MATCH`)은 처음 부를 때 보유 게임 수만큼 점수를 구해서 몇백 ms에서 몇 초 걸릴 수 있다(보유 게임 148개에 약 0.6초). 그동안 "불러오는 중" 표시를 한다. 같은 사용자의 다음 요청은 기억해 둔 점수를 써서 빠르다.
 - `matchPoint`가 `null`이면 점수 자리에 "-"를 보여준다.
 - `tasteTags`가 `[]`이면 아직 취향을 알 수 없다는 안내를 보여준다. 플레이 기록이 있어도 그 게임들의 태그 정보가 아직 DB에 없으면 `[]`일 수 있다.
-- Steam이 마지막 플레이 시각을 주지 않는 계정이 있다. 그러면 `lastPlayedAt`이 모두 `null`이라 `RECENT` 순서는 게임 번호 순과 같아진다.
+- Steam이 마지막 플레이 시각을 주지 않는 계정이 있다. 그러면 `lastPlayedAt`이 모두 `null`이라 `RECENT` 순서는 게임 번호 순과 같아진다. 최근 2주에 한 게임이 없으면 `RECENT_PLAYTIME`도 `RECENT`와 같은 순서가 된다.
+- "요즘 하는 게임"에는 `playtime2Weeks`가 0보다 큰 게임만 보여 주고, 하나도 없으면 "최근 2주에 플레이한 게임이 없어요" 같은 안내를 보여주면 된다.
 
 **직접 해보기**: 브라우저 주소창에 `http://localhost:3000/users/1/library?sort=MATCH`를 넣는다.
 
@@ -994,8 +1023,8 @@ http://localhost:3000/games?q=lantern&source=itad
 | 422 | `UNSAFE_SQL` | AI가 만든 SQL이 안전 검사를 통과하지 못해 실행하지 않음 | ⑦ | message를 보여준다 |
 | 422 | `SQL_FAILED` | AI가 만든 SQL을 실행하지 못함 | ⑦ | message를 보여준다 |
 | 500 | `SERVER_ERROR` | 서버 안에서 오류가 남 | 모두 | "잠시 후 다시 시도해 주세요". 백엔드에 알린다 |
-| 501 | `NOT_IMPLEMENTED` | 서버에 질문하기용 AI 설정(`LLM_API_KEY`, `NL2SQL_DB_PASSWORD` 등)이 없거나 `llm` 폴더의 패키지가 설치되지 않음 | ⑦ | "준비 중" 또는 message를 보여준다 |
-| 502 | `STEAM_ERROR` | Steam이 대답하지 않거나 Steam API 키가 틀림 | ① ①-1 | "Steam 연결에 실패했어요. 잠시 후 다시" |
+| 501 | `NOT_IMPLEMENTED` | ⑦: 서버에 질문하기용 AI 설정(`LLM_API_KEY`, `NL2SQL_DB_PASSWORD` 등)이 없거나 `llm` 폴더의 패키지가 설치되지 않음. ③: `onSaleOnly=true`인데 추천 SQL에 할인 변수(`@only_discount`)가 없음 | ③⑦ | "준비 중" 또는 message를 보여준다 |
+| 502 | `STEAM_ERROR` | Steam이 대답하지 않거나 Steam API 키가 틀림. ①은 처음 등록하는 사용자일 때만 온다(이미 있는 사용자는 DB 값으로 200) | ① ①-1 | "Steam 연결에 실패했어요. 잠시 후 다시" |
 | 502 | `ITAD_ERROR` | DB에 없는 게임을 ITAD에서 받다가 ITAD가 대답하지 않음 | ⑥ | "게임 정보를 불러오지 못했어요. 잠시 후 다시" |
 | 502 | `LLM_ERROR` | 질문을 SQL로 바꾸는 AI 서비스가 대답하지 않거나 오류를 줌 | ⑦ | message를 보여준다 |
 | 504 | `QUERY_TIMEOUT` | AI가 만든 SQL이 3초를 넘어 멈춤 | ⑦ | message를 보여준다 |
@@ -1004,7 +1033,7 @@ http://localhost:3000/games?q=lantern&source=itad
 
 ## 프론트엔드: 이 문서를 AI에게 줄 때
 
-AI에게는 이 문서를 Markdown 파일로 통째로 주고, 아래 지시문을 같이 준다. 파일은 문서 이름을 누르고 Export → Markdown을 고르면 받는다.
+AI에게는 이 파일(`docs/api.md`)을 통째로 주고, 아래 지시문을 같이 준다.
 
 ```
 너는 스팀조아 웹의 프론트엔드를 만든다. 함께 준 'API 명세서'가 서버와의 약속이다.
@@ -1051,7 +1080,8 @@ const res2 = await fetch(`${API_BASE}/enter`, {
 - [x] CORS 허용과 JSON 본문 읽기를 켜고, 오류를 `{error, message}` 모양으로 돌려주는 공통 처리를 만든다
 - [x] ⑤ `/deals`를 명세 모양으로 바꾼다
 - [x] ① `/enter`와 ② `/users/{userId}`
-- [x] ①·②·①-1에 `nickname`, `profileUrl`: 새 사용자는 Steam `GetPlayerSummaries`로 닉네임과 프로필 주소를 먼저 받아 함께 넣고(못 받거나 키가 없으면 만들지 않음), 불러올 때마다 갱신한다
+- [x] ①·②·①-1에 `nickname`, `profileUrl`, `avatarUrl`: 새 사용자는 Steam `GetPlayerSummaries`로 닉네임과 프로필 사진 주소(`avatarfull`)를 먼저 받아 함께 넣고(닉네임을 못 받거나 키가 없으면 만들지 않음, 사진은 없어도 만듦), 불러올 때마다 갱신한다. 사진 주소는 `steam_user.profile_url`(Steam 프로필 사진 주소)에 두고 `avatarUrl`로 주며, `profileUrl`은 `steamId`로 만든다
+- [x] ① 입장: 이미 있는 사용자는 Steam이 실패해도 DB 값으로 200(`synced: false`). 5분 규칙은 서버 메모리의 "Steam에 마지막으로 물은 시각"으로 본다. 새 사용자의 첫 불러오기 실패와 Steam 문제가 아닌 실패는 그 시각에 적지 않는다
 - [x] ①-1 새로고침 `/users/{userId}/refresh`: ①의 불러오기를 5분 규칙 없이 한다. 같은 사용자는 10초에 한 번, 진행 중인 불러오기는 함께 기다린다
 - [x] ⑥ `/games/{appId}`와 ④ `/users/{userId}/wishlist`
 - [x] ⑤ 할인 목록에 `userId` → 항목마다 `owned`. 한 쪽의 게임을 쿼리 한 번으로 본다
@@ -1061,12 +1091,14 @@ const res2 = await fetch(`${API_BASE}/enter`, {
 - [x] ⑦ 질문하기 `/ask`: `llm` 폴더의 `askQuestion`에 연결한다. AI가 만든 SQL은 nl2sql 계정 연결로만 실행하고, 서버에 AI 설정이 없으면 501. 결과의 줄은 칸 순서대로 값이 든 목록으로 바꾼다
 - [x] 주기 작업 · 게임 정보 대기열: 게임 정보를 아직 받지 않은 게임(`itad_checked_at`이 빔)을 보유 플레이시간이 긴 순으로 ITAD에서 받고, 그다음 받은 지 7일이 넘은 보유 게임(플레이시간이 긴 순)과 위시리스트 게임을 다시 받는다. 서버를 켤 때 한 번, 그다음 1분마다, ① 입장과 ①-1 새로고침 뒤 바로
 - [x] 주기 작업 · 할인 갱신: 1시간마다(`DEAL_REFRESH_MINUTES`, 0이면 끔) ITAD에서 한국 Steam 할인을 끝까지 받아 `discounted_game`에 덮어쓴다. 종료 시각이 지난 할인은 매번 지우고, 이번에 안 온 할인은 끝까지 받았을 때만 지운다. 서버를 켤 때 마지막 갱신이 1시간보다 오래됐거나 할인이 없으면 바로 한 번
+- [x] 주기 작업 · ITAD 키가 없을 때: 게임 정보 대기열과 할인 갱신이 돌지 않는다. 서버를 켤 때 서버 창에 경고를 한 줄 남긴다(⑥ 게임 상세의 키 설명과 같은 한 줄). 키가 있으면 남기지 않고, 키 값은 적지 않는다
 
 **백엔드가 꼭 지킬 것**
 
 - 키와 비밀번호(`STEAM_API_KEY`, `ITAD_API_KEY`, DB 비밀번호, `LLM_API_KEY`, `NL2SQL_DB_PASSWORD`)는 `.env`에만 두고 코드와 GitHub에는 넣지 않는다.
 - AI가 만든 SQL은 nl2sql 계정 연결로만 실행한다. 백엔드 계정(`DB_USER`)의 연결로 실행하는 길을 만들지 않는다.
-- 추천은 `03_recommend.sql`의 쿼리를 그대로 실행한다. `SET @uid, @cc='KR', @min_score=80, @min_reviews=500, @min_match=50, @priority, @app, @page`와 할인 조건 `@only_discount`(0 또는 1), `@min_cut`, `@max_cut`, `@min_price`, `@max_price`, 모두 13개를 쿼리와 같은 DB 연결에서 실행해야 한다. @변수는 연결마다 따로이고 다음에 넣기 전까지 그 연결에 남으므로, 쓰지 않는 할인 조건도 매번 0이나 `NULL`로 넣는다. 쓰려는 변수가 SQL에 없으면 실행하지 않고 500으로 알린다.
+- 추천은 `03_recommend.sql`의 쿼리를 그대로 실행한다. `SET @uid, @cc='KR', @min_score=80, @min_reviews=500, @min_match=50, @priority, @app, @page`와 할인 조건 `@only_discount`(0 또는 1), `@min_cut`, `@max_cut`, `@min_price`, `@max_price`, 모두 13개를 쿼리와 같은 DB 연결에서 실행해야 한다. @변수는 연결마다 따로이고 다음에 넣기 전까지 그 연결에 남으므로, 쓰지 않는 할인 조건도 매번 0이나 `NULL`로 넣는다. 쓰려는 변수가 SQL에 없으면 실행하지 않고 500으로 알린다. 다만 `onSaleOnly=true`인데 `@only_discount`가 없으면 아직 없는 기능이라 501 `NOT_IMPLEMENTED`로 알린다.
+- `03_recommend.sql`은 서버가 읽어서 나눈 결과를 기억하고, 파일 수정 시각이 바뀌었을 때만 다시 읽는다. 바뀌면 ⑨ 내 게임이 기억해 둔 점수와 취향을 모두 지운다. 그래서 SQL 파일을 고치면 서버를 다시 켜지 않아도 바로 반영된다. DB를 직접 고친 경우(`db/collect.mjs`, 직접 SQL)는 서버가 알 수 없으므로, 내 게임 점수를 바로 바꾸려면 서버를 다시 켠다.
 - `03_recommend.sql`의 SET 줄(`WITH`로 시작하는 줄 앞에 있는 SET 문장)은 기본값으로 먼저 실행된다. 같은 DB 연결에서 ① SET 줄을 위에서부터 한 문장씩 실행하고 ② 백엔드의 13개로 덮어쓴 뒤 ③ `WITH`부터 끝까지를 실행한다. 그래서 13개가 아닌 변수(예: `@cluster_threshold`)는 SET 줄에만 정해 두면 그 값이 쓰인다. `WITH` 앞에는 주석과 `@변수`에 값을 넣는 SET 문장만 둔다. SELECT 같은 다른 문장이나 `SET SESSION`, `SET @@…`가 있으면 아무것도 실행하지 않고 500으로 알린다. SET 줄 실행이 실패해도 500이다. 여러 문장을 한 번에 보내는 설정(`multipleStatements`)은 켜지 않는다.
 - mysql2 연결 설정에 `charset: 'UTF8MB4_0900_AI_CI'`를 넣는다. 없으면 @변수 비교에서 'Illegal mix of collations' 오류가 난다.
 - 같은 설정에 `decimalNumbers: true`(가격을 숫자로)와 `dateStrings: ['DATE']`(출시일을 날짜 글자로)를 넣는다. 시간대(`timezone`)는 기본값 그대로 둔다.

@@ -11,6 +11,7 @@
  * 5. 결과를 서버 창에 한 줄로 남긴다.
  *
  * 서버에 ITAD 키가 없거나 .env의 DEAL_REFRESH_MINUTES가 0이면 돌지 않는다.
+ * ITAD 키가 없을 때는 서버를 켤 때 index.ts가 서버 창에 경고를 한 줄 남긴다.
  * 형식 검사와 그림 고르기는 db/collect.mjs의 할인 받기와 같은 규칙이다.
  */
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
