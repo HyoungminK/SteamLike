@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useEffectEvent } from 'react';
 import './App.css';
 import {
   enterSteamUser,
@@ -9,6 +9,7 @@ import {
   getGameDetail,
   askQuestion,
   getUserLibrary,
+  steamLoginUrl,
 } from './api';
 
 // 5. 게임 배너 컴포넌트 (Fallback 헤더 및 에러 처리)
@@ -154,8 +155,43 @@ export default function App() {
     return () => window.removeEventListener('steamjoa_auth_error', handleAuthError);
   }, []);
 
+  // Steam으로 로그인(①-2)에서 돌아오면 주소 뒤에 ?steamId=17자리나 ?steamLogin=cancel, fail이 붙어 온다.
+  // 아래 자동 로그인 effect가 처음 실행될 때 한 번 읽어 여기에 남기고, 주소창의 쿼리는 지운다.
+  // 개발 모드의 StrictMode는 effect를 두 번 실행하는데, 첫 번째 실행이 쿼리를 지워서 두 번째 실행은 쿼리를 볼 수 없다.
+  // ref는 두 번째 실행에도 그대로 남으므로, 두 번째 실행도 처음 읽은 값을 보고 같은 판단을 한다.
+  // steamId: 17자리 숫자일 때만 담는다. result: 'login'(SteamID를 받음), 'cancel', 'fail', 없으면 null.
+  // handled: 이미 처리했는지다. 두 번째 실행이 POST /enter를 또 부르거나 알림을 또 띄우지 않게 한다
+  const steamReturnRef = useRef(null);
+
   // 1. 자동 로그인 처리
   useEffect(() => {
+    if (steamReturnRef.current === null) {
+      const params = new URLSearchParams(window.location.search);
+      const steamId = params.get('steamId');
+      const steamLogin = params.get('steamLogin');
+      let result = null;
+      if (steamId !== null) result = /^\d{17}$/.test(steamId) ? 'login' : 'fail';
+      else if (steamLogin === 'cancel' || steamLogin === 'fail') result = steamLogin;
+      steamReturnRef.current = { steamId: result === 'login' ? steamId : null, result, handled: false };
+      if (steamId !== null || steamLogin !== null) {
+        // 주소창에서 쿼리만 지운다(경로와 # 뒤는 그대로). 새로고침해도 같은 결과를 다시 처리하지 않게 하려는 것이다
+        window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash);
+      }
+    }
+    const steamReturn = steamReturnRef.current;
+    // Steam에서 SteamID를 받았으면 아래 "Steam으로 로그인에서 돌아왔을 때" effect가 그 SteamID로 입장한다.
+    // 그래서 여기서는 기억해 둔 예전 SteamID로 자동 입장하지 않는다
+    if (steamReturn.result === 'login') return;
+    // 취소나 실패는 알림만 한 번 띄우고, 아래의 원래 자동 입장은 그대로 한다
+    if (steamReturn.result !== null && !steamReturn.handled) {
+      steamReturn.handled = true;
+      showToast(
+        steamReturn.result === 'cancel'
+          ? 'Steam 로그인을 취소했어요.'
+          : 'Steam 로그인을 확인하지 못했어요. 다시 시도하거나 SteamID를 직접 넣어 주세요.'
+      );
+    }
+
     const savedSteamId = localStorage.getItem('steamjoa_steamId');
     if (savedSteamId) {
       setLoading(true);
@@ -224,6 +260,21 @@ export default function App() {
       setSyncing(false);
     }
   };
+
+  // Steam으로 로그인(①-2)에서 SteamID를 받아 돌아왔을 때 그 SteamID로 입장한다.
+  // 성공·실패 문구는 handleLogin의 것을 그대로 쓴다. 주소의 쿼리는 위 자동 로그인 effect가 먼저 읽어 steamReturnRef에 두었다.
+  // useEffectEvent는 effect 안에서 부를 함수를 만든다. effect를 다시 실행시키지 않으면서 늘 최신 handleLogin을 부른다.
+  // 이 effect가 handleLogin 선언보다 아래에 있는 것은, 선언되기 전의 함수를 쓰지 않으려는 것이다
+  const loginWithSteamId = useEffectEvent((steamId) => {
+    handleLogin(steamId);
+  });
+  useEffect(() => {
+    const steamReturn = steamReturnRef.current;
+    if (steamReturn?.result === 'login' && !steamReturn.handled) {
+      steamReturn.handled = true; // StrictMode의 두 번째 실행에서는 여기서 멈춰 POST /enter가 한 번만 불린다
+      loginWithSteamId(steamReturn.steamId);
+    }
+  }, []);
 
   const handleLogout = () => {
     localStorage.removeItem('steamjoa_userId');
@@ -476,8 +527,19 @@ export default function App() {
                 내 Steam 기록으로<br />지금 살 만한 할인 게임을
               </h1>
               <p className="lede">
-                SteamID 또는 프로필 주소를 입력하면 보유 게임과 플레이 시간으로 취향을 읽어 맞춤 할인을 추천해 드려요.
+                Steam으로 로그인하거나 SteamID·프로필 주소를 입력하면 보유 게임과 플레이 시간으로 취향을 읽어 맞춤 할인을 추천해 드려요.
               </p>
+
+              {/* ①-2 Steam으로 로그인: fetch가 아니라 브라우저 자체를 서버 주소로 보낸다. 돌아오면 위의 effect들이 처리한다 */}
+              <button
+                type="button"
+                className="btn steam-login"
+                disabled={syncing}
+                onClick={() => window.location.assign(steamLoginUrl())}
+              >
+                Steam으로 로그인
+              </button>
+              <div className="or-divider">또는</div>
 
               <form
                 className="sync-form"

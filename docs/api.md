@@ -47,8 +47,8 @@
 | --- | --- |
 | 서버 주소 | 개발 중에는 `http://localhost:3000`. 프론트는 이 주소를 설정 한 곳에만 적고 가져다 쓴다 |
 | 다른 주소에서 부르기 | 프론트 개발 서버(예: `http://localhost:5173`)에서 불러도 막히지 않게 서버가 CORS를 허용한다 |
-| 응답 모양 | 항상 JSON. 칸 이름은 소문자로 시작해 단어마다 대문자(camelCase): `ownedCount`, `discountRate` |
-| 로그인 | 없다. 입장(`POST /enter`)에서 받은 `userId`를 화면이 기억했다가 다음 주소에 넣는다 |
+| 응답 모양 | 항상 JSON. 칸 이름은 소문자로 시작해 단어마다 대문자(camelCase): `ownedCount`, `discountRate`. ①-2 Steam으로 로그인만 JSON이 아니라 302(브라우저를 다른 주소로 보냄)로 답한다 |
+| 로그인 | 본인 인증은 없다. ①-2는 SteamID를 찾아 주는 편의 기능이고, 받은 SteamID로 ①을 부른다. 입장(`POST /enter`)에서 받은 `userId`를 화면이 기억했다가 다음 주소에 넣는다 |
 | `steamId` | 17자리 숫자지만 항상 글자(`"76561198000000001"`)로 주고받는다. 자바스크립트 숫자는 16자리를 넘으면 끝자리가 바뀐다 |
 | `userId`, `appId` | 숫자. `userId`는 우리 DB의 사용자 번호, `appId`는 Steam 게임 번호 |
 | 시각 | 세계 표준시(UTC) 글자: `"2026-11-08T02:06:34.000Z"`. 끝의 Z가 UTC 표시다. `new Date(값)`에 넣으면 브라우저가 한국 시간으로 바꿔 보여준다 |
@@ -104,13 +104,14 @@
 
 ## 한눈에 보기
 
-API는 모두 11개이고, 그중 지금 화면(`frontend/src`)이 부르는 것은 7개다. ①-1 새로고침, ② 내 정보, ⑧ 게임 검색은 백엔드에는 있지만 화면에서 아직 안 쓴다.
+API는 모두 12개이고, 그중 지금 화면(`frontend/src`)이 부르는 것은 8개다. 그 가운데 ①-2 Steam으로 로그인은 `fetch`로 부르지 않고 브라우저를 그 주소로 보낸다. ①-1 새로고침, ② 내 정보, ⑧ 게임 검색은 백엔드에는 있지만 화면에서 아직 안 쓴다.
 
 | 번호 | 하는 일 | 방식 | 주소 | 쓰는 화면 |
 | --- | --- | --- | --- | --- |
 | ⓪ | 서버가 켜져 있는지 확인 | GET | `/health` | 개발 중 확인용 |
 | ① | 입장하기: Steam 계정 등록·불러오기 | POST | `/enter` | 첫 화면 "시작하기"와 위쪽 입력 칸, 페이지를 열 때 기억한 SteamID로 자동 입장 |
 | ①-1 | 새로고침: 보유 게임·위시리스트 다시 불러오기 | POST | `/users/{userId}/refresh` | 화면에서 아직 안 씀 |
+| ①-2 | Steam으로 로그인: Steam 로그인 화면에서 SteamID를 받아 화면으로 돌려보냄 | GET | `/auth/steam` → `/auth/steam/return` | 첫 화면 "Steam으로 로그인" 버튼. `fetch`가 아니라 브라우저를 보낸다 |
 | ② | 내 정보 | GET | `/users/{userId}` | 화면에서 아직 안 씀. 위쪽 내 정보는 ① 입장 응답으로 그린다 |
 | ③ | 맞춤 추천 | GET | `/users/{userId}/recommendations` | 맞춤 추천 탭 |
 | ④ | 위시리스트 | GET | `/users/{userId}/wishlist` | 위시리스트 탭 |
@@ -124,7 +125,7 @@ API는 모두 11개이고, 그중 지금 화면(`frontend/src`)이 부르는 것
 
 (그림: 스팀조아 화면 흐름 · 입장 후 화면 5개 — 예전 Claude 문서 「스팀조아 API 명세서」에 있음)
 
-입장(①)에서 받은 `userId`를 브라우저에 저장해 두고, ①-1 새로고침, ②~⑤ 화면, ⑦ 질문하기, ⑨ 내 게임을 부를 때 주소에 넣는다. 추천·위시리스트·할인 목록·검색(⑧)에서 게임을 누르면 ⑥ 상세로 간다.
+첫 화면에서 "Steam으로 로그인"을 누르면 ①-2가 Steam에서 SteamID를 받아 화면으로 돌려보내고, 화면은 그 SteamID로 ①을 부른다(①-2 → ①). SteamID를 직접 넣으면 바로 ①이다. 입장(①)에서 받은 `userId`를 브라우저에 저장해 두고, ①-1 새로고침, ②~⑤ 화면, ⑦ 질문하기, ⑨ 내 게임을 부를 때 주소에 넣는다. 추천·위시리스트·할인 목록·검색(⑧)에서 게임을 누르면 ⑥ 상세로 간다.
 
 ## ① 입장하기: `POST /enter`
 
@@ -269,6 +270,80 @@ document.addEventListener('visibilitychange', async () => {
 ```
 curl -X POST http://localhost:3000/users/1/refresh
 ```
+
+## ①-2 Steam으로 로그인: `GET /auth/steam`
+
+첫 화면의 "Steam으로 로그인" 버튼이 쓴다. SteamID를 몰라도 Steam 사이트에서 로그인하면, 서버가 17자리 SteamID를 확인해 화면으로 돌려보내고 화면은 그 SteamID로 ① 입장하기(`POST /enter`)를 부른다. Steam OpenID 2.0을 쓴다. SteamID나 프로필 주소를 직접 넣는 입장도 그대로 있다.
+
+**본인 인증이 아니다.** 토큰이나 세션을 만들지 않고, 다른 API는 지금처럼 `userId`만 받는다. SteamID를 찾아 ①에 넘겨 주는 편의 기능이다. 이 두 주소는 DB를 읽거나 쓰지 않고, 사용자 등록과 불러오기는 이어서 부르는 ①이 한다.
+
+다른 API와 달리 화면이 `fetch`로 부르지 않는다. 브라우저 자체를 이 주소로 보내고(`window.location.assign`), 서버는 JSON 대신 302로 브라우저를 다른 주소로 보낸다.
+
+1. 화면이 브라우저를 `GET /auth/steam`으로 보낸다.
+2. 서버가 302로 Steam 로그인 화면(`https://steamcommunity.com/openid/login?…`)으로 보낸다.
+3. 사용자가 Steam에서 로그인하거나 취소하면, Steam이 브라우저를 `GET /auth/steam/return?openid.…`으로 돌려보낸다.
+4. 서버가 받은 값을 확인하고 Steam에 서명이 진짜인지 묻는다(아래 "서버가 하는 일").
+5. 서버가 302로 화면(`FRONTEND_URL`)에 돌려보낸다. 성공이면 주소 뒤에 `?steamId=17자리`가 붙는다.
+6. 화면이 주소의 쿼리를 지우고 그 SteamID로 ①을 부른다.
+
+**보낼 것**: 없다. 브라우저를 `GET /auth/steam`으로 보내기만 한다. `/auth/steam/return`은 Steam이 브라우저를 보내는 주소라서 화면이 직접 부르지 않는다.
+
+**받는 것**: JSON이 아니라 302다. `Location` 머리말에 다음 주소가 있다.
+
+`GET /auth/steam`은 Steam 로그인 화면으로 보낸다. 쿼리는 아래 6개다.
+
+| 쿼리 | 값 |
+| --- | --- |
+| `openid.ns` | `http://specs.openid.net/auth/2.0` |
+| `openid.mode` | `checkid_setup` (로그인 화면을 보여 달라는 뜻) |
+| `openid.return_to` | `{BACKEND_URL}/auth/steam/return` (로그인 뒤 돌아올 주소) |
+| `openid.realm` | `{BACKEND_URL}` (Steam 화면에 보이는 사이트 주소) |
+| `openid.identity`, `openid.claimed_id` | `http://specs.openid.net/auth/2.0/identifier_select` (계정은 Steam 화면에서 고름) |
+
+`GET /auth/steam/return`은 결과에 따라 화면으로 돌려보낸다.
+
+| 결과 | 돌아오는 주소 | 화면이 할 일 |
+| --- | --- | --- |
+| 성공 | `{FRONTEND_URL}/?steamId=76561198000000001` | 쿼리를 지우고 그 SteamID로 ① 입장하기. 이때는 기억해 둔 예전 SteamID로 자동 입장하지 않는다 |
+| 취소 | `{FRONTEND_URL}/?steamLogin=cancel` | 쿼리를 지우고 "Steam 로그인을 취소했어요." |
+| 그 밖의 실패 | `{FRONTEND_URL}/?steamLogin=fail` | 쿼리를 지우고 "Steam 로그인을 확인하지 못했어요. 다시 시도하거나 SteamID를 직접 넣어 주세요." |
+
+서버 주소 두 가지는 `backend/.env`에서 정한다. 비었거나 http, https 주소가 아니면 기본값을 쓰고, 끝의 `/`는 뺀다.
+
+| 설정 | 뜻 | 기본값 |
+| --- | --- | --- |
+| `BACKEND_URL` | 브라우저가 이 서버를 여는 주소. Steam이 돌아올 주소(`openid.return_to`)를 만든다 | `http://localhost:3000` |
+| `FRONTEND_URL` | 로그인 뒤 돌아갈 화면 주소 | `http://localhost:5173` |
+
+프론트 개발 서버를 5173이 아닌 포트로 켰거나 다른 주소로 열면 `FRONTEND_URL`을, 다른 컴퓨터에서 이 서버를 열면 `BACKEND_URL`도 그 주소로 바꾸고 서버를 다시 켠다.
+
+**서버가 하는 일** (백엔드용, `GET /auth/steam/return`)
+
+쿼리는 `req.originalUrl`에서 직접 읽는다. 같은 이름이 두 번 오면 실패다. 아래를 차례로 확인하고, 하나라도 틀리면 실패다. 앞 단계에서 걸리면 Steam에 묻지 않는다.
+
+1. `openid.mode`가 `id_res`다. `cancel`이면 취소로 돌려보낸다.
+2. `openid.op_endpoint`가 정확히 `https://steamcommunity.com/openid/login`이다.
+3. `openid.return_to`가 정확히 `{BACKEND_URL}/auth/steam/return`이다.
+4. `openid.claimed_id`가 `https://steamcommunity.com/openid/id/17자리` 모양(`http`도 받음)이고 `openid.identity`와 같다.
+5. `openid.signed`(쉼표 목록)에 `op_endpoint`, `claimed_id`, `identity`, `return_to`, `response_nonce`, `assoc_handle`이 모두 있다.
+6. 받은 `openid.*` 값을 그대로 두고 `openid.mode`만 `check_authentication`으로 바꿔 `https://steamcommunity.com/openid/login`에 POST(`application/x-www-form-urlencoded`)한다. 10초 안에 200이 오고, 답의 한 줄이 정확히 `is_valid:true`일 때만 성공이다.
+
+6번이 핵심이다. 1~5번은 주소에 붙은 글자만 보는 것이라 누구나 손으로 같은 주소를 만들 수 있다. 6번이 없으면 남의 SteamID를 넣어 꾸민 주소로 그 사람으로 들어올 수 있다.
+
+실패하면 서버 창에 `Steam 로그인 확인 실패: 까닭` 한 줄을 남긴다(취소도 한 줄). SteamID, 쿼리 값, 서명 값은 적지 않고, 성공은 적지 않는다. 예상하지 못한 오류도 잡아서 실패로 돌려보낸다. 이 주소는 어떤 경우에도 JSON으로 답하지 않는다.
+
+서버에 `STEAM_API_KEY`가 없어도 이 확인은 된다. 다만 키가 없으면 DB에 없는 새 사용자는 이어서 부르는 ①에서 404 `STEAM_ID_NOT_FOUND`다(① 입장하기의 규칙 그대로).
+
+**안 될 때**: 새 오류 코드는 없다. 실패는 모두 화면 주소로 돌아온다.
+
+| 언제 | 돌아오는 주소 | 서버 창 |
+| --- | --- | --- |
+| Steam 화면에서 취소 | `?steamLogin=cancel` | `Steam 로그인 확인 실패: Steam 화면에서 로그인을 취소함 …` |
+| 위 1~5번 중 하나가 틀림, 같은 이름이 두 번 옴 | `?steamLogin=fail` | 틀린 단계 (예: `openid.return_to가 이 서버의 돌아올 주소와 다름`) |
+| Steam이 서명을 인정하지 않음, 10초 안에 답이 없음, Steam에 묻지 못함 | `?steamLogin=fail` | `Steam이 서명을 인정하지 않음 …` 등 |
+| 성공했지만 이어서 부른 ①이 실패 (예: 키가 없을 때 새 사용자) | `?steamId=…` | 없음. 화면은 ①의 오류 문구를 보여준다 |
+
+**직접 해보기**: 프론트 개발 서버를 켠 채 브라우저 주소창에 `http://localhost:3000/auth/steam`을 넣는다. Steam 로그인 화면이 열리고, 로그인하면 `http://localhost:5173/`로 돌아와 입장한다. `http://localhost:3000/auth/steam/return`을 그대로 열면 확인할 값이 없어서 `?steamLogin=fail`로 돌아온다.
 
 ## ② 내 정보: `GET /users/{userId}`
 
@@ -1083,6 +1158,7 @@ const res2 = await fetch(`${API_BASE}/enter`, {
 - [x] ①·②·①-1에 `nickname`, `profileUrl`, `avatarUrl`: 새 사용자는 Steam `GetPlayerSummaries`로 닉네임과 프로필 사진 주소(`avatarfull`)를 먼저 받아 함께 넣고(닉네임을 못 받거나 키가 없으면 만들지 않음, 사진은 없어도 만듦), 불러올 때마다 갱신한다. 사진 주소는 `steam_user.profile_url`(Steam 프로필 사진 주소)에 두고 `avatarUrl`로 주며, `profileUrl`은 `steamId`로 만든다
 - [x] ① 입장: 이미 있는 사용자는 Steam이 실패해도 DB 값으로 200(`synced: false`). 5분 규칙은 서버 메모리의 "Steam에 마지막으로 물은 시각"으로 본다. 새 사용자의 첫 불러오기 실패와 Steam 문제가 아닌 실패는 그 시각에 적지 않는다
 - [x] ①-1 새로고침 `/users/{userId}/refresh`: ①의 불러오기를 5분 규칙 없이 한다. 같은 사용자는 10초에 한 번, 진행 중인 불러오기는 함께 기다린다
+- [x] ①-2 Steam으로 로그인 `/auth/steam`, `/auth/steam/return`: Steam OpenID 2.0으로 SteamID를 확인해 화면으로 302(성공 `?steamId=`, 취소·실패 `?steamLogin=`). 돌아온 값의 모양을 본 뒤 Steam에 `check_authentication`으로 서명을 물어 `is_valid:true`일 때만 믿는다. 새 npm 패키지, DB, 토큰, 세션은 쓰지 않는다. 주소는 `BACKEND_URL`, `FRONTEND_URL`
 - [x] ⑥ `/games/{appId}`와 ④ `/users/{userId}/wishlist`
 - [x] ⑤ 할인 목록에 `userId` → 항목마다 `owned`. 한 쪽의 게임을 쿼리 한 번으로 본다
 - [x] ⑨ 내 게임 `/users/{userId}/library`: 보유 게임을 많이 한 순, 최근 순으로 20개씩(마지막 쪽 다음은 1쪽), 내 취향 태그 1~5위(`tasteTags`), 게임마다 `matchPoint`(⑥ 게임 상세와 같은 계산, 사용자마다 기억)와 매칭 높은 순(`sort=MATCH`)
