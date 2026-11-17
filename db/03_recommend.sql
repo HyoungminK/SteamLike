@@ -1,3 +1,13 @@
+-- 03_recommend_original_filter.sql | original scoring preserved, shared discount filtering
+-- 공통 입력 (두 버전 동일):
+-- @uid: 사용자번호, @cc: 국가, @min_score/@min_reviews: Steam 검증 최소값
+-- @min_match: 최소 매치포인트, @priority: MATCH/RATING/DISCOUNT/PRICE/ENDING
+-- @app: 특정 앱 단건 점수(NULL이면 일반 추천), @page: 20개 단위 페이지
+-- @only_discount: 0=전체 GAME 추천, 1=실제 활성 할인이 있는 게임만 추천
+-- @min_cut/@max_cut: 최소/최대 할인율(%), @min_price/@max_price: 최소/최대 할인가
+-- 할인 상세 조건은 @only_discount=1일 때만 적용. NULL이면 해당 조건 생략.
+-- 주의: 전체 추천에서도 할인 중인 게임은 할인 가산점(원본 규칙)을 받음.
+-- @app 단건 조회는 모든 후보/할인 조건을 우회함.
 -- 스팀조아 맞춤 추천: 매칭 포인트(100점), 추천 이유, 사용자가 고른 우선순위 · 03_recommend.sql
 -- 입력
 --   @uid          사용자번호
@@ -18,7 +28,10 @@
 -- 우선순위 순으로 줄 세워 그 쪽의 20개를 준다. 후보가 20개보다 많으면 우선순위에 따라 나오는 게임도 달라진다.
 -- 할인율·가격·마감 순에서는 할인 중이 아닌 게임이, 마감 순에서는 종료일을 모르거나 이미 끝난 할인도 맨 뒤로 간다.
 -- 실행: 아래 SET 줄의 값만 바꿔서 파일 전체를 실행 (게임 하나만 보려면 @app에 그 게임 번호)
-SET @uid = 1, @cc = 'KR', @min_score = 80, @min_reviews = 500, @min_match = 50, @priority = 'MATCH', @app = NULL, @page = 1;
+SET @uid = 1, @cc = 'KR', @min_score = 80, @min_reviews = 500,
+    @min_match = 50, @priority = 'MATCH', @app = NULL, @page = 1,
+    @only_discount = 0, @min_cut = NULL, @max_cut = NULL,
+    @min_price = NULL, @max_price = NULL;
 
 WITH
 -- ① 내 게임마다 무게: 총 플레이시간과 최근 2주 플레이시간을 로그로 완만하게 더함
@@ -26,7 +39,7 @@ mine AS (
   SELECT steam_app_id,
          LN(1 + playtime_minutes / 60) + LN(1 + playtime_2weeks_minutes / 60) AS w
   FROM owned_game
-  WHERE user_id = @uid
+  WHERE user_id = @uid AND playtime_minutes > 0
 ),
 -- ② 태그 희소도: 붙은 게임이 많은 흔한 태그일수록 작음
 rarity AS (
@@ -61,12 +74,22 @@ cand AS (
          g.steam_review_score, g.steam_review_count,
          IF(d.discount_rate IS NULL, 0, LEAST(10, FLOOR(d.discount_rate / 10))) AS discount_bonus
   FROM game g
-  LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id AND d.country_code = @cc
+  LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id
+       AND d.country_code = @cc
+       AND d.discount_rate > 0
+       AND (d.expires_at IS NULL OR d.expires_at > NOW())
   WHERE (@app IS NULL
          AND (g.type IS NULL OR g.type = 'game')
          AND g.steam_review_score >= @min_score AND g.steam_review_count >= @min_reviews
          AND NOT EXISTS (SELECT 1 FROM owned_game o
-                         WHERE o.user_id = @uid AND o.steam_app_id = g.steam_app_id))
+                         WHERE o.user_id = @uid AND o.steam_app_id = g.steam_app_id)
+         AND (COALESCE(@only_discount, 0) = 0 OR (
+              d.itad_game_id IS NOT NULL
+              AND (@min_cut IS NULL OR d.discount_rate >= @min_cut)
+              AND (@max_cut IS NULL OR d.discount_rate <= @max_cut)
+              AND (@min_price IS NULL OR d.sale_price >= @min_price)
+              AND (@max_price IS NULL OR d.sale_price <= @max_price)
+         )))
      OR g.steam_app_id = @app
 ),
 -- ⑥ 취향 태그 점수 (최대 80): 후보가 가진 내 취향 태그 점수의 합 / Top 5 점수의 합
