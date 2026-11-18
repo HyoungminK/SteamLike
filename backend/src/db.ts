@@ -18,7 +18,10 @@ import { REBUILD_DB, reportError, reportProblem } from './serverLog';
  */
 export const db = mysql.createPool({
   host: process.env.DB_HOST,
-  port: Number(process.env.DB_PORT ?? 3306), // .env에 DB_PORT 줄이 아예 없으면 MySQL 기본 포트 3306을 쓴다
+  // .env에 DB_PORT 줄이 없거나 DB_PORT= 처럼 값이 비어 있으면 MySQL 기본 포트 3306을 쓴다.
+  // ||는 왼쪽이 빈 글자('')면 오른쪽 값을 쓴다는 뜻이다. 빈 글자를 그대로 숫자로 바꾸면 0이 된다.
+  // mysql2도 0을 받으면 3306으로 바꿔 주지만, 그 동작에 기대지 않고 여기서 바로 정해 둔다
+  port: Number((process.env.DB_PORT ?? '').trim() || 3306),
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME,

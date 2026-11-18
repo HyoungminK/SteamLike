@@ -218,10 +218,15 @@ export function explain(e: unknown): Advice {
       detail: said };
   }
   // 추천 SQL 파일의 모양이 백엔드가 기대하는 것과 다를 때 recommendSql.ts가 던지는 오류다.
-  // SET 줄이 이상하거나 실행되지 않음, 쓰려는 변수가 없음, 결과 칸 빠짐이 여기 든다
-  if (firstLine.startsWith('03_recommend.sql')) {
-    return { key: `recommend-sql:${firstLine}`, what: '추천 SQL 파일(db/03_recommend.sql)이 백엔드가 기대하는 모양이 아니에요',
-      why: firstLine, fix: '최근에 db/03_recommend.sql을 바꿨다면 원래 파일로 되돌리세요. 새 추천 SQL을 넣는 중이면 이 블록을 추천 SQL 담당과 백엔드 담당에게 보내 주세요' };
+  // WITH 줄이 없음, SET 줄이 이상하거나 실행되지 않음, 쓰려는 변수가 없음, 결과 칸 빠짐이 여기 든다.
+  // 설명은 대부분 "03_recommend.sql…"로 시작하지만, WITH 줄이 없을 때는 파일 경로 전체(예: C:\dev\SteamLike\db\03_recommend.sql)로
+  // 시작한다. 그래서 앞의 경로를 떼고 파일 이름부터 본다. 원인 줄에도 경로를 뺀 설명을 적는다.
+  // 정규식은 줄 맨 앞의 드라이브(C:)와 폴더 이름들(\나 /로 끝남)을 찾는다. 폴더 이름에는 :와 '가 없어야 해서,
+  // "ENOENT: … '…03_recommend.sql'"처럼 설명 중간에 경로가 나오는 오류는 여기 들지 않는다
+  const sqlFileError = firstLine.replace(/^(?:[A-Za-z]:)?[\\/]?(?:[^\\/\n:']+[\\/])*(?=03_recommend\.sql)/, '');
+  if (sqlFileError.startsWith('03_recommend.sql')) {
+    return { key: `recommend-sql:${sqlFileError}`, what: '추천 SQL 파일(db/03_recommend.sql)이 백엔드가 기대하는 모양이 아니에요',
+      why: sqlFileError, fix: '최근에 db/03_recommend.sql을 바꿨다면 원래 파일로 되돌리세요. 새 추천 SQL을 넣는 중이면 이 블록을 추천 SQL 담당과 백엔드 담당에게 보내 주세요' };
   }
 
   // 목록에 없는 오류. 원인을 찾을 수 있게 이름, 설명, 스택을 붙인다. 스택은 앞의 여덟 줄만 붙인다
