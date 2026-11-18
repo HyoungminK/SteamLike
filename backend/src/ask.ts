@@ -7,6 +7,8 @@
  * 3. AI가 만든 SQL은 읽기 전용 nl2sql 계정의 연결로만 실행한다.
  * 4. 모듈의 결과를 명세서의 응답 모양으로 바꾼다. 표의 줄은 칸 순서대로 값이 든 목록으로 바꾼다.
  *    결과 표에서 게임을 찾아 게임 카드 목록(games)도 붙인다. 화면이 결과를 게임 카드로 그릴 때 쓴다.
+ *    결과 표에 Steam 앱 번호 칸(g.steam_app_id 등)이 있을 때만 카드가 나온다. 없으면 games는 []이고 화면은 표로 보여 준다.
+ *    그래서 게임을 고르는 질문이면 AI의 SQL이 SELECT에 g.steam_app_id를 넣어야 한다(LLM 팀과 정한 규칙, gameCards.ts 참고).
  * 5. 서버에 AI 설정이 없거나, llm 폴더를 불러오지 못하거나, nl2sql 계정의 DB 설정이 끝나지 않았으면 501로 답한다.
  *    DB 설정이 끝나지 않았다는 것은 nl2sql 계정으로 접속하지 못하거나 권한이나 뷰가 없는 경우다.
  *    요청마다 서버 창에 한 줄을 남긴다.
@@ -21,7 +23,7 @@
  * 그래서 이 파일은 일부러 db.ts(백엔드 계정의 DB 연결)를 가져오지 않는다.
  * 백엔드 계정으로 DB를 읽는 일은 다른 파일에 정해 둔 두 가지뿐이다. 값은 ? 자리에만 넣는다.
  * - 사용자가 있는지: users.ts의 findUserSummary다. 사용자 번호를 넣는다
- * - 게임 카드: gameCards.ts의 gameCardsFromResult다. 결과 표에서 꺼낸 Steam 앱 번호나 제목을 넣는다
+ * - 게임 카드: gameCards.ts의 gameCardsFromResult다. 결과 표에서 꺼낸 Steam 앱 번호를 넣는다
  */
 import { Router } from 'express';
 // llm 폴더에서는 여기서 타입(값의 모양)만 가져온다. import type 줄은 타입 검사에만 쓰이고 실행할 때는 지워져서,

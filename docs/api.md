@@ -748,20 +748,20 @@ http://localhost:3000/deals?q=dominion&userId=1
 
 요청 머리말에 `Content-Type: application/json`이 꼭 있어야 한다. 머리말이 없거나 `question`을 숫자로 보내면 `QUESTION_REQUIRED`가 온다.
 
-**받는 것** (200). 더미 DB에서 1번 사용자가 "내가 가장 오래 한 게임 5개"를 물었을 때의 결과다. `message`와 `sql`은 AI가 만들어서 같은 질문이라도 조금씩 다를 수 있다. 이 SQL에는 Steam 앱 번호 칸이 없어서 `games`는 `title` 칸의 제목으로 찾았고, 5개 중 첫 번째만 적었다.
+**받는 것** (200). 더미 DB에서 1번 사용자가 "내가 가장 오래 한 게임 5개"를 물었을 때의 결과다. `message`와 `sql`은 AI가 만들어서 같은 질문이라도 조금씩 다를 수 있다. 게임을 고르는 질문이라 SQL의 `SELECT`에 `g.steam_app_id`가 들어 있고, `games`는 그 칸의 Steam 앱 번호로 찾았다. `games`는 5개 중 첫 번째만 적었다.
 
 ```json
 {
   "question": "내가 가장 오래 한 게임 5개",
   "message": "사용자가 가장 오래 플레이한 게임 5개를 플레이시간 기준 내림차순으로 조회",
-  "sql": "SELECT g.title, ROUND(o.playtime_minutes / 60) AS hours FROM my_owned_game o JOIN game g ON g.steam_app_id = o.steam_app_id ORDER BY o.playtime_minutes DESC LIMIT 5",
-  "columns": ["title", "hours"],
+  "sql": "SELECT g.steam_app_id, g.title, ROUND(o.playtime_minutes / 60) AS hours FROM my_owned_game o JOIN game g ON g.steam_app_id = o.steam_app_id ORDER BY o.playtime_minutes DESC LIMIT 5",
+  "columns": ["steam_app_id", "title", "hours"],
   "rows": [
-    ["Iron Crown: Dominion", 148],
-    ["Hexfall Empires", 96],
-    ["별빛 개척지", 61],
-    ["Deepcore Colony", 41],
-    ["강철 평원 1914", 30]
+    [9000010, "Iron Crown: Dominion", 148],
+    [9000030, "Hexfall Empires", 96],
+    [9000020, "별빛 개척지", 61],
+    [9000050, "Deepcore Colony", 41],
+    [9000040, "강철 평원 1914", 30]
   ],
   "games": [
     {
@@ -796,10 +796,11 @@ SQL에 같은 칸 이름이 두 번 나오면(예: `g.title`과 `d.title`) `colu
 **게임 카드(`games`)를 찾는 규칙**
 
 1. `columns`에 `steam_app_id`, `app_id`, `appid` 중 하나가 있으면(대소문자 무시, 여럿이면 이 순서의 앞쪽 이름, 같은 이름이 둘이면 앞의 칸) 줄마다 그 값을 Steam 앱 번호로 쓴다. 양의 정수로 바꿀 수 있는 값(숫자 `620`, 글자 `"620"`)만 쓰고, 그 밖의 값인 줄은 건너뛴다.
-2. 그런 칸이 없고 `title` 칸이 있으면, 그 글자와 `game` 표의 제목이 똑같은(대소문자까지) 게임이 딱 하나일 때만 그 게임으로 본다. 둘 이상이거나 없으면 그 줄은 건너뛴다.
-3. 둘 다 없으면 `games`는 `[]`다. 할인 표(`discounted_game`)만 읽은 결과처럼 제목도 Steam 앱 번호도 없는 표가 그렇다.
+2. 그런 칸이 없으면 `games`는 `[]`다. `title` 칸이 있어도 제목으로는 찾지 않는다. 같은 제목의 게임이 둘 이상일 수 있어서다. 할인 표(`discounted_game`)만 읽은 결과처럼 Steam 앱 번호가 없는 표도 그렇다.
 
-`game` 표에 없는 번호는 빠진다. 카드가 제대로 나오려면 AI의 SQL이 `SELECT`에 `g.steam_app_id`를 넣는 것이 가장 좋다. 제목으로 찾으면 같은 제목의 게임이 둘 이상일 때 빠지기 때문이다. AI에게 주는 설명(llm 폴더)에 이 규칙을 넣어 달라고 LLM 팀에 요청한다.
+`game` 표에 없는 Steam 앱 번호는 빠진다.
+
+**게임을 고르는 질문이면 AI의 SQL이 `SELECT`에 `g.steam_app_id`를 넣어야 카드가 나온다. 없으면 `games`는 `[]`이고 화면은 표로 보여 준다.** "내가 가장 오래 한 게임 5개"처럼 게임 목록을 묻는 질문이 그렇다. "내 게임은 몇 개야?"처럼 개수나 합계를 묻는 질문은 게임 번호가 필요 없다. AI에게 주는 설명(llm 폴더)에 이 규칙을 넣는 일은 LLM 팀이 맡는다.
 
 **서버가 하는 일** (백엔드용)
 
@@ -818,8 +819,8 @@ SQL에 같은 칸 이름이 두 번 나오면(예: `g.title`과 `d.title`) `colu
    - nl2sql 계정 연결에서 `SET @app_uid = 사용자 번호` → 3초 제한 → SQL 한 문장 → `SET @app_uid = NULL` 순서로 실행한다.
    - 검사나 실행에서 실패하면 그 오류를 AI에게 알려 주고 한 번 더 만든다. 그래서 많아야 2번 시도한다. AI 서비스 자체의 오류는 다시 묻지 않는다.
 6. 결과를 위 모양으로 바꿔 준다. 실패했으면 마지막 시도가 어느 단계에서 실패했는지로 오류 코드를 고른다(아래 "안 될 때").
-7. 성공했으면 결과 표에서 게임을 찾아 `games`를 만든다(위 "게임 카드를 찾는 규칙"). 이 조회는 AI의 SQL이 아니라 백엔드가 정해 둔 SQL(`backend/src/gameCards.ts`)이고, Steam 앱 번호나 제목만 `?` 자리에 값으로 넣어 백엔드 계정으로 읽는다. 3번의 기억은 모듈의 결과만 기억하고, `games`는 기억한 결과를 쓸 때도 요청마다 새로 읽어서 할인과 위시리스트 상태가 늘 지금 것이다. 이 조회가 DB 오류로 실패하면 질문의 답은 그대로 주고 `games`만 `[]`로 주며, 서버 창의 한 줄에 `게임 카드 읽기 실패(DB 오류 번호)`를 붙인다.
-8. 요청마다 서버 창에 한 줄을 남긴다. 사용자 번호, 결과, 시도 횟수, AI 시간, DB 시간, 실패한 단계와 오류, 게임 카드 수다. 예: `질문하기 · 사용자 1 · 200 · 결과 ok · 시도 1번 · LLM 1911ms · DB 4ms · 게임 카드 5개 (title 칸의 제목) · 전체 1920ms`. AI 서비스의 오류 원문은 서버 창에만 남기고 화면에는 보내지 않는다. 그 줄에 키나 비밀번호 값이 섞이면 `(LLM_API_KEY 값)`처럼 이름으로 바꿔 가린다.
+7. 성공했으면 결과 표에서 게임을 찾아 `games`를 만든다(위 "게임 카드를 찾는 규칙"). 이 조회는 AI의 SQL이 아니라 백엔드가 정해 둔 SQL(`backend/src/gameCards.ts`)이고, Steam 앱 번호만 `?` 자리에 값으로 넣어 백엔드 계정으로 읽는다. Steam 앱 번호 칸이 없으면 DB에 묻지 않고 `games`를 `[]`로 준다. 3번의 기억은 모듈의 결과만 기억하고, `games`는 기억한 결과를 쓸 때도 요청마다 새로 읽어서 할인과 위시리스트 상태가 늘 지금 것이다. 이 조회가 DB 오류로 실패하면 질문의 답은 그대로 주고 `games`만 `[]`로 주며, 서버 창의 한 줄에 `게임 카드 읽기 실패(DB 오류 번호)`를 붙인다.
+8. 요청마다 서버 창에 한 줄을 남긴다. 사용자 번호, 결과, 시도 횟수, AI 시간, DB 시간, 실패한 단계와 오류, 게임 카드 수다. 예: `질문하기 · 사용자 1 · 200 · 결과 ok · 시도 1번 · LLM 1911ms · DB 4ms · 게임 카드 5개 (steam_app_id 칸) · 전체 1920ms`. Steam 앱 번호 칸이 없으면 `게임 카드 0개 (Steam 앱 번호 칸이 없음)`이 붙는다. AI 서비스의 오류 원문은 서버 창에만 남기고 화면에는 보내지 않는다. 그 줄에 키나 비밀번호 값이 섞이면 `(LLM_API_KEY 값)`처럼 이름으로 바꿔 가린다.
 
 **nl2sql 계정 설정 문제** (백엔드용). 태그 이름 읽기(4번)와 `askQuestion`(5번)이 던진 오류 중 아래 MySQL 오류 번호는 501 `NOT_IMPLEMENTED`로 답한다. 화면 message는 "질문하기는 서버의 DB 설정이 끝나지 않아서 아직 쓸 수 없어요."이고, 서버 창에는 까닭과 오류 번호만 남긴다(계정 이름이나 비밀번호 같은 값은 적지 않는다).
 
@@ -1210,7 +1211,7 @@ const res2 = await fetch(`${API_BASE}/enter`, {
 - [x] ⑥ `/games/{appId}`와 ④ `/users/{userId}/wishlist`
 - [x] ⑤ 할인 목록에 `userId` → 항목마다 `owned`. 한 쪽의 게임을 쿼리 한 번으로 본다
 - [x] 목록의 `wishlisted`: ⑤ 할인 목록과 ⑧ 게임 검색(DB, ITAD 결과)은 `userId`를 보내면 `owned`와 같은 규칙으로, ③ 맞춤 추천은 늘 붙인다. `wishlist` 표를 한 쪽마다 쿼리 한 번으로 본다(`shapes.ts`의 `wishlistedAmong`). 추천 SQL은 고치지 않는다
-- [x] ⑦ 질문하기 `games`: 결과 표의 Steam 앱 번호 칸이나 제목으로 게임을 찾아 ⑧ 게임 검색과 같은 카드 모양으로 준다(`gameCards.ts`의 정해 둔 SQL). nl2sql 계정 접속·권한 문제(MySQL 1045, 1044, 태그 읽기의 1142, 1143, 1146)는 500 대신 501
+- [x] ⑦ 질문하기 `games`: 결과 표의 Steam 앱 번호 칸으로만 게임을 찾아(칸이 없으면 `[]`, 제목으로는 찾지 않음) ⑧ 게임 검색과 같은 카드 모양으로 준다(`gameCards.ts`의 정해 둔 SQL). nl2sql 계정 접속·권한 문제(MySQL 1045, 1044, 태그 읽기의 1142, 1143, 1146)는 500 대신 501
 - [x] ⑨ 내 게임 `/users/{userId}/library`: 보유 게임을 많이 한 순, 최근 순으로 20개씩(마지막 쪽 다음은 1쪽), 내 취향 태그 1~5위(`tasteTags`), 게임마다 `matchPoint`(⑥ 게임 상세와 같은 계산, 사용자마다 기억)와 매칭 높은 순(`sort=MATCH`)
 - [x] ⑧ 게임 검색 `/games?q=`: DB에서 찾고(기본은 종류가 game이거나 모르는 게임 전체, 리뷰 기준은 보지 않고 `verified`로 알림), 0개이거나 `source=itad`면 ITAD 제목 검색(게임만, Steam 앱 번호가 있는 것만, 최대 20개). DB에 쓰지 않는다. ITAD 결과는 검색어별로 10분 기억
 - [x] ③ 추천
