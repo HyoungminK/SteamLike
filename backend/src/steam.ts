@@ -1,5 +1,5 @@
 /**
- * 화면에서 입장 버튼이나 새로고침 버튼을 누르면 enter.ts와 steamSync.ts가 이 파일을 통해 Steam에 묻는다.
+ * 화면에서 입장 버튼을 누르거나 새로고침을 부르면 enter.ts와 steamSync.ts가 이 파일을 통해 Steam에 묻는다.
  *
  * 하는 일
  * 1. 입력한 글자가 17자리 SteamID인지, 프로필 주소인지, 프로필 이름인지 알아본다.
@@ -29,7 +29,7 @@ const steamKey = () => (process.env.STEAM_API_KEY ?? '').trim();
  */
 export const hasSteamKey = () => steamKey() !== '';
 
-// Steam 요청 사이에 0.4초(400밀리초)를 둔다. db/collect.mjs와 같은 값이다.
+// Steam 요청 사이에 0.4초(400밀리초)를 둔다. db/collect.mjs는 따로 1초를 둔다(STEAM_GAP_MS).
 // 짧은 시간에 요청을 몰아 보내면 Steam이 429로 막을 수 있어서 간격을 둔다.
 // 429는 "요청이 너무 많다"는 HTTP 상태 코드다
 const GAP_MS = 400;
@@ -48,7 +48,7 @@ const steamError = (why: string) =>
  */
 export const isSteamError = (e: unknown): e is ApiError => e instanceof ApiError && e.code === 'STEAM_ERROR';
 
-// 요청 간격을 지킨다. 요청을 줄 세워 하나씩 보내고, 앞 요청이 실제로 나간 뒤 0.4초가 지나야 다음을 보낸다.
+// 요청 간격을 지킨다. 줄 세우는 방법은 throttle.ts에 있다.
 // 두 사람이 동시에 입장해도 Steam에는 0.4초씩 떨어져 도착한다
 const waitTurn = spacer(GAP_MS);
 

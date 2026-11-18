@@ -1,5 +1,6 @@
 /**
- * 서버에 문제가 생기면 이 파일이 서버 창에 읽기 쉬운 안내 블록을 찍는다.
+ * 화면에서 무엇을 요청하든 서버에 문제가 생기면, 이 파일이 서버 창에 읽기 쉬운 안내 블록을 찍는다.
+ * 서버를 켤 때의 DB 확인과, 뒤에서 도는 할인 갱신과 게임 정보 대기열의 오류도 이 파일을 거친다.
  * 팀원이 서버 창만 보고 무엇이 났고, 왜 났고, 어떻게 하면 되는지 알 수 있게 하려는 것이다.
  *
  * 하는 일
@@ -8,7 +9,7 @@
  *    목록에 없는 오류는 "백엔드 담당에게 보내 주세요"라고 쓰고, 오류 이름과 설명과 스택(오류가 난 코드 위치)을 붙인다.
  * 3. 같은 원인의 오류가 1분 안에 또 나면 블록을 다시 찍지 않는다. 대신 1분마다 "N번 더 났어요" 한 줄만 찍는다.
  *    추천 SQL의 1690처럼 한 번에 수십 번 나는 오류가 서버 창을 덮지 않게 하려는 것이다.
- * 4. 비밀과 개인 정보는 찍지 않는다. .env의 키와 비밀번호 값, SteamID, MySQL 계정 이름, SQL 원문이다.
+ * 4. 비밀과 개인 정보는 찍지 않는다. .env의 키와 비밀번호 값, SteamID, MySQL 계정 이름과 DB 이름, SQL 원문이다.
  *    오류 번호, 오류 코드, MySQL이 준 설명 글은 찍는다.
  *
  * 화면에 가는 응답(상태 코드, error, message)은 이 파일과 상관없다. 이 파일은 서버 창에 찍는 일만 한다.
@@ -31,7 +32,8 @@ const SEND_TO_BACKEND = '이 블록을 통째로 복사해서 백엔드 담당�
 
 // ---- 비밀 가리기
 // 서버 창에 찍기 전에 .env의 키와 비밀번호 값이 섞여 있으면 "(이름 값)"으로 바꾼다.
-// 여덟 글자보다 짧은 값은 가리지 않는다. 짧은 값은 상관없는 글자와 겹쳐 엉뚱한 곳이 가려지기 때문이다.
+// 여덟 글자보다 짧은 값은 가리지 않는다. 짧은 값은 상관없는 글자와 겹쳐 엉뚱한 곳이 가려지고,
+// 가려진 자리로 값을 짐작할 수도 있기 때문이다. 질문하기(ask.ts)의 한 줄도 같은 규칙으로 가린다.
 // SteamID(7656119로 시작하는 17자리 숫자)도 가린다
 const SECRET_NAMES = ['DB_PASSWORD', 'STEAM_API_KEY', 'ITAD_API_KEY', 'LLM_API_KEY', 'NL2SQL_DB_PASSWORD'];
 function hide(text: string): string {
@@ -58,7 +60,7 @@ function maskSqlMessage(m: string): string {
 }
 
 // ---- 블록 찍기
-// 터미널이 색을 지원할 때만 제목 줄에 색을 쓴다. 파일로 남기거나 색을 못 쓰는 창이면 글자만 찍는다.
+// 서버 창이 색을 지원할 때만 제목 줄에 색을 쓴다. 파일로 남기거나 색을 못 쓰는 창이면 글자만 찍는다.
 // NO_COLOR 환경 변수가 있으면 색을 쓰지 않는다(색을 끄는 널리 쓰이는 약속이다)
 function paint(text: string, level: 'error' | 'notice'): string {
   const colors = !process.env.NO_COLOR && process.stderr.isTTY === true && process.stderr.hasColors?.() === true;
@@ -215,7 +217,8 @@ export function explain(e: unknown): Advice {
       fix: '최근에 고친 SQL 파일(db/03_recommend.sql 등)을 확인하세요. 모르겠으면 GitHub Desktop에서 그 파일의 변경을 되돌리세요(Discard changes)',
       detail: said };
   }
-  // 추천 SQL 파일의 모양이 백엔드가 기대하는 것과 다를 때 recommendSql.ts가 던지는 오류다(SET 줄 실패, 결과 칸 빠짐)
+  // 추천 SQL 파일의 모양이 백엔드가 기대하는 것과 다를 때 recommendSql.ts가 던지는 오류다.
+  // SET 줄이 이상하거나 실행되지 않음, 쓰려는 변수가 없음, 결과 칸 빠짐이 여기 든다
   if (firstLine.startsWith('03_recommend.sql')) {
     return { key: `recommend-sql:${firstLine}`, what: '추천 SQL 파일(db/03_recommend.sql)이 백엔드가 기대하는 모양이 아니에요',
       why: firstLine, fix: '최근에 db/03_recommend.sql을 바꿨다면 원래 파일로 되돌리세요. 새 추천 SQL을 넣는 중이면 이 블록을 추천 SQL 담당과 백엔드 담당에게 보내 주세요' };
@@ -234,7 +237,8 @@ export function explain(e: unknown): Advice {
 
 /**
  * 오류 하나를 서버 창에 블록으로 찍는다. where는 어디서 났는지다(예: "GET /users/3/recommendations", "할인 갱신").
- * reply를 주면 "어디" 줄 끝에 화면에 어떻게 답했는지를 붙인다(예: "화면에는 500 SERVER_ERROR로 답함").
+ * reply를 주면 "어디" 줄 끝 괄호 안에 그다음 어떻게 했는지를 붙인다.
+ * 예를 들어 "화면에는 500 SERVER_ERROR로 답함"이나 "다음 차례에 다시 함"이다.
  */
 export function reportError(e: unknown, where: string, reply?: string): void {
   emit(explain(e), reply ? `${where} (${reply})` : where);
@@ -248,7 +252,8 @@ export function reportProblem(a: Advice, where: string): void {
 /**
  * ITAD나 Steam에 물었다가 실패한 까닭(why, 예: "응답 401", "3쪽 응답 429", "응답 없음")을 알아보고,
  * 아는 원인(키가 틀림, 너무 자주 물음, 대답이 없음)이면 블록을 찍는다. 모르는 까닭이면 아무것도 찍지 않는다.
- * 실패를 알리는 원래 한 줄은 부르는 쪽이 그대로 찍는다. 이 블록은 그 까닭과 해결을 덧붙인다.
+ * 실패를 알리는 한 줄은 대개 부르는 쪽이 이 블록 뒤에 따로 찍는다. 이 블록은 그 까닭과 해결을 덧붙인다.
+ * errors.ts의 502 STEAM_ERROR는 그 한 줄 없이 이 블록만 찍는다.
  * usesKey가 false면 키 없이 묻는 주소(Steam 상점 GetItems)라서, 401이나 403을 받아도 키 탓으로 알리지 않는다
  */
 export function reportService(service: 'ITAD' | 'Steam', why: string, where: string, usesKey = true): void {

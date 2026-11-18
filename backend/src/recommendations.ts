@@ -72,9 +72,8 @@ recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => 
   await requireUser(userId);
 
   // 추천 계산이다. 맞춤 추천은 게임 하나만 보는 것이 아니라서 app은 null로 넘긴다.
-  // onSaleOnly=true인데 추천 SQL에 @only_discount가 없으면, 아직 할인 조건을 모르는 SQL이라 recommendSql.ts가
-  // 501 NOT_IMPLEMENTED("할인 중인 게임만 보기는 새 추천 SQL이 들어오면 쓸 수 있어요.")를 던진다.
-  // @only_discount는 있는데 범위 변수(@min_cut 등)가 없거나 결과 칸이 빠진 것처럼 SQL 설정이 잘못됐으면 500이다
+  // 할인 조건을 모르는 추천 SQL이면 recommendSql.ts가 501을, SQL 설정이 잘못됐으면 500을 던진다.
+  // 자세한 건 recommendSql.ts의 runRecommendQuery에 있다
   const rows = await runRecommendQuery({ userId, priority, app: null, page, filter });
 
   // 추천 결과에 없는 배너, 정가, 할인 페이지 주소를 추천된 게임들에 대해 한 번에 읽는다.

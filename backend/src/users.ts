@@ -19,7 +19,8 @@ import { parseUserId } from './shapes';
 export const usersRouter = Router();
 
 /**
- * 없는 사용자일 때 낼 오류다. 사용자 번호를 받는 API는 모두 이 404 USER_NOT_FOUND 하나로 답한다.
+ * 없는 사용자일 때 낼 오류다. 없는 사용자에게 404로 답하는 API는 모두 이 USER_NOT_FOUND 하나를 쓴다.
+ * ⑤ 할인 게임 목록, ⑥ 게임 상세, ⑧ 게임 검색은 userId가 없는 사용자여도 막지 않는다.
  * 부를 때마다 새 오류를 만든다.
  */
 export const userNotFound = () =>

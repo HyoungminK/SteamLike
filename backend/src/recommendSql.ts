@@ -1,5 +1,5 @@
 /**
- * 화면에서 맞춤 추천을 열거나 게임 상세에서 매칭 포인트를 볼 때, 점수 계산은 이 파일을 거친다.
+ * 화면에서 맞춤 추천을 열거나, 게임 상세나 내 게임 탭에서 매칭 점수를 볼 때, 점수 계산은 이 파일을 거친다.
  * 계산 자체는 db/03_recommend.sql이 모두 하고, 이 파일은 그 SQL을 실행해 결과 줄을 돌려준다.
  *
  * 하는 일
@@ -80,9 +80,9 @@ export function onRecommendSqlChange(listener: () => void): void {
 
 /**
  * 추천 SQL 파일의 수정 시각만 보고, 바뀌었으면 다시 읽고 onRecommendSqlChange로 알린다.
- * ⑨ 내 게임(matchPoints.ts)이 기억해 둔 점수와 취향을 꺼내기 전에 부른다. 기억만으로 답할 때는 추천 SQL을 실행하지 않아서,
- * 이것을 부르지 않으면 파일을 고쳐도 기억이 지워지지 않기 때문이다.
- * 파일이 없거나 잘못돼서 나누다 오류가 나도 여기서는 던지지 않는다. 그 오류는 추천 SQL을 실제로 실행할 때 지금처럼 500으로 난다.
+ * ⑨ 내 게임(matchPoints.ts)이 기억해 둔 점수와 취향을 꺼내기 전에 부른다. 까닭은 matchPoints.ts의 inTurn 설명에 있다.
+ * 파일이 없거나 잘못돼서 오류가 나도 여기서는 던지지 않는다. 그 오류는 추천 SQL을 실제로 실행할 때 다시 난다.
+ * 그때 어떻게 답하는지는 아래 isDbError 설명에 있다.
  */
 export async function checkRecommendSqlFile(): Promise<void> {
   try {
@@ -201,8 +201,12 @@ function splitTopLevelCommas(s: string): string[] {
 
 /**
  * DB가 낸 오류인지 본다. mysql2는 MySQL 오류에 오류 번호(errno)를 붙인다. 예를 들어 1690은 값이 범위를 넘었다는 뜻이다.
+ * Steam 평점이 50% 미만인 게임은 추천 SQL이 보정 평점을 구하다 1690이 난다.
  * 이 파일이 던지는 설정 오류(SQL 파일에 변수나 칸이 없음, SET 줄이 잘못됨)에는 번호가 없다.
  * ⑥ 게임 상세와 ⑨ 내 게임은 DB 오류면 그 게임의 점수만 비우고, 설정 오류면 500으로 답한다.
+ * 이 규칙의 설명은 여기 한 곳에 둔다. games.ts와 matchPoints.ts는 이곳을 가리킨다.
+ * 다만 추천 SQL 파일을 찾지 못하거나 읽지 못한 오류에는 Node.js가 음수 번호(예: -4058)를 붙인다.
+ * 그래서 그때는 ⑥ 게임 상세와 ⑨ 내 게임도 DB 오류처럼 점수만 비우고, ③ 맞춤 추천만 500으로 답한다.
  */
 export const isDbError = (e: unknown): e is Error & { errno: number } =>
   typeof (e as { errno?: unknown } | null)?.errno === 'number';
@@ -222,14 +226,17 @@ export type RecommendFilter = {
   minPrice: number | null;
   maxPrice: number | null;
 };
-/** 할인 조건을 하나도 걸지 않는다는 뜻의 기본값이다. 조건 없는 맞춤 추천과 게임 상세의 매칭 포인트가 쓴다. */
+/**
+ * 할인 조건을 하나도 걸지 않는다는 뜻의 기본값이다. runRecommendQuery에 filter를 넘기지 않으면 이 값을 쓴다.
+ * ⑥ 게임 상세와 ⑨ 내 게임이 쓰는 runMatchQuery가 그렇게 부른다. ③ 맞춤 추천은 늘 filter를 넘긴다.
+ */
 export const NO_FILTER: RecommendFilter = { onSaleOnly: false, minDiscount: null, maxDiscount: null, minPrice: null, maxPrice: null };
 
 /** 추천 SQL에 넣을 입력 값이다. */
 export type RecommendRun = {
   userId: number; // 사용자 번호다
   priority: Priority; // 정렬 기준이다
-  // 게임 하나만 볼 때 그 게임의 Steam 앱 번호다. ⑥ 게임 상세의 매칭 포인트가 쓴다. 맞춤 추천은 null이다
+  // 게임 하나만 볼 때 그 게임의 Steam 앱 번호다. ⑥ 게임 상세와 ⑨ 내 게임의 매칭 점수가 쓴다. 맞춤 추천은 null이다
   app: number | null;
   page: number; // 몇째 쪽인지다. 1부터 세고, 한 쪽에 20개다
   // 할인 조건이다. 넘기지 않으면(?) 조건 없음(NO_FILTER)이다. 게임 하나만 볼 때(app)는 SQL이 이 조건을 보지 않는다
@@ -280,7 +287,7 @@ export async function runRecommendQuery({ userId, priority, app, page, filter = 
   // 추천 SQL을 바꾸다 변수 이름이 달라졌을 때 바로 알 수 있게 하려는 것이다.
   // 다만 "할인하는 게임만 보기"의 @only_discount가 없으면 할인 조건을 모르는 SQL이라, 고장이 아니라 아직 없는 기능이다.
   // 그때는 501 NOT_IMPLEMENTED로 답하고 서버 창에 빠진 변수 이름을 남긴다.
-  // @only_discount는 있는데 범위 변수(@min_cut 등)만 없는 것처럼 그 밖의 경우는 설정 오류라서 지금처럼 500이다
+  // @only_discount는 있는데 범위 변수(@min_cut 등)만 없는 것처럼 그 밖의 경우는 설정 오류라서 500이다
   const withoutComments = query.replace(/--[^\n]*/g, '');
   const missingVars = vars.filter(([name, , used]) => used && !usesVariable(withoutComments, name)).map(([name]) => `@${name}`);
   if (missingVars.includes('@only_discount')) {
@@ -320,7 +327,9 @@ export async function runRecommendQuery({ userId, priority, app, page, filter = 
  * ⑥ 게임 상세의 match와 ⑨ 내 게임의 matchPoint가 이 함수 하나를 함께 써서, 같은 게임이면 같은 점수가 나온다.
  * 이미 가진 게임이나 검증된 게임이 아닌 게임도 점수를 준다. SQL이 @app을 받으면 후보 조건과 최소 매칭을 거치지 않기 때문이다.
  * 할인 조건은 넘기지 않는다. 그래서 맞춤 추천에서 "할인하는 게임만 보기"를 켰는지와 상관없이 같은 점수가 나온다.
- * 취향 태그가 0개, 곧 아직 취향을 알 수 없는 사용자면 null이다. 게임 정보가 덜 채워졌거나 플레이 기록이 없을 때다.
+ * 취향 태그가 0개, 곧 아직 취향을 알 수 없는 사용자면 null이다. 보유 게임이 없거나 보유 게임의 태그를 아직 받지 못했을 때다.
+ * 보유 게임을 하나도 해 보지 않은 사용자는 null이 아니다. 추천 SQL이 플레이 시간을 따지지 않고 점수 0인 태그를 취향으로 잡기 때문이다.
+ * 이 차이는 library.ts의 TASTE_SQL 설명에 있다.
  * 사용자가 있는지는 부르는 쪽이 먼저 본다.
  */
 export async function runMatchQuery(userId: number, appId: number): Promise<RowDataPacket | null> {
@@ -330,7 +339,7 @@ export async function runMatchQuery(userId: number, appId: number): Promise<RowD
 
 /**
  * 추천 이유를 화면에 보낼 모양으로 바꾼다. ③ 맞춤 추천의 항목과 ⑥ 게임 상세의 match가 같은 규칙으로 쓴다.
- * 겹치는 취향 태그는 SQL이 태그 이름을 가운뎃점으로 이어 붙인 글자로 주므로, 다시 나눠 목록으로 만든다.
+ * 겹치는 취향 태그는 SQL이 "Strategy(1위)"처럼 태그 이름 뒤에 순위를 붙여 가운뎃점으로 이어 준다. 그래서 다시 나눠 목록으로 만든다.
  * 겹치는 태그가 없으면 빈 목록이다.
  */
 export function toReasons(r: RowDataPacket) {

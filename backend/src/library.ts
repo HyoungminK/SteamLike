@@ -34,10 +34,10 @@ const PAGE_SIZE = 20;
 //   시각을 모르는 게임(NULL)은 맨 뒤로 보낸다. IS NULL ASC는 "비어 있지 않은 것 먼저"라는 뜻이다
 // - RECENT_PLAYTIME: 최근 2주 동안 플레이한 시간이 많은 순이다. 맞춤 추천 화면의 "내 취향" 사이드바가
 //   "요즘 하는 게임"을 보여 줄 때 쓴다. 2주 시간이 같으면, 특히 요즘 안 해서 모두 0분이면,
-//   RECENT처럼 마지막으로 플레이한 시각이 최근인 순(모르면 맨 뒤)으로 두고, 그래도 같으면 앱 번호 순이다.
+//   RECENT처럼 마지막으로 플레이한 시각이 최근인 순(모르면 맨 뒤)으로 두고, 그래도 같으면 Steam 앱 번호 순이다.
 //   2주 시간은 Steam에서 마지막으로 불러온 때의 값이다. 불러온 뒤에 한 게임은 다음 불러오기 때 반영된다
 // - MATCH: 매칭 점수가 높은 순이다. 점수는 DB 칸이 아니라서 DB에서는 PLAYTIME과 같은 순서로 모두 읽고,
-//   아래 sortByMatch가 점수 순으로 다시 줄 세운다. 그래서 점수가 같으면 많이 한 순, 그다음 앱 번호 순이다
+//   아래 sortByMatch가 점수 순으로 다시 줄 세운다. 그래서 점수가 같으면 많이 한 순, 그다음 Steam 앱 번호 순이다
 const ORDER_BY = {
   PLAYTIME: 'o.playtime_minutes DESC, o.steam_app_id ASC',
   RECENT: 'o.last_played_at IS NULL ASC, o.last_played_at DESC, o.steam_app_id ASC',
@@ -101,9 +101,8 @@ SELECT tg.tag_name
 /**
  * 내 취향 태그 이름 1~5위를 순서대로 돌려준다. 플레이 기록이 없으면 빈 목록이다.
  * 플레이 기록은 있어도 그 게임들의 태그를 아직 받지 못했으면(게임 정보 대기열이 채우는 중) 빈 목록일 수 있다.
- * 기억(matchPoints.ts의 tasteTagsRemembered): 사용자마다 10분 동안 기억하고, 매칭 점수 기억과 같은 때 지운다.
- * 그 사용자의 보유 게임이나 플레이 시간이 바뀌었을 때, 어느 게임이든 태그나 회사 같은 게임 정보가 바뀌었을 때,
- * 추천 SQL 파일이 바뀌었을 때다. 기억이 없을 때만 아래 취향 SQL을 실행한다.
+ * 기억은 matchPoints.ts의 tasteTagsRemembered가 맡는다. 매칭 점수 기억과 같이 사용자마다 10분 동안 기억하고 같은 때 지운다.
+ * 언제 지우는지는 matchPoints.ts 맨 위 설명 4번에 있다. 기억이 없을 때만 아래 취향 SQL을 실행한다.
  */
 export function tasteTagsOf(userId: number): Promise<string[]> {
   return tasteTagsRemembered(userId, async () => {
@@ -176,7 +175,8 @@ libraryRouter.get('/users/:userId/library', async (req, res) => {
       playtime2Weeks: r.playtime_2weeks_minutes as number, // 최근 2주 동안의 플레이 시간(분)이다
       // 마지막으로 플레이한 시각이다. 한 번도 안 했거나 모르면 null이다
       lastPlayedAt: r.last_played_at as Date | null,
-      // 매칭 점수(0~100)다. ⑥ 게임 상세의 match.matchPoint와 같다. 취향을 아직 모르면 null이다
+      // 매칭 점수(0~100)다. ⑥ 게임 상세의 match.matchPoint와 같다.
+      // 추천 SQL이 보는 취향 태그가 0개이거나, 이 게임에서 추천 SQL이 DB 오류를 냈으면 null이다
       matchPoint: points.get(r.steam_app_id) ?? null,
     })),
   });

@@ -7,7 +7,8 @@
  * 3. AI가 만든 SQL은 읽기 전용 nl2sql 계정의 연결로만 실행한다.
  * 4. 모듈의 결과를 명세서의 응답 모양으로 바꾼다. 표의 줄은 칸 순서대로 값이 든 목록으로 바꾼다.
  *    결과 표에서 게임을 찾아 게임 카드 목록(games)도 붙인다. 화면이 결과를 게임 카드로 그릴 때 쓴다.
- * 5. 서버에 AI 설정이 없거나, llm 폴더를 불러오지 못하거나, nl2sql 계정으로 DB에 붙지 못하면 501로 답한다.
+ * 5. 서버에 AI 설정이 없거나, llm 폴더를 불러오지 못하거나, nl2sql 계정의 DB 설정이 끝나지 않았으면 501로 답한다.
+ *    DB 설정이 끝나지 않았다는 것은 nl2sql 계정으로 접속하지 못하거나 권한이나 뷰가 없는 경우다.
  *    요청마다 서버 창에 한 줄을 남긴다.
  * 6. 같은 사용자의 같은 질문은 AI를 다시 부르지 않는다. 처리하는 동안 또 오면 진행 중인 결과를 함께 주고,
  *    성공한 결과는 1분 동안 기억해 그대로 준다. 오류는 기억하지 않는다. 게임 카드는 기억하지 않고 요청마다 새로 읽는다.
@@ -16,9 +17,9 @@
  * llm 폴더는 서버를 켤 때가 아니라 질문하기를 처음 쓸 때 불러온다(아래 loadLlm).
  * 그래서 llm 폴더의 패키지가 설치되지 않아도 서버와 다른 기능은 켜지고, 질문하기만 501로 답한다.
  *
- * AI가 만든 SQL은 읽기 전용 nl2sql 계정으로만 실행한다. 모든 표를 읽고 쓸 수 있는 백엔드 계정으로 실행될 길은 없다.
+ * 모든 표를 읽고 쓸 수 있는 백엔드 계정으로 AI의 SQL이 실행될 길은 없다.
  * 그래서 이 파일은 일부러 db.ts(백엔드 계정의 DB 연결)를 가져오지 않는다.
- * 백엔드 계정으로 DB를 읽는 것은 다른 파일에 정해 둔 SQL 두 가지뿐이다. 값은 ? 자리에만 넣는다.
+ * 백엔드 계정으로 DB를 읽는 일은 다른 파일에 정해 둔 두 가지뿐이다. 값은 ? 자리에만 넣는다.
  * - 사용자가 있는지: users.ts의 findUserSummary다. 사용자 번호를 넣는다
  * - 게임 카드: gameCards.ts의 gameCardsFromResult다. 결과 표에서 꺼낸 Steam 앱 번호나 제목을 넣는다
  */
@@ -143,7 +144,7 @@ export async function partsFromEnv(): Promise<AskParts | NotReady> {
   // 설정이 다 있을 때만 llm 폴더를 불러온다. 'notReady' in llm은 llm에 notReady 칸이 있는지, 곧 불러오지 못했는지 본다
   const llm = await loadLlm();
   if ('notReady' in llm) return llm;
-  // 불러오기를 기다리는 사이에 다른 요청이 먼저 만들었을 수 있다. 그러면 그것을 쓴다
+  // loadLlm을 기다리는 사이에 다른 요청이 먼저 만들었을 수 있다. 그러면 그것을 쓴다
   if (parts !== null) return parts;
   let generator: SqlGenerator;
   // 설정이 잘못되면 configFromEnv가 오류를 던진다
@@ -180,7 +181,7 @@ const ANSWER_CACHE_MAX = 200;
 // 성공한 결과의 기억이다.
 // - 열쇠: "사용자 번호, 줄바꿈, 앞뒤 공백을 뗀 질문"이다. 사용자마다 따로 기억한다. 내 보유 게임처럼 사람마다 답이 다르기 때문이다
 // - 값: 모듈의 결과(status가 ok인 것만)와 기억한 시각이다
-// - 언제 지우나: 1분이 지나면 쓰지 않고, 새로 기억할 때 1분이 지난 것과 한도를 넘은 것을 앞에서부터 지운다.
+// - 언제 지우나: 1분이 지나면 쓰지 않는다. 지우는 일은 아래 rememberAnswer가 한다.
 //   답할 수 없는 질문(422)과 실패(422, 502, 504, 500)는 기억하지 않아서, 다시 보내면 AI에 다시 묻는다
 // Map은 넣은 순서를 기억해서, 맨 앞이 가장 오래된 것이다
 const answers = new Map<string, { at: number; result: AskResult }>();
@@ -269,8 +270,7 @@ function failedError(r: AskResult): ApiError {
 // 서버 창에 남길 글에서 키와 비밀번호의 값을 "(LLM_API_KEY 값)"처럼 이름으로 바꿔 가린다.
 // 서버 창의 오류 글에는 AI 서비스가 돌려준 글이 그대로 들어간다. 키는 요청 머리말로만 보내서 보통은 들어가지 않지만,
 // 어떤 서비스가 받은 키를 오류 글에 적어 돌려주더라도 서버 창에 남지 않게 한 번 더 가린다.
-// 가리는 값은 질문하기가 쓰는 두 가지이고, 여덟 글자보다 짧은 값은 가리지 않는다.
-// 짧은 값은 시간이나 낱말 같은 상관없는 글자와 겹쳐 서버 창이 엉뚱하게 가려지고, 가려진 자리로 값을 짐작할 수도 있기 때문이다.
+// 가리는 값은 질문하기가 쓰는 두 가지다. 여덟 글자보다 짧은 값을 가리지 않는 규칙과 까닭은 serverLog.ts의 hide와 같다.
 // AI 서비스의 키와 04_nl2sql_setup.sql이 만든 비밀번호는 여덟 글자보다 길다
 const SECRET_NAMES = ['LLM_API_KEY', 'NL2SQL_DB_PASSWORD'];
 function hideSecrets(text: string): string {
@@ -282,7 +282,7 @@ function hideSecrets(text: string): string {
   return out;
 }
 
-// 서버 창에 남길 한 줄이다. 키 값은 넣지 않는다. 사용자는 번호로만 적는다.
+// 서버 창에 남길 한 줄이다. 키 값은 넣지 않는다. 사용자는 사용자 번호로만 적는다.
 // 줄바꿈은 빈칸으로 바꾸고 300자에서 자른다. 오류 글이 길어도 한 줄로 남게 하려는 것이다
 function logLine(pieces: (string | null | undefined)[]): void {
   const line = hideSecrets(pieces.filter(Boolean).join(' · ')).replace(/\s+/g, ' ');
@@ -410,6 +410,7 @@ export function createAskRouter(
       logLine([who, '200', ...detail, `전체 ${Date.now() - t0}ms`]);
     } catch (e) {
       // 어떤 결과든 서버 창에 한 줄을 남긴 뒤, 오류는 그대로 위로 올려 errors.ts가 답하게 한다.
+      // 예상하지 못한 오류(500)면 그 뒤에 errors.ts가 안내 블록(serverLog.ts)도 찍는다.
       // nl2sql 계정 설정 문제면 까닭(오류 번호와 확인할 것)을 남긴다
       if (e instanceof Nl2SqlSetupError) detail = [`까닭 ${e.why}`];
       const status = e instanceof ApiError ? `${e.status} ${e.code}` : `500 SERVER_ERROR · 오류 ${(e as Error)?.message}`;

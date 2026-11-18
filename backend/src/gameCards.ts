@@ -29,7 +29,7 @@ export type GameCard = ReturnType<typeof toGameCard>;
 export type GameCardsResult = { games: GameCard[]; how: string };
 
 // 칸 이름 목록에서 names 중 하나와 같은 칸을 찾는다(대소문자 무시). names의 앞쪽 이름부터 찾고,
-// 같은 이름의 칸이 여럿이면 앞의 칸을 준다. 없으면 null이다
+// 대소문자만 다른 칸이 여럿이면 앞의 칸을 준다. 이름이 똑같은 칸은 모듈이 뒤 칸의 값만 남긴다. 없으면 null이다
 function findColumn(columns: string[], names: string[]): string | null {
   for (const name of names) {
     const found = columns.find((c) => c.toLowerCase() === name);
@@ -65,7 +65,7 @@ async function appIdsByExactTitle(titles: string[]): Promise<Map<string, number>
 }
 
 // Steam 앱 번호들의 게임 카드를 읽는다. ⑧ 게임 검색의 DB 결과와 같은 칸과 같은 할인 기준(ON_SALE)이다.
-// 돌려주는 순서는 appIds의 순서 그대로이고, game 표에 없는 번호는 뺀다
+// 돌려주는 순서는 appIds의 순서 그대로이고, game 표에 없는 Steam 앱 번호는 뺀다
 async function cardsByAppIds(userId: number, appIds: number[]): Promise<GameCard[]> {
   if (appIds.length === 0) return [];
   const [rows] = await db.query<RowDataPacket[]>(

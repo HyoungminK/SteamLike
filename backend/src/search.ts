@@ -72,7 +72,7 @@ searchRouter.get('/games', async (req, res) => {
   // 예를 들어 "더 찾기"로 찾은, 리뷰가 몇십 개뿐인 게임을 상세 화면에서 열면 game 표에 들어간다.
   // 리뷰가 적다고 거르면 그 게임이 다음 검색의 DB 결과에 나오지 않는다
   const all = q.all === 'true';
-  // 보유 표시를 붙일 사용자다. 보내지 않아도 된다. 숫자가 아니면 400 BAD_USER_ID로 답한다
+  // 보유 배지와 찜함 표시를 붙일 사용자다. 보내지 않아도 된다. 숫자가 아니면 400 BAD_USER_ID로 답한다
   const userId = q.userId === undefined ? null : parseUserId(q.userId);
   // 더 찾기: source=itad면 DB에서 찾지 않고 바로 ITAD에서 찾는다. 화면의 "더 찾기" 버튼이 보낸다.
   // 예를 들어 DB에 Portal 2만 있을 때 "portal"을 찾으면 DB 결과가 있어서 ITAD로 가지 않는다.
@@ -123,11 +123,9 @@ searchRouter.get('/games', async (req, res) => {
     const [tags, owned, wished] = await Promise.all([
       tagsByApp(appIds), ownedAmong(userId, appIds), wishlistedAmong(userId, appIds),
     ]);
-    // 게임 항목은 ⑤ 할인 게임 목록과 같은 모양에 아래 네 칸을 더한 것이다(shapes.ts의 toGameCard).
-    // - verified: 검증된 게임, 곧 리뷰 긍정 80% 이상이고 리뷰가 500개 이상이면 true다.
-    //   화면은 false면 "평가 적음"을 단다
-    // - storeUrl: Steam 상점 주소다. 할인 중이 아니면 화면의 "Steam에서 보기" 버튼이 이 주소를 연다
-    // - owned, wishlisted: userId를 안 보냈으면 null, 없는 사용자면 false다
+    // 게임 항목 모양과 더하는 네 칸(verified, storeUrl, owned, wishlisted)은 shapes.ts의 toGameCard가 정한다.
+    // 화면은 verified가 false면 "평가 적음"을 달고, 할인 중이 아니면 "Steam에서 보기" 버튼이 storeUrl을 연다.
+    // owned와 wishlisted는 userId를 안 보냈으면 null, 없는 사용자면 false다
     res.json({
       total,
       source: 'db',
@@ -150,7 +148,7 @@ async function itadResult(search: string, limit: number, offset: number, userId:
 
   // inDb는 우리 game 표에 이미 있는 게임인지다. 기억해 둔 결과라도 그사이 누가 상세 화면을 열어 들어갔을 수 있어서 매번 본다.
   // "더 찾기"로 온 검색에서는 화면에 이미 나온 DB 결과가 여기서 inDb: true로 다시 나온다. 화면은 appId로 걸러 낸다.
-  // 이번 쪽에 게임이 없으면 둘 다 DB에 묻지 않는다
+  // 이번 쪽에 게임이 없으면 세 가지 모두 DB에 묻지 않는다
   const appIds = page.map((h) => h.appId);
   const [inDb, owned, wished] = await Promise.all([
     appsInGame(appIds), ownedAmong(userId, appIds), wishlistedAmong(userId, appIds),
@@ -222,7 +220,7 @@ async function askItad(search: string): Promise<ItadHit[] | null> {
   }
 
   // ITAD 게임 하나에 Steam 앱 번호가 여러 개 붙어 있기도 하다. 예를 들어 Portal 2는 659와 620이다.
-  // 그럴 때는 우리 game 표에 이미 있는 번호를 고르고, 없으면 가장 작은 번호를 고른다.
+  // 그럴 때는 우리 game 표에 이미 있는 Steam 앱 번호를 고르고, 없으면 가장 작은 번호를 고른다.
   // 먼저 나온 번호가 본편이 아닐 때가 있어서다. 위 예에서 Portal 2 본편은 620이다.
   // candidates는 모든 후보 번호를 겹치지 않게 모은 것이다. 그중 game 표에 있는 것을 DB에 한 번에 묻는다
   const candidates = [...new Set([...apps.value.values()].flat())];

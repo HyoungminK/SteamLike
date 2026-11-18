@@ -11,11 +11,11 @@
  * 이 폴더 읽는 순서
  * 1. index.ts: 지금 이 파일이다. 요청 주소와 담당 파일의 짝을 본다.
  * 2. errors.ts: 오류 응답의 모양을 정한다. 다른 파일이 오류를 낼 때 모두 이것을 쓴다.
- * 3. serverLog.ts: 서버 창에 오류를 읽기 쉬운 안내 블록(언제, 어디, 무엇, 원인, 해결)으로 찍는다. 자주 나는 원인과 해결이 모여 있다.
+ * 3. serverLog.ts: 서버 창에 오류를 읽기 쉬운 안내 블록(언제, 어디, 무엇, 원인, 해결, 자세히)으로 찍는다. 자주 나는 원인과 해결이 모여 있다.
  * 4. shapes.ts: 여러 API가 함께 쓰는 기준과 응답 묶음을 정한다. 검색어 검사와 쪽 나누기도 여기 있다.
  * 5. db.ts: DB 연결을 설정한다.
  * 6. enter.ts: docs/api.md ① 입장하기를 맡는다.
- * 7. steam.ts: Steam에 묻는 일을 모아 둔다. enter.ts와 steamSync.ts가 쓴다.
+ * 7. steam.ts: Steam에 묻는 일을 모아 둔다. enter.ts와 steamSync.ts가 쓰고, refresh.ts는 Steam API 키가 있는지만 본다.
  * 8. steamSync.ts: 불러오기, 곧 Steam에서 보유 게임과 위시리스트를 다시 받아 DB를 바꾸는 일이다. 입장과 새로고침이 함께 쓴다.
  * 9. refresh.ts: docs/api.md ①-1 새로고침을 맡는다. 불러오기를 5분 규칙 없이 부른다.
  * 10. steamLogin.ts: docs/api.md ①-2 Steam으로 로그인을 맡는다. Steam 로그인 화면에서 SteamID를 받아 화면으로 돌려보낸다.
@@ -109,10 +109,10 @@ const shown = ['127.0.0.1', '0.0.0.0', '::'].includes(HOST) ? 'localhost' : HOST
 // Express 5는 그때도 이 함수를 부르면서 err에 까닭을 넣어 준다
 app.listen(PORT, HOST, (err?: Error) => {
   if (err) {
-    // 까닭과 해결을 안내 블록으로 찍는다. 백엔드가 이미 다른 cmd 창에서 켜져 있는 경우(EADDRINUSE)가 가장 흔하다
+    // 까닭과 해결을 안내 블록으로 찍는다. 백엔드가 이미 다른 서버 창에서 켜져 있는 경우(EADDRINUSE)가 가장 흔하다
     reportError(err, '백엔드 켜기', '백엔드가 켜지지 않고 끝남');
     // 포트를 못 열면 서버가 일을 할 수 없으므로 끝낸다.
-    // cmd 창에는 글자가 조금 늦게 찍힐 수 있어서, 블록이 다 찍힌 뒤에 끝낸다. write의 두 번째 값이 "다 찍은 뒤에 할 일"이다
+    // 서버 창에는 글자가 조금 늦게 찍힐 수 있어서, 블록이 다 찍힌 뒤에 끝낸다. write의 두 번째 값이 "다 찍은 뒤에 할 일"이다
     process.stderr.write('', () => process.exit(1));
     return;
   }

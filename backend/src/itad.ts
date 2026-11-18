@@ -10,8 +10,8 @@
  * 5. 모든 ITAD 요청 사이에 0.32초 간격을 둔다.
  *
  * 게임 정보 받기는 게임 정보 대기열(infoQueue.ts)과 docs/api.md ⑥ 게임 상세가 함께 쓴다.
- * 매칭 점수에 쓰이는 값(태그, 개발사·배급사, 평점, 종류)이 실제로 바뀐 때만 ⑨ 내 게임의 점수와 취향 기억을 지운다.
- * 게임 상세는 바로 지우고, 대기열은 한 차례가 끝날 때 한 번 지운다.
+ * 매칭 점수에 쓰이는 값(태그, 개발사와 배급사, 평가, 종류)이 실제로 바뀐 때만 ⑨ 내 게임의 점수와 취향 기억을 지운다.
+ * 언제 어떻게 지우는지는 matchPoints.ts 맨 위 설명 4번에 있다.
  */
 import 'dotenv/config';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
@@ -43,13 +43,13 @@ const TIMEOUT_MS = 10000; // 10초 안에 답이 없으면 실패로 본다
  */
 export const ITAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// 모든 ITAD 요청이 이 한 줄에 선다.
-// 게임 정보 대기열, 할인 갱신, 게임 상세가 동시에 물어도 0.32초씩 떨어져 나간다
+// 모든 ITAD 요청이 이 한 줄에 선다. 줄 세우는 방법은 throttle.ts에 있다.
+// 불러오기의 Lookup, 게임 정보 대기열, 할인 갱신, 게임 상세, 게임 검색이 동시에 물어도 0.32초씩 떨어져 나간다
 const waitTurn = spacer(GAP_MS);
 
-// ITAD 요청 하나를 보낸다. 모든 ITAD 요청이 이 함수를 거치므로 0.32초 간격이 늘 지켜진다.
+// ITAD 요청 하나를 보낸다. 보내기 전에 waitTurn으로 자기 차례를 기다린다.
 // body가 있으면 POST로, 없으면 GET으로 보낸다.
-// 연결이 안 되거나 10초가 지나 답이 없으면 오류를 내지 않고 null을 돌려준다. 부르는 쪽이 일시적 실패로 처리한다
+// 연결이 안 되거나 10초가 지나 답이 없으면 오류를 내지 않고 null을 돌려준다. 부르는 쪽이 실패(failed)로 처리한다
 async function itadFetch(path: string, body?: unknown): Promise<Response | null> {
   await waitTurn();
   try {
@@ -71,7 +71,8 @@ async function itadFetch(path: string, body?: unknown): Promise<Response | null>
 // ITAD에 물은 결과는 세 가지다.
 // - found: 찾았다. value에 받은 값이 있다
 // - missing: ITAD가 그런 게임이 없다고 했다
-// - failed: 일시적으로 실패했다. 답이 없거나, 429나 서버 오류처럼 200이 아닌 답이었다. why에 까닭이 있다
+// - failed: 실패했다. 답이 없거나, 200이 아닌 답이었거나, 답의 모양이 이상했다. why에 까닭이 있다.
+//   429나 서버 오류처럼 대개 잠깐이지만, 키가 틀린 401과 403도 여기 든다
 // Got<T>의 T 자리에는 받은 값의 모양이 들어간다. 예를 들어 Got<string>이면 value가 글자다
 export type Got<T> = { kind: 'found'; value: T } | { kind: 'missing' } | { kind: 'failed'; why: string };
 const MISSING = { kind: 'missing' } as const;
@@ -126,7 +127,7 @@ export async function lookupItadIds(appids: number[]): Promise<Map<number, strin
 }
 
 // 게임 하나의 ITAD 게임 ID를 찾는다. 게임 정보 받기가 쓴다.
-// 답에 그 게임이 아예 없으면 이상한 응답으로 보고 일시적 실패로 처리한다
+// 답에 그 게임이 아예 없으면 이상한 응답으로 보고 실패(failed)로 처리한다
 async function lookupOne(appId: number): Promise<Got<string>> {
   const got = await lookupBatch([appId]);
   if (got.kind !== 'found') return got;
@@ -193,7 +194,7 @@ export type DealsPage = { list: unknown[]; hasMore: boolean; nextOffset: number 
 /**
  * ITAD에서 한국 Steam 할인 목록을 한 쪽(200개) 받는다. 할인율이 높은 순이다. 성인 게임의 할인도 함께 받는다.
  * offset은 앞에서 몇 개를 건너뛸지다. 할인 갱신(dealRefresh.ts)이 쪽을 넘기며 끝까지 부른다.
- * 답에 할인 목록(list)이 없으면 이상한 응답으로 보고 일시적 실패로 처리한다.
+ * 답에 할인 목록(list)이 없으면 이상한 응답으로 보고 실패(failed)로 처리한다.
  */
 export async function getDealsPage(offset: number): Promise<Got<DealsPage>> {
   // mature=true: ITAD는 이 값을 보내지 않으면 성인 게임(mature)의 할인을 빼고 준다. 우리 서비스는 성인 게임을 거르지 않으므로
@@ -258,7 +259,7 @@ const isDate = (s: unknown): s is string => {
 /**
  * 게임 그림 주소를 하나 고른다. db/collect.mjs의 pickAsset과 같은 순서다.
  * 가로 400픽셀 배너를 먼저 쓰고, 없으면 300, 600, 145픽셀 배너, 그다음 상자 그림 순서로 고른다.
- * 게임 배너와 할인 그림이 함께 쓴다. DB 칸이 500자까지라서 그보다 긴 주소는 쓰지 않는다.
+ * 게임 배너, 할인 그림, ⑧ 게임 검색의 ITAD 결과 그림이 함께 쓴다. DB 칸이 500자까지라서 그보다 긴 주소는 쓰지 않는다.
  */
 export const pickAsset = (a: any): string | null => {
   const url = a?.banner400 || a?.banner300 || a?.banner600 || a?.banner145 || a?.boxart || null;
@@ -333,7 +334,7 @@ function sameItems<T>(a: T[], b: T[]): boolean {
 
 // saveInfo의 결과다.
 // - notLinked: ITAD 게임 ID를 붙이지 못해 모두 되돌렸다
-// - changed: 저장했고, 매칭 점수에 쓰이는 값(태그, 개발사·배급사, 평점, 종류)이 하나라도 바뀌었다
+// - changed: 저장했고, 매칭 점수에 쓰이는 값(태그, 개발사와 배급사, 평가, 종류)이 하나라도 바뀌었다
 // - unchanged: 저장했지만 그 값들은 그대로다. 이름, 출시일, 배너만 바뀌었거나 아무것도 안 바뀌었다
 type SaveResult = 'notLinked' | 'changed' | 'unchanged';
 
@@ -350,7 +351,8 @@ type SaveResult = 'notLinked' | 'changed' | 'unchanged';
 // - undefined: 그대로 둔다
 // - null: 비어 있던 ID를 itadId로 채운다
 // - 글자: 있던 ID(linkFrom)를 itadId로 바꾼다
-// ID를 붙이지 못하면 모두 되돌리고 notLinked를 돌려준다. 확인한 뒤 그사이 다른 게임이 그 ID를 가져간 경우다
+// ID를 붙이지 못하면 모두 되돌리고 notLinked를 돌려준다. 확인한 뒤 그사이 다른 게임이 그 ID를 가져갔거나,
+// 이 게임의 ID가 바뀐 경우다
 async function saveInfo(
   appId: number, itadId: string, exists: boolean, linkFrom: string | null | undefined, f: GameInfo,
 ): Promise<SaveResult> {
@@ -382,7 +384,7 @@ async function saveInfo(
     }
 
     // 고치기 전의 종류, 평가, 태그, 회사를 읽어 둔다. 맨 아래에서 새 값과 비교해 매칭 점수가 달라질 수 있는지 본다.
-    // 이 게임의 줄은 이 트랜잭션이 고치는 중이고, 같은 게임의 정보 받기는 fetchGameInfo가 하나씩만 하므로 읽은 뒤 바뀌지 않는다
+    // 이 게임의 줄은 이 트랜잭션이 고치는 중이고, 같은 게임의 정보 받기는 fetchShared가 하나씩만 하므로 읽은 뒤 바뀌지 않는다
     const [[old]] = await conn.query<RowDataPacket[]>(
       'SELECT type, steam_review_score, steam_review_count FROM game WHERE steam_app_id = ?',
       [appId],
@@ -431,7 +433,7 @@ async function saveInfo(
 
     await conn.commit(); // 여기까지 모두 성공했으면 한꺼번에 확정한다
 
-    // 매칭 점수에 쓰이는 값이 바뀌었는지 본다. 태그, 개발사·배급사, 평점, 종류다.
+    // 매칭 점수에 쓰이는 값이 바뀌었는지 본다. 태그, 개발사와 배급사, 평가, 종류다.
     // 이름, 출시일, 배너는 점수에 쓰이지 않으므로 바뀌어도 changed로 보지 않는다.
     // 태그는 태그 ID로, 회사는 "회사 ID:역할" 글자로 비교한다. 평가는 ITAD가 Steam 리뷰를 줘서 덮어쓴 때만 비교한다
     const changed =
@@ -456,7 +458,7 @@ async function saveInfo(
  * - missing: ITAD에 없는 게임이다. game 표에 있으면 확인한 시각만 지금으로 바꿔서 7일 뒤에 다시 본다.
  *   Lookup이 null을 줬거나, 게임 정보가 404였거나, 찾은 ITAD 게임 ID를 다른 게임이 이미 쓰는 경우다.
  *   다른 게임과 겹친 경우에는 warnTaken이 서버 창에 겹침 기록을 남긴다.
- * - failed: 일시적인 실패다. 답이 없거나 429, 서버 오류 같은 답이었다. 아무것도 바꾸지 않고 다음에 다시 한다.
+ * - failed: 실패다. 답이 없거나 429, 서버 오류, 키가 틀린 401이나 403 같은 답이었다. 아무것도 바꾸지 않고 다음에 다시 한다.
  */
 export type InfoResult = 'saved' | 'missing' | 'failed';
 
@@ -467,7 +469,7 @@ export type InfoResult = 'saved' | 'missing' | 'failed';
 export const INFO_DAYS = 7;
 
 /**
- * 게임 정보 받기의 결과(result)와, 매칭 점수에 쓰이는 값(태그, 개발사·배급사, 평점, 종류)이 바뀌었는지(scoresChanged)다.
+ * 게임 정보 받기의 결과(result)와, 매칭 점수에 쓰이는 값(태그, 개발사와 배급사, 평가, 종류)이 바뀌었는지(scoresChanged)다.
  * scoresChanged는 result가 saved일 때만 true일 수 있다.
  */
 export type InfoDone = { result: InfoResult; scoresChanged: boolean };
@@ -493,9 +495,8 @@ function fetchShared(appId: number): Promise<InfoDone> {
  * 같은 게임을 이미 받고 있으면 그 일이 끝나기를 함께 기다린다.
  * ITAD 게임 ID가 없는 게임은 Lookup으로 먼저 찾는다.
  * 정보를 받은 지 7일이 지나 다시 받을 때는 Lookup으로 ITAD 게임 ID를 다시 확인한다.
- * 매칭 점수에 쓰이는 값이 바뀌었으면 ⑨ 내 게임이 기억해 둔 점수와 취향을 바로 모두 지운다.
- * 태그 희소도는 모든 게임의 태그로 계산하므로, 이 게임을 갖지 않은 사람의 점수와 취향도 달라질 수 있기 때문이다.
- * 바뀐 게 없으면 지우지 않는다.
+ * 매칭 점수에 쓰이는 값이 바뀌었으면 ⑨ 내 게임이 기억해 둔 점수와 취향을 바로 모두 지운다. 바뀐 게 없으면 지우지 않는다.
+ * 모두 지우는 까닭은 matchPoints.ts 맨 위 설명 4번에 있다.
  */
 export async function fetchGameInfo(appId: number): Promise<InfoResult> {
   const done = await fetchShared(appId);
@@ -542,7 +543,7 @@ async function recheckItadId(appId: number, current: string): Promise<string> {
 }
 
 // 게임 정보 받기의 실제 순서다. fetchShared가 같은 게임을 한 번만 부르도록 감싸서 쓴다.
-// missing과 failed는 DB의 게임 정보를 바꾸지 않으므로(확인한 시각만 적음) scoresChanged가 늘 false다
+// missing은 확인한 시각만 적고 failed는 아무것도 바꾸지 않는다. 그래서 둘 다 scoresChanged가 늘 false다
 async function fetchGameInfoOnce(appId: number): Promise<InfoDone> {
   if (!hasItadKey()) return { result: 'failed', scoresChanged: false };
   const [rows] = await db.query<RowDataPacket[]>(
@@ -556,7 +557,8 @@ async function fetchGameInfoOnce(appId: number): Promise<InfoDone> {
     if (exists) await db.query('UPDATE game SET itad_checked_at = NOW() WHERE steam_app_id = ?', [appId]);
     return { result: 'missing', scoresChanged: false };
   };
-  // 일시적으로 실패했을 때: 서버 창에 까닭을 남기고 아무것도 바꾸지 않는다. 다음에 다시 한다
+  // 실패했을 때: 서버 창에 까닭을 남기고 아무것도 바꾸지 않는다. 다음에 다시 한다.
+  // 까닭이 키가 틀림, 너무 자주 물음, 대답 없음이면 그 앞에 해결 안내 블록(serverLog.ts)도 찍는다
   const fail = (why: string): InfoDone => {
     reportService('ITAD', why, `게임 정보 받기: 게임 ${appId}`);
     console.warn(`ITAD 게임 정보 받기 실패 (${why}): 게임 ${appId}는 다음에 다시`);
