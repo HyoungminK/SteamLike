@@ -189,13 +189,15 @@ export async function lookupSteamApps(itadIds: string[]): Promise<Got<Map<string
 export type DealsPage = { list: unknown[]; hasMore: boolean; nextOffset: number };
 
 /**
- * ITAD에서 한국 Steam 할인 목록을 한 쪽(200개) 받는다. 할인율이 높은 순이다.
+ * ITAD에서 한국 Steam 할인 목록을 한 쪽(200개) 받는다. 할인율이 높은 순이다. 성인 게임의 할인도 함께 받는다.
  * offset은 앞에서 몇 개를 건너뛸지다. 할인 갱신(dealRefresh.ts)이 쪽을 넘기며 끝까지 부른다.
  * 답에 할인 목록(list)이 없으면 이상한 응답으로 보고 일시적 실패로 처리한다.
  */
 export async function getDealsPage(offset: number): Promise<Got<DealsPage>> {
+  // mature=true: ITAD는 이 값을 보내지 않으면 성인 게임(mature)의 할인을 빼고 준다. 우리 서비스는 성인 게임을 거르지 않으므로
+  // 모두 받는다. 2026-11-18에 보내지 않았을 때 18,691개, 보냈을 때 20,143개였고 늘어난 1,452개는 모두 성인 게임이었다
   const query = new URLSearchParams({
-    country: COUNTRY, shops: String(STEAM_SHOP_ID), sort: '-cut', limit: '200', offset: String(offset),
+    country: COUNTRY, shops: String(STEAM_SHOP_ID), sort: '-cut', limit: '200', offset: String(offset), mature: 'true',
   });
   const res = await itadFetch(`/deals/v2?${query}`);
   if (res === null) return failed('응답 없음');
