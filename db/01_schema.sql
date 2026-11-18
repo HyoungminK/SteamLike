@@ -69,6 +69,10 @@ CREATE TABLE discounted_game (
   itad_game_id     CHAR(36)          NOT NULL,
   title            VARCHAR(255)      NOT NULL,
   type             VARCHAR(20)       NULL,
+
+  mature           TINYINT(1)        NULL DEFAULT NULL
+                   COMMENT '0=일반, 1=성인(Steam ID 3,4), NULL=미확인',
+
   regular_price    DECIMAL(12,2)     NOT NULL,
   sale_price       DECIMAL(12,2)     NOT NULL,
   discount_rate    TINYINT UNSIGNED  NOT NULL,
@@ -78,11 +82,15 @@ CREATE TABLE discounted_game (
   image_url        VARCHAR(500)      NULL,
   deal_url         VARCHAR(500)      NOT NULL,
   fetched_at       DATETIME          NOT NULL,
+
   PRIMARY KEY (country_code, itad_game_id),
+
   CHECK (REGEXP_LIKE(country_code, '^[A-Z]{2}$', 'c')),
   CHECK (sale_price >= 0 AND sale_price <= regular_price),
   CHECK (discount_rate <= 100),
   CHECK (store_low_price >= 0),
+  CHECK (mature IN (0, 1)),
+
   INDEX (country_code, discount_rate),
   INDEX (country_code, sale_price),
   INDEX (country_code, fetched_at)

@@ -216,6 +216,26 @@ async function getWishlist(steamId) {
   return [...new Set(items.map((i) => i.appid).filter((a) => Number.isInteger(a) && a > 0))];
 }
 
+//성인게임 필터 관련
+async function getMatureStatus(appid) {
+    const url =
+        `https://store.steampowered.com/api/appdetails` +
+        `?appids=${appid}&cc=us&l=english`;
+
+    const response = await fetch(url);
+
+    if (!response.ok) return null;
+
+    const json = await response.json();
+    const game = json[String(appid)]?.data;
+
+    const ids = game?.content_descriptors?.ids;
+
+    if (!Array.isArray(ids)) return null;
+
+    return ids.includes(3) || ids.includes(4) ? 1 : 0;
+}
+
 // Steam 상점의 모든 게임 번호 (키 필요, 한 번에 최대 50,000개, appid 순서)
 async function getAppList() {
   const apps = [];
