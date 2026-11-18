@@ -7,7 +7,8 @@
  * 2. 주소나 쿼리로 들어온 사용자 번호와 Steam 앱 번호가 숫자인지 검사한다.
  * 3. DB에서 읽은 줄을 명세서의 review 묶음과 deal 묶음 모양으로 바꾼다.
  * 4. ⑤ 할인 게임 목록과 ⑧ 게임 검색이 함께 쓰는 규칙을 둔다. 검색어 검사, 쪽 나누기, 게임 항목 모양이다.
- * 5. 한 쪽에 나온 게임들의 태그와, 그 사용자가 가졌는지와, 우리 game 표에 있는지를 쿼리 한 번씩으로 읽는다.
+ * 5. 한 쪽에 나온 게임들의 태그와, 그 사용자가 가졌는지와 위시리스트에 담았는지와, 우리 game 표에 있는지를
+ *    쿼리 한 번씩으로 읽는다.
  *
  * 기준과 모양은 docs/api.md의 "모든 API에 공통인 약속"을 따른다.
  */
@@ -256,6 +257,26 @@ export const ownedFlag = (owned: Set<number> | null, appId: number | null) =>
   owned === null ? null : appId !== null && owned.has(appId);
 
 /**
+ * 한 쪽에 나온 게임 중 이 사용자의 위시리스트에 있는 게임을 쿼리 한 번으로 찾는다. 위 ownedAmong과 같은 모양이다.
+ * 화면이 목록에 "찜함" 표시를 붙일 때 쓴다. ⑥ 게임 상세의 wishlisted와 같은 표(wishlist)를 본다.
+ * - userId가 null(보내지 않음)이면 null을 돌려준다. 그러면 항목의 wishlisted도 null이다
+ * - 없는 사용자면 위시리스트가 없으므로 빈 Set이 된다. 그러면 모두 false다
+ */
+export async function wishlistedAmong(userId: number | null, appIds: number[]): Promise<Set<number> | null> {
+  if (userId === null) return null;
+  if (appIds.length === 0) return new Set();
+  const [rows] = await db.query<RowDataPacket[]>(
+    'SELECT steam_app_id FROM wishlist WHERE user_id = ? AND steam_app_id IN (?)',
+    [userId, appIds],
+  );
+  return new Set(rows.map((r) => r.steam_app_id as number));
+}
+
+/** wishlistedAmong의 결과로 항목 하나의 wishlisted 값을 정한다. Steam 앱 번호를 모르는 상품은 위시리스트에 담을 수 없으므로 false다. */
+export const wishlistedFlag = (wished: Set<number> | null, appId: number | null) =>
+  wished === null ? null : appId !== null && wished.has(appId);
+
+/**
  * Steam 앱 번호들 중 우리 game 표에 이미 있는 것을 쿼리 한 번으로 찾는다. 목록이 비었으면 DB에 묻지 않는다.
  * 불러오기(steamSync.ts)가 처음 보는 게임을 가릴 때와, ⑧ 게임 검색이 ITAD 결과를 고를 때 쓴다.
  */
@@ -280,5 +301,23 @@ export function toGameItem(r: RowDataPacket, tags: Map<number, string[]>) {
     review: toReview(r),
     tags: (r.steam_app_id !== null && tags.get(r.steam_app_id)) || [],
     deal: toDeal(r), // 할인 중이 아니면 null이다. 할인 목록에서는 늘 있다
+  };
+}
+
+/**
+ * ⑧ 게임 검색의 DB 결과 항목 모양이다. 위 toGameItem의 칸 뒤에 네 칸을 더한다. ⑦ 질문하기의 games도 같은 모양을 쓴다.
+ * - verified: 검증된 게임, 곧 리뷰 긍정 80% 이상이고 리뷰가 500개 이상이면 true다
+ * - storeUrl: Steam 상점 주소다
+ * - owned, wishlisted: ownedAmong, wishlistedAmong으로 미리 읽어 둔 값으로 정한다. 사용자를 모르면 null이다
+ * 줄은 game 표의 게임이라 Steam 앱 번호가 늘 있다
+ */
+export function toGameCard(r: RowDataPacket, tags: Map<number, string[]>, owned: Set<number> | null, wished: Set<number> | null) {
+  const item = toGameItem(r, tags);
+  return {
+    ...item,
+    verified: isVerified(item.review),
+    storeUrl: storeUrlOf(r.steam_app_id),
+    owned: ownedFlag(owned, r.steam_app_id),
+    wishlisted: wishlistedFlag(wished, r.steam_app_id),
   };
 }

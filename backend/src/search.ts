@@ -21,8 +21,8 @@ import { db } from './db';
 import { ApiError } from './errors';
 import { hasItadKey, lookupSteamApps, pickAsset, searchTitles } from './itad';
 import {
-  DEAL_COLUMNS, ON_SALE, appsInGame, isVerified, likeContains, likeStartsWith, ownedAmong, ownedFlag, parseLimitOffset,
-  parseSearch, parseUserId, storeUrlOf, tagsByApp, toGameItem,
+  DEAL_COLUMNS, ON_SALE, appsInGame, likeContains, likeStartsWith, ownedAmong, ownedFlag, parseLimitOffset,
+  parseSearch, parseUserId, storeUrlOf, tagsByApp, toGameCard, wishlistedAmong, wishlistedFlag,
 } from './shapes';
 
 /**
@@ -43,7 +43,7 @@ const REMEMBER_MS = 10 * 60_000;
 // 기억해 둘 검색어 수의 한도다. 넘으면 가장 오래된 것부터 잊는다. 서버 메모리가 끝없이 커지지 않게 하려는 것이다
 const REMEMBER_MAX = 500;
 
-/** ITAD에서 찾은 게임 하나다. 기억해 두는 값이라, 사람마다 다른 owned와 그때그때 바뀌는 inDb는 넣지 않는다. */
+/** ITAD에서 찾은 게임 하나다. 기억해 두는 값이라, 사람마다 다른 owned, wishlisted와 그때그때 바뀌는 inDb는 넣지 않는다. */
 type ItadHit = { appId: number; title: string; bannerUrl: string | null };
 
 // 검색어마다 ITAD에서 받은 결과와 받은 시각이다. 결과가 0개여도 기억한다.
@@ -117,21 +117,20 @@ searchRouter.get('/games', async (req, res) => {
   const total = countRows[0].total as number;
 
   if (total > 0) {
-    // 이번 쪽 게임들의 태그와 보유 여부를 쿼리 한 번씩으로 읽는다. ⑤ 할인 게임 목록과 같은 방법이다
+    // 이번 쪽 게임들의 태그와 보유 여부와 위시리스트 여부를 쿼리 한 번씩으로 읽는다. ⑤ 할인 게임 목록과 같은 방법이다
     const appIds = rows.map((r) => r.steam_app_id as number);
-    const [tags, owned] = await Promise.all([tagsByApp(appIds), ownedAmong(userId, appIds)]);
-    // 게임 항목은 ⑤ 할인 게임 목록과 같은 모양(item)에 아래 세 칸을 더한다.
+    const [tags, owned, wished] = await Promise.all([
+      tagsByApp(appIds), ownedAmong(userId, appIds), wishlistedAmong(userId, appIds),
+    ]);
+    // 게임 항목은 ⑤ 할인 게임 목록과 같은 모양에 아래 네 칸을 더한 것이다(shapes.ts의 toGameCard).
     // - verified: 검증된 게임, 곧 리뷰 긍정 80% 이상이고 리뷰가 500개 이상이면 true다.
     //   화면은 false면 "평가 적음"을 단다
     // - storeUrl: Steam 상점 주소다. 할인 중이 아니면 화면의 "Steam에서 보기" 버튼이 이 주소를 연다
-    // - owned: userId를 안 보냈으면 null, 없는 사용자면 false다
+    // - owned, wishlisted: userId를 안 보냈으면 null, 없는 사용자면 false다
     res.json({
       total,
       source: 'db',
-      items: rows.map((r) => {
-        const item = toGameItem(r, tags);
-        return { ...item, verified: isVerified(item.review), storeUrl: storeUrlOf(r.steam_app_id), owned: ownedFlag(owned, r.steam_app_id) };
-      }),
+      items: rows.map((r) => toGameCard(r, tags, owned, wished)),
     });
     return;
   }
@@ -152,7 +151,9 @@ async function itadResult(search: string, limit: number, offset: number, userId:
   // "더 찾기"로 온 검색에서는 화면에 이미 나온 DB 결과가 여기서 inDb: true로 다시 나온다. 화면은 appId로 걸러 낸다.
   // 이번 쪽에 게임이 없으면 둘 다 DB에 묻지 않는다
   const appIds = page.map((h) => h.appId);
-  const [inDb, owned] = await Promise.all([appsInGame(appIds), ownedAmong(userId, appIds)]);
+  const [inDb, owned, wished] = await Promise.all([
+    appsInGame(appIds), ownedAmong(userId, appIds), wishlistedAmong(userId, appIds),
+  ]);
   // 가격, 태그, 평가는 없다. 사용자가 결과를 눌러 ⑥ 게임 상세를 열면 그때 받아서 보여 준다
   return {
     total: hits.length,
@@ -164,6 +165,7 @@ async function itadResult(search: string, limit: number, offset: number, userId:
       inDb: inDb.has(h.appId),
       storeUrl: storeUrlOf(h.appId),
       owned: ownedFlag(owned, h.appId),
+      wishlisted: wishlistedFlag(wished, h.appId), // owned와 같은 규칙이다
     })),
   };
 }

@@ -7,6 +7,7 @@
  *    "할인하는 게임만 보기"(onSaleOnly)와 할인율, 가격 범위를 검사한다.
  * 2. 추천 점수 계산은 db/03_recommend.sql이 모두 한다. 이 파일은 recommendSql.ts로 실행만 맡긴다.
  * 3. 계산 결과에 없는 배너, 정가, 할인 페이지 주소를 DB에서 한 번 더 읽어 붙인다.
+ *    위시리스트에 담은 게임인지(wishlisted)도 함께 읽어 붙인다. 추천 SQL은 고치지 않는다.
  * 4. 추천이 0개면 왜 0개인지(emptyReason)를 알아본다.
  * 5. 명세서 ③ 맞춤 추천의 응답 모양으로 옮겨 돌려준다.
  */
@@ -15,7 +16,9 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
 import { isPriority, runRecommendQuery, toReasons, type RecommendFilter } from './recommendSql';
-import { ON_SALE, parsePageNumber, parsePriceParam, parseRateParam, parseUserId, toDeal } from './shapes';
+import {
+  ON_SALE, parsePageNumber, parsePriceParam, parseRateParam, parseUserId, toDeal, wishlistedAmong, wishlistedFlag,
+} from './shapes';
 import { requireUser } from './users';
 
 /** 맞춤 추천 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다. */
@@ -79,15 +82,23 @@ recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => 
   // 할인 중이 아닌 게임은 할인 칸이 비어서 와서, 아래에서 deal이 null이 된다.
   // Map은 열쇠로 값을 바로 찾는 상자다. Steam 앱 번호로 그 게임의 추가 정보를 바로 찾으려고 쓴다
   const extra = new Map<number, RowDataPacket>();
+  // 추천된 게임 중 이 사용자의 위시리스트에 있는 게임이다. 추천 SQL은 위시리스트를 보지 않아서, 결과를 받은 뒤
+  // 할인 목록과 같은 방법(shapes.ts의 wishlistedAmong)으로 쿼리 한 번에 읽는다. 추천이 0개면 DB에 묻지 않는다
+  let wished: Set<number> = new Set();
   if (rows.length > 0) {
-    const [extraRows] = await db.query<RowDataPacket[]>(
-      `SELECT g.steam_app_id, g.banner_url, d.itad_game_id AS deal_itad_id, d.regular_price, d.deal_url
-         FROM game g
-         LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id AND ${ON_SALE}
-        WHERE g.steam_app_id IN (?)`,
-      [rows.map((r) => r.app_id)],
-    );
+    const appIds = rows.map((r) => r.app_id as number);
+    const [[extraRows], wishedIds] = await Promise.all([
+      db.query<RowDataPacket[]>(
+        `SELECT g.steam_app_id, g.banner_url, d.itad_game_id AS deal_itad_id, d.regular_price, d.deal_url
+           FROM game g
+           LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id AND ${ON_SALE}
+          WHERE g.steam_app_id IN (?)`,
+        [appIds],
+      ),
+      wishlistedAmong(userId, appIds),
+    ]);
     for (const e of extraRows) extra.set(e.steam_app_id, e);
+    wished = wishedIds ?? new Set();
   }
 
   // 순서는 db/03_recommend.sql이 정한 그대로 둔다
@@ -120,6 +131,8 @@ recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => 
         is_lowest: r.lowest,
         expires_at: r.expires_at,
       } as RowDataPacket),
+      // 이 사용자의 위시리스트에 있는 게임이면 true다. 사용자는 위에서 확인했으므로 늘 true나 false다
+      wishlisted: wishlistedFlag(wished, r.app_id) === true,
     };
   });
 

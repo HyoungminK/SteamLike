@@ -6,16 +6,21 @@
  * 2. llm 폴더의 NL2SQL 모듈(askQuestion)에 질문을 넘긴다. 모듈이 AI로 SQL을 만들고, 검사하고, 실행한다.
  * 3. AI가 만든 SQL은 읽기 전용 nl2sql 계정의 연결로만 실행한다.
  * 4. 모듈의 결과를 명세서의 응답 모양으로 바꾼다. 표의 줄은 칸 순서대로 값이 든 목록으로 바꾼다.
- * 5. 서버에 AI 설정이 없거나 llm 폴더를 불러오지 못하면 501로 답한다. 요청마다 서버 창에 한 줄을 남긴다.
+ *    결과 표에서 게임을 찾아 게임 카드 목록(games)도 붙인다. 화면이 결과를 게임 카드로 그릴 때 쓴다.
+ * 5. 서버에 AI 설정이 없거나, llm 폴더를 불러오지 못하거나, nl2sql 계정으로 DB에 붙지 못하면 501로 답한다.
+ *    요청마다 서버 창에 한 줄을 남긴다.
  * 6. 같은 사용자의 같은 질문은 AI를 다시 부르지 않는다. 처리하는 동안 또 오면 진행 중인 결과를 함께 주고,
- *    성공한 결과는 1분 동안 기억해 그대로 준다. 오류는 기억하지 않는다.
+ *    성공한 결과는 1분 동안 기억해 그대로 준다. 오류는 기억하지 않는다. 게임 카드는 기억하지 않고 요청마다 새로 읽는다.
  *
  * llm 폴더는 LLM 팀이 맡는다. 이 파일은 llm/src/index.ts가 내보내는 것만 가져다 쓴다.
  * llm 폴더는 서버를 켤 때가 아니라 질문하기를 처음 쓸 때 불러온다(아래 loadLlm).
  * 그래서 llm 폴더의 패키지가 설치되지 않아도 서버와 다른 기능은 켜지고, 질문하기만 501로 답한다.
- * 이 파일은 일부러 db.ts(백엔드 계정의 DB 연결)를 가져오지 않는다.
- * 그래서 AI가 만든 SQL이 모든 표를 읽고 쓸 수 있는 백엔드 계정으로 실행될 길이 처음부터 없다.
- * 사용자가 있는지는 users.ts의 findUserSummary로 본다. 그 함수는 정해 둔 SQL만 실행한다.
+ *
+ * AI가 만든 SQL은 읽기 전용 nl2sql 계정으로만 실행한다. 모든 표를 읽고 쓸 수 있는 백엔드 계정으로 실행될 길은 없다.
+ * 그래서 이 파일은 일부러 db.ts(백엔드 계정의 DB 연결)를 가져오지 않는다.
+ * 백엔드 계정으로 DB를 읽는 것은 다른 파일에 정해 둔 SQL 두 가지뿐이다. 값은 ? 자리에만 넣는다.
+ * - 사용자가 있는지: users.ts의 findUserSummary다. 사용자 번호를 넣는다
+ * - 게임 카드: gameCards.ts의 gameCardsFromResult다. 결과 표에서 꺼낸 Steam 앱 번호나 제목을 넣는다
  */
 import { Router } from 'express';
 // llm 폴더에서는 여기서 타입(값의 모양)만 가져온다. import type 줄은 타입 검사에만 쓰이고 실행할 때는 지워져서,
@@ -23,6 +28,7 @@ import { Router } from 'express';
 // 파일 이름 끝의 .ts는 llm 폴더의 규칙이다. tsconfig.json의 allowImportingTsExtensions가 이것을 허락한다
 import type { AskOptions, AskResult, SqlGenerator } from '../../llm/src/index.ts';
 import { ApiError } from './errors';
+import { gameCardsFromResult, type GameCard } from './gameCards';
 import { COUNTRY, parseUserId } from './shapes';
 import { findUserSummary, userNotFound } from './users';
 
@@ -54,6 +60,35 @@ export type AskParts = { generator: SqlGenerator; pool: Nl2SqlPool };
  */
 type NotReady = { notReady: string; message?: string };
 const NOT_READY_MESSAGE = '질문하기는 서버에 AI 설정이 없어서 아직 쓸 수 없어요.';
+
+/**
+ * nl2sql 계정의 DB 설정이 끝나지 않아서 질문하기를 쓸 수 없을 때 던지는 오류다. 화면에는 501과 아래 문장이 간다.
+ * why는 서버 창에만 남기는 까닭이다. 오류 번호만 적고, 계정 이름이나 비밀번호 같은 값은 적지 않는다.
+ * class ... extends ApiError는 ApiError를 바탕으로 칸(why)을 하나 더 가진 오류 종류를 만든다는 뜻이다
+ */
+class Nl2SqlSetupError extends ApiError {
+  constructor(readonly why: string) {
+    super(501, 'NOT_IMPLEMENTED', '질문하기는 서버의 DB 설정이 끝나지 않아서 아직 쓸 수 없어요.');
+  }
+}
+
+// nl2sql 계정으로 DB를 쓰다가 난 오류가 설정 문제인지 MySQL 오류 번호(errno)로 가린다. 설정 문제가 아니면 null이다.
+// stage는 어디서 난 오류인지다. 'tags'는 태그 이름 읽기, 'ask'는 llm 모듈의 askQuestion이다.
+// - 1045(비밀번호가 틀림 등 접속 거부), 1044(이 DB를 쓸 권한이 없음): 어느 단계든 계정 설정 문제다
+// - 1142, 1143(표나 칸을 읽을 권한이 없음), 1146(표나 뷰가 없음): 태그 이름 읽기에서만 설정 문제로 본다.
+//   태그 표는 늘 있는 표라서, 여기서 나면 db/04_nl2sql_setup.sql이 덜 실행된 것이다.
+//   askQuestion 안에서 AI의 SQL이 그런 오류를 내면 모듈이 시도 기록으로 다루므로(422 SQL_FAILED 등) 여기로 오지 않는다
+function nl2sqlSetupError(e: unknown, stage: 'tags' | 'ask'): Nl2SqlSetupError | null {
+  const errno = (e as { errno?: unknown } | null)?.errno;
+  if (errno === 1045 || errno === 1044) {
+    return new Nl2SqlSetupError(`nl2sql 계정으로 DB에 접속하지 못함(오류 번호 ${errno}). `
+      + '.env의 NL2SQL_DB_USER·NL2SQL_DB_PASSWORD가 db/04_nl2sql_setup.sql로 만든 계정과 같은지 확인');
+  }
+  if (stage === 'tags' && (errno === 1142 || errno === 1143 || errno === 1146)) {
+    return new Nl2SqlSetupError(`nl2sql 계정의 권한이나 뷰가 없음(오류 번호 ${errno}). db/04_nl2sql_setup.sql을 다시 실행`);
+  }
+  return null;
+}
 
 // llm/src/index.ts가 내보내는 것 전체의 모양이다. typeof import(...)도 타입이라 실행할 때는 지워진다
 type Llm = typeof import('../../llm/src/index.ts');
@@ -319,17 +354,29 @@ export function createAskRouter(
       // llm 모듈에 질문을 넘긴다. 모듈이 하는 일은 이렇다.
       // AI에게 SQL을 받고, 검사기로 검사하고, nl2sql 계정으로 이 사용자의 것만 보이게 실행한다.
       // 검사나 실행에 실패하면 오류를 알려 주고 AI에게 한 번 더 고치게 한다.
-      // DB에 연결하지 못하는 것처럼 모듈이 다룰 수 없는 오류는 그대로 던지고, 화면에는 500이 간다.
+      // DB에 연결하지 못하는 것처럼 모듈이 다룰 수 없는 오류는 그대로 던진다.
+      // 그 오류와 태그 이름 읽기의 오류 중 nl2sql 계정 설정 문제(위 nl2sqlSetupError)는 501로 바꾸고, 그 밖의 오류는 500이 간다.
       // 같은 사용자의 같은 질문(앞뒤 공백을 뗀 글자가 같음)이 처리 중이거나 1분 안에 성공했으면 모듈을 다시 부르지 않는다(answerOnce)
-      const { result, how } = await answerOnce(`${userId}\n${question}`, async () =>
-        llm.askQuestion({
-          question,
-          uid: userId, // 내 보유 게임과 위시리스트를 보여 주는 뷰(my_owned_game, my_wishlist)가 이 사용자 것만 보인다
-          country: COUNTRY, // 할인은 한국(KR) 것만 다룬다고 AI에게 알려 준다
-          pool: p.pool,
-          generator: p.generator,
-          tagNames: await tagNames(llm, p.pool),
-        }));
+      const { result, how } = await answerOnce(`${userId}\n${question}`, async () => {
+        let names: string[];
+        try {
+          names = await tagNames(llm, p.pool);
+        } catch (e) {
+          throw nl2sqlSetupError(e, 'tags') ?? e;
+        }
+        try {
+          return await llm.askQuestion({
+            question,
+            uid: userId, // 내 보유 게임과 위시리스트를 보여 주는 뷰(my_owned_game, my_wishlist)가 이 사용자 것만 보인다
+            country: COUNTRY, // 할인은 한국(KR) 것만 다룬다고 AI에게 알려 준다
+            pool: p.pool,
+            generator: p.generator,
+            tagNames: names,
+          });
+        } catch (e) {
+          throw nl2sqlSetupError(e, 'ask') ?? e;
+        }
+      });
       detail = how === null ? resultLog(result) : [how, ...resultLog(result)];
 
       if (result.status === 'unanswerable') {
@@ -338,17 +385,33 @@ export function createAskRouter(
       }
       if (result.status === 'failed') throw failedError(result);
 
-      // 성공이다. message는 AI가 SQL을 어떻게 짰는지 적은 한 줄이고, sql은 실제로 실행한 SQL이다
+      // 결과 표에서 게임을 찾아 게임 카드를 만든다(gameCards.ts). 기억한 결과를 쓸 때도 요청마다 새로 읽어서,
+      // 할인과 위시리스트 상태가 늘 지금 것이다. 게임 카드를 읽다가 DB 오류가 나도 질문의 답은 그대로 주고 games만 빈 목록으로 준다
+      let games: GameCard[] = [];
+      try {
+        const cards = await gameCardsFromResult(userId, result.columns, result.rows);
+        games = cards.games;
+        detail.push(`게임 카드 ${games.length}개 (${cards.how})`);
+      } catch (e) {
+        const errno = (e as { errno?: unknown } | null)?.errno;
+        detail.push(`게임 카드 읽기 실패(${errno === undefined ? (e as Error)?.name ?? '알 수 없음' : `DB 오류 ${errno}`}) · games는 빈 목록으로 줌`);
+      }
+
+      // 성공이다. message는 AI가 SQL을 어떻게 짰는지 적은 한 줄이고, sql은 실제로 실행한 SQL이다.
+      // games는 결과 표에서 찾은 게임의 카드다. 앞의 다섯 칸은 그대로 두고 뒤에 더했다
       res.json({
         question: result.question,
         message: result.message,
         sql: result.sql,
         columns: result.columns,
         rows: toRows(result),
+        games,
       });
       logLine([who, '200', ...detail, `전체 ${Date.now() - t0}ms`]);
     } catch (e) {
-      // 어떤 결과든 서버 창에 한 줄을 남긴 뒤, 오류는 그대로 위로 올려 errors.ts가 답하게 한다
+      // 어떤 결과든 서버 창에 한 줄을 남긴 뒤, 오류는 그대로 위로 올려 errors.ts가 답하게 한다.
+      // nl2sql 계정 설정 문제면 까닭(오류 번호와 확인할 것)을 남긴다
+      if (e instanceof Nl2SqlSetupError) detail = [`까닭 ${e.why}`];
       const status = e instanceof ApiError ? `${e.status} ${e.code}` : `500 SERVER_ERROR · 오류 ${(e as Error)?.message}`;
       logLine([who, status, ...detail, `전체 ${Date.now() - t0}ms`]);
       throw e;
