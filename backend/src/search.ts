@@ -20,6 +20,7 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
 import { hasItadKey, lookupSteamApps, pickAsset, searchTitles } from './itad';
+import { reportService } from './serverLog';
 import {
   DEAL_COLUMNS, ON_SALE, appsInGame, likeContains, likeStartsWith, ownedAmong, ownedFlag, parseLimitOffset,
   parseSearch, parseUserId, storeUrlOf, tagsByApp, toGameCard, wishlistedAmong, wishlistedFlag,
@@ -204,6 +205,7 @@ function remember(key: string, hits: ItadHit[]): void {
 async function askItad(search: string): Promise<ItadHit[] | null> {
   const found = await searchTitles(search, ITAD_ASK);
   if (found.kind !== 'found') {
+    if (found.kind === 'failed') reportService('ITAD', found.why, 'GET /games 게임 검색 (화면에는 빈 결과로 답함)');
     console.warn(`ITAD 제목 검색 실패 (${found.kind === 'failed' ? found.why : '알 수 없음'}): "${search}"는 빈 결과로 답함`);
     return null;
   }
@@ -214,6 +216,7 @@ async function askItad(search: string): Promise<ItadHit[] | null> {
 
   const apps = await lookupSteamApps(games.map((g) => g.id as string));
   if (apps.kind !== 'found') {
+    if (apps.kind === 'failed') reportService('ITAD', apps.why, 'GET /games 게임 검색 (화면에는 빈 결과로 답함)');
     console.warn(`ITAD Steam 번호 찾기 실패 (${apps.kind === 'failed' ? apps.why : '알 수 없음'}): "${search}"는 빈 결과로 답함`);
     return null;
   }

@@ -21,6 +21,7 @@ import { Router } from 'express';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
+import { reportService } from './serverLog';
 import { getPlayerSummary, hasSteamKey, isSteamError, parseSteamInput, resolveVanity } from './steam';
 import { steamAskedAt, syncLibrary } from './steamSync';
 import { findUserSummary } from './users';
@@ -86,6 +87,7 @@ enterRouter.post('/enter', async (req, res) => {
       // 이 두 실패는 Steam에 물은 기록에 적히지 않아서, 바로 다시 입장해도 5분을 기다리지 않고 다시 불러온다.
       // 서버 창에는 사용자 번호와 까닭만 적고, SteamID나 닉네임은 적지 않는다
       if (isNew || !isSteamError(e)) throw e;
+      reportService('Steam', e.message, 'POST /enter 입장 불러오기 (화면에는 DB에 있는 값으로 200)');
       console.warn(`입장 불러오기 실패: 사용자 ${userId} · DB에 있는 값으로 200 (synced false) · ${e.message}`);
     }
   } else if (hasSteamKey()) {

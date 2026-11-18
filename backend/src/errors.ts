@@ -5,11 +5,12 @@
  * 1. 오류 응답을 늘 같은 모양으로 만든다. HTTP 상태 코드와 {"error": 오류 코드, "message": 설명}이다.
  * 2. 없는 주소로 온 요청에 404 NOT_FOUND로 답한다.
  * 3. 본문이 올바른 JSON이 아니면 400 BAD_JSON으로 답한다.
- * 4. 예상하지 못한 오류는 서버 창에 남기고, 화면에는 500 SERVER_ERROR만 알린다.
+ * 4. 예상하지 못한 오류는 서버 창에 안내 블록(serverLog.ts)으로 남기고, 화면에는 500 SERVER_ERROR만 알린다.
  *
  * 상태 코드의 뜻(200, 400, 404, 500)은 index.ts에 적었다. 화면은 error 값만 보고 어떤 안내 문구를 띄울지 정하면 된다.
  */
 import type { ErrorRequestHandler, RequestHandler } from 'express';
+import { reportError, reportService } from './serverLog';
 
 /**
  * 명세서에 정한 오류를 낼 때 쓴다.
@@ -39,8 +40,14 @@ export const notFound: RequestHandler = (_req, _res, next) => {
  * 모든 오류가 마지막에 모이는 곳이다. 어떤 오류든 {"error", "message"} 모양으로 바꿔서 답한다.
  * Express는 매개변수가 네 개인 함수만 오류 처리 담당으로 알아본다. 그래서 쓰지 않는 _next도 둔다.
  */
-export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
+export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
+  // 서버 창의 안내 블록에 적을 "어디"다. 요청 방식과 주소만 적는다.
+  // 주소의 ? 뒤(검색어 같은 값)와 요청 본문은 개인 정보가 섞일 수 있어서 적지 않는다
+  const where = `${req.method} ${req.originalUrl.split('?')[0]}`;
   if (err instanceof ApiError) {
+    // Steam이 실패해서 502로 답할 때, 까닭이 키가 틀림, 너무 자주 물음, 대답 없음이면 서버 창에 해결 방법을 함께 남긴다.
+    // 화면에 가는 답은 그대로다
+    if (err.code === 'STEAM_ERROR') reportService('Steam', err.message, `${where} (화면에는 502 STEAM_ERROR로 답함)`);
     res.status(err.status).json({ error: err.code, message: err.message });
     return;
   }
@@ -51,8 +58,8 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     res.status(400).json({ error: 'BAD_JSON', message: '요청 본문이 올바른 JSON이 아닙니다.' });
     return;
   }
-  // 그 밖의 오류는 예상하지 못한 것이다. 원인을 찾을 수 있게 서버 창에 전체 내용을 남기고,
+  // 그 밖의 오류는 예상하지 못한 것이다. 서버 창에는 무엇이 났고 어떻게 고치는지 안내 블록으로 남기고(serverLog.ts),
   // 화면에는 자세한 내용 없이 500만 알린다. DB 구조 같은 내부 정보가 밖으로 새지 않게 하려는 것이다
-  console.error(err);
+  reportError(err, where, '화면에는 500 SERVER_ERROR로 답함');
   res.status(500).json({ error: 'SERVER_ERROR', message: '서버에서 오류가 났습니다. 잠시 후 다시 시도해 주세요.' });
 };

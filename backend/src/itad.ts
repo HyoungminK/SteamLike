@@ -17,6 +17,7 @@ import 'dotenv/config';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { forgetAllMatchPoints } from './matchPoints';
+import { reportService } from './serverLog';
 import { COUNTRY, MAX_UINT } from './shapes';
 import { spacer } from './throttle';
 
@@ -115,6 +116,7 @@ export async function lookupItadIds(appids: number[]): Promise<Map<number, strin
     const batch = appids.slice(i, i + LOOKUP_BATCH);
     const got = await lookupBatch(batch);
     if (got.kind !== 'found') {
+      if (got.kind === 'failed') reportService('ITAD', got.why, '불러오기 중 ITAD 번호 찾기 (Lookup)');
       console.warn(`ITAD Lookup 실패 (${got.kind === 'failed' ? got.why : '알 수 없음'}): 게임 ${batch.length}개를 ITAD 번호 없이 넣음`);
       continue;
     }
@@ -525,6 +527,7 @@ function warnTaken(appId: number, ours: string | null, given: string, owner: num
 async function recheckItadId(appId: number, current: string): Promise<string> {
   const found = await lookupOne(appId);
   if (found.kind === 'failed') {
+    reportService('ITAD', found.why, `게임 정보 받기 중 ITAD 번호 다시 확인: 게임 ${appId}`);
     console.warn(`ITAD 번호 다시 확인 실패 (Lookup ${found.why}): 게임 ${appId}는 있던 번호 ${current}로 진행`);
     return current;
   }
@@ -555,6 +558,7 @@ async function fetchGameInfoOnce(appId: number): Promise<InfoDone> {
   };
   // 일시적으로 실패했을 때: 서버 창에 까닭을 남기고 아무것도 바꾸지 않는다. 다음에 다시 한다
   const fail = (why: string): InfoDone => {
+    reportService('ITAD', why, `게임 정보 받기: 게임 ${appId}`);
     console.warn(`ITAD 게임 정보 받기 실패 (${why}): 게임 ${appId}는 다음에 다시`);
     return { result: 'failed', scoresChanged: false };
   };

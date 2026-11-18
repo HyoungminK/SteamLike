@@ -18,6 +18,7 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { fetchGameInfoForQueue, hasItadKey, INFO_DAYS, type InfoResult } from './itad';
 import { forgetAllMatchPoints } from './matchPoints';
+import { reportError } from './serverLog';
 
 const EVERY_MS = 60_000; // 1분(60,000밀리초)마다 확인한다
 // 연달아 이만큼 실패하면 ITAD가 안 되는 것으로 보고 이번 차례를 멈춘다.
@@ -85,7 +86,7 @@ async function runOnce(): Promise<void> {
         result = done.result;
         if (done.scoresChanged) scoresChanged++;
       } catch (e) {
-        console.error(`게임 정보 대기열: 게임 ${appId} 처리 중 오류`, e);
+        reportError(e, `게임 정보 대기열: 게임 ${appId}`, '이 게임은 실패로 세고 다음 게임으로 넘어감');
         result = 'failed';
       }
       count[result]++;
@@ -119,7 +120,7 @@ export function wakeInfoQueue(): void {
   wokenWhileRunning = false;
   // 오류가 나도 서버가 멈추지 않게 서버 창에만 남기고, 끝나면 도는 중 표시를 끈다. 1분 뒤에 다시 돈다
   runOnce()
-    .catch((e) => console.error('게임 정보 대기열 오류 (1분 뒤 다시)', e))
+    .catch((e) => reportError(e, '게임 정보 대기열', '1분 뒤 다시 함'))
     .finally(() => {
       running = false;
     });

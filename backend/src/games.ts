@@ -13,6 +13,7 @@ import { db } from './db';
 import { ApiError } from './errors';
 import { fetchGameInfo, hasItadKey, INFO_DAYS } from './itad';
 import { isDbError, runMatchQuery, toReasons } from './recommendSql';
+import { reportError } from './serverLog';
 import {
   DEAL_COLUMNS, MAX_UINT, ON_SALE, isVerified, parseId, parseUserId, storeUrlOf, toDeal, toReview,
 } from './shapes';
@@ -49,7 +50,7 @@ async function readGame(appId: number): Promise<RowDataPacket | null> {
 // - 없는 사용자다
 // - 취향 태그가 0개, 곧 아직 취향을 알 수 없는 사용자다. 게임 정보가 덜 채워졌거나 플레이 기록이 없을 때다
 // - 추천 SQL이 이 게임에서 DB 오류를 냈다. 예를 들어 평점이 50% 미만인 게임은 보정 평점을 구하다 오류 1690이 난다.
-//   점수 하나 때문에 게임 정보, 태그, 할인까지 못 보게 되지 않도록, 서버 창에 한 줄 남기고 match만 비운다.
+//   점수 하나 때문에 게임 정보, 태그, 할인까지 못 보게 되지 않도록, 서버 창에 안내 블록을 남기고 match만 비운다.
 //   SQL 파일에 변수나 칸이 없는 것처럼 설정이 잘못된 오류는 번호가 없어서 그대로 올라가 500이 된다
 async function matchFor(userId: number, appId: number) {
   if (!(await userExists(userId))) return null;
@@ -58,8 +59,7 @@ async function matchFor(userId: number, appId: number) {
     r = await runMatchQuery(userId, appId);
   } catch (e) {
     if (!isDbError(e)) throw e;
-    console.warn(`게임 상세 매칭 점수: 사용자 ${userId} · 게임 ${appId} · 추천 SQL DB 오류 ${e.errno} · match를 null로 줌`
-      + ` (${e.message.split('\n')[0].slice(0, 160)})`);
+    reportError(e, `게임 상세 매칭 점수: 사용자 ${userId} · 게임 ${appId}`, '화면에는 match만 null로 주고 나머지는 그대로 답함');
     return null;
   }
   if (r === null) return null;
