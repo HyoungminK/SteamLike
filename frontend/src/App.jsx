@@ -775,8 +775,7 @@ export default function App() {
   const wishlistedAppIds = new Set(wishlistItems.map((item) => item.appId));
 
   const detailMatchPoint = selectedGameDetail?.match?.matchPoint;
-  const detailDisplayMatchPoint =
-    detailMatchPoint == null || Number(detailMatchPoint) <= 0 ? '-' : detailMatchPoint;
+  const hasDetailMatchPoint = detailMatchPoint != null && detailMatchPoint !== '';
   const detailReasons = getDetailReasons(selectedGameDetail);
   const detailDevelopers = getDevelopersText(selectedGameDetail);
 
@@ -1828,8 +1827,8 @@ export default function App() {
 
                           <div className="score">
                             <div className="ring-val">
-                              <b>{item.matchPoint != null ? item.matchPoint : '-'}</b>
-                              <small>{item.matchPoint != null ? '매칭 점수' : '점수 준비 중'}</small>
+                              <b>{item.matchPoint != null && item.matchPoint !== '' ? item.matchPoint : '-'}</b>
+                              <small>{item.matchPoint != null && item.matchPoint !== '' ? '매칭 점수' : '점수 준비 중'}</small>
                             </div>
                           </div>
                         </article>
@@ -1967,7 +1966,7 @@ export default function App() {
                     }}
                   >
                     <div style={{ fontWeight: 'bold', color: '#0b7f63', fontSize: '15px' }}>
-                      매칭 포인트: {detailDisplayMatchPoint === '-' ? '-' : `${detailDisplayMatchPoint}점`}
+                      매칭 포인트: {hasDetailMatchPoint ? `${detailMatchPoint}점` : '-'}
                     </div>
                     {detailReasons.length > 0 && (
                       <ul
