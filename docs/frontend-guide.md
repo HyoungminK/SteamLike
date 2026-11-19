@@ -654,7 +654,7 @@ export async function refreshUser(userId) {
 
 | 쿼리 | 값 | 기본 |
 | --- | --- | --- |
-| `sort` | 정렬 4가지, 대문자 그대로. `PLAYTIME` 많이 한 순, `RECENT` 최근에 플레이한 순(시각을 모르면 맨 뒤), `RECENT_PLAYTIME` 최근 2주에 많이 한 순, `MATCH` 매칭 점수 높은 순(점수가 null이면 맨 뒤) | `PLAYTIME` |
+| `sort` | 정렬 4가지, 대문자 그대로. `PLAYTIME` 많이 한 순, `RECENT` 최근에 플레이한 순(시각을 모르는 게임은 뒤에 두고 최근 2주 플레이 시간, 총 플레이 시간 순), `RECENT_PLAYTIME` 최근 2주에 많이 한 순(같으면 최근 플레이 순, 총 플레이 시간 순). 시각은 키 주인 계정만 있어서(아래 `lastPlayedAt`) 다른 사용자는 둘 다 최근 2주 플레이 시간, 총 플레이 시간 순이 된다. `MATCH` 매칭 점수 높은 순(점수가 null이면 맨 뒤) | `PLAYTIME` |
 | `page` | 1 이상 정수. 20개씩. 마지막 쪽 다음은 1쪽부터 다시 | `1` |
 
 **화면에 쓸 칸**
@@ -669,7 +669,7 @@ export async function refreshUser(userId) {
 | `items[].bannerUrl` | 배너 그림 주소 | 그림이 없음 |
 | `items[].playtimeForever` | 지금까지 플레이한 시간, **분** | 안 됨 |
 | `items[].playtime2Weeks` | 최근 2주 플레이 시간, **분**. 안 했으면 0 | 안 됨 |
-| `items[].lastPlayedAt` | 마지막으로 플레이한 시각 | 한 번도 안 했거나 Steam이 알려 주지 않음 |
+| `items[].lastPlayedAt` | 마지막으로 플레이한 시각. 백엔드에 넣은 Steam API 키를 발급받은 계정만 값이 있다 | 다른 사용자는 늘 null(Steam이 키 주인 계정에만 준다). 키 주인 계정도 한 번도 안 한 게임은 null. null이면 그 자리를 숨긴다 |
 | `items[].matchPoint` | 매칭 점수(0~100). ⑥ 상세의 `match.matchPoint`와 같은 값 | 취향을 아직 모름, 이 게임의 점수 계산이 DB 오류. 화면에는 "-" |
 
 예시: `GET /users/1/library?sort=MATCH` (17개 중 첫 번째)

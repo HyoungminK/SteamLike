@@ -186,7 +186,9 @@ export async function getPlayerSummary(steamId: string): Promise<SteamProfile | 
  * - name: 게임 이름이다
  * - playtime_forever: 지금까지 플레이한 시간(분)이다
  * - playtime_2weeks: 최근 2주 동안의 플레이 시간(분)이다
- * - rtime_last_played: 마지막으로 한 시각. 1970년 1월 1일부터 센 초다
+ * - rtime_last_played: 마지막으로 한 시각. 1970년 1월 1일부터 센 초다.
+ *   Steam은 이 칸을 .env의 STEAM_API_KEY를 발급받은 계정에만 준다. 프로필이 공개여도
+ *   키 주인이 아닌 계정은 이 값이 오지 않아서 NULL로 저장된다. playtime_forever와 playtime_2weeks는 그대로 온다
  */
 export type OwnedGame = { appid: number; name?: string; playtime_forever?: number; playtime_2weeks?: number; rtime_last_played?: number };
 

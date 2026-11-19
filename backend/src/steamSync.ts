@@ -285,7 +285,8 @@ async function replaceLibrary(userId: number, owned: OwnedGame[], wishlist: numb
           // 최근 2주 동안의 플레이 시간(분)이다. 최근 2주에 안 했으면 Steam이 이 칸을 빼고 주므로 0이 된다
           minutes(g.playtime_2weeks),
           // 마지막으로 한 시각이다. Steam은 1970년부터 센 초로 주므로 1000을 곱해 시각으로 바꾼다.
-          // 한 번도 안 한 게임은 0으로 오므로 비워 둔다
+          // 한 번도 안 한 게임은 0으로 오므로 비워 둔다. 또 Steam은 이 값을 STEAM_API_KEY를 발급받은
+          // 계정에만 준다. 키 주인이 아닌 계정은 이 값이 오지 않아서 NULL이다(steam.ts의 OwnedGame 설명)
           minutes(g.rtime_last_played) > 0 ? new Date(g.rtime_last_played! * 1000) : null,
         ])],
       );
