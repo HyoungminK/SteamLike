@@ -31,6 +31,7 @@ flowchart LR
 
 > [!TIP]
 > 화면을 만드는 사람(프론트)은 **2단계까지면 충분해요.** 키 없이도 실제 게임 이름, 그림 주소, 추천 이유가 다 나와요.
+> 화면마다 부를 API와 쓸 칸은 [docs/frontend-guide.md](docs/frontend-guide.md)에 모아 뒀어요.
 
 ---
 
