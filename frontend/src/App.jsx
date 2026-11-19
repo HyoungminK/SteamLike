@@ -75,6 +75,7 @@ export default function App() {
 
   // 맞춤 추천 상태 (③)
   const [priority, setPriority] = useState('MATCH');
+  const [onlyDiscounted, setOnlyDiscounted] = useState(false);
   const [recPage, setRecPage] = useState(1);
   const [recTotal, setRecTotal] = useState(0);
   const [recommendItems, setRecommendItems] = useState([]);
@@ -100,10 +101,13 @@ export default function App() {
   const [libPage, setLibPage] = useState(1);
   const [libTotal, setLibTotal] = useState(0);
   const [libItems, setLibItems] = useState([]);
+  const [recentPlaytimeItems, setRecentPlaytimeItems] = useState([]);
   const [libTasteTags, setLibTasteTags] = useState([]);
 
   // 자연어 질문 상태 (⑦)
   const [askText, setAskText] = useState('');
+  const [askLoading, setAskLoading] = useState(false);
+  const [askSubmittedQuery, setAskSubmittedQuery] = useState('');
   const [askRes, setAskRes] = useState(null);
   const [askError, setAskError] = useState('');
 
@@ -124,6 +128,82 @@ export default function App() {
     if (diffMs <= 0) return '할인 종료';
     const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
     return diffHours < 24 ? `${diffHours}시간 남음` : `${Math.floor(diffHours / 24)}일 남음`;
+  };
+
+  const extractRecentPlaytimeItems = (res) => {
+    if (!res) return [];
+    if (Array.isArray(res.recent_playtime)) return res.recent_playtime;
+    if (Array.isArray(res.recentPlaytime)) return res.recentPlaytime;
+    if (Array.isArray(res.items)) return res.items;
+    return [];
+  };
+
+  const getRecentMinutes = (game) => {
+    if (!game) return 0;
+    const raw =
+      game.recent_playtime ??
+      game.recentPlaytime ??
+      game.playtime2Weeks ??
+      game.playtime_2weeks ??
+      game.playtime_2weeks_minutes ??
+      game.playtime2WeeksMinutes ??
+      0;
+    return Number(raw) || 0;
+  };
+
+  const getTotalMinutes = (game) => {
+    if (!game) return 0;
+    const raw = game.playtimeForever ?? game.playtime_forever ?? game.totalPlaytime ?? game.total_playtime ?? 0;
+    return Number(raw) || 0;
+  };
+
+  const getLastPlayedTimestamp = (game) => {
+    if (!game) return 0;
+    const raw =
+      game.lastPlayedAt ??
+      game.last_played_at ??
+      game.rtimeLastPlayed ??
+      game.rtime_last_played ??
+      game.lastPlayed ??
+      game.lastPlayedTimestamp ??
+      game.last_played ??
+      game.playedAt ??
+      game.played_at ??
+      0;
+    if (!raw) return 0;
+    if (typeof raw === 'number') {
+      return raw < 1e12 ? raw * 1000 : raw;
+    }
+    const asNum = Number(raw);
+    if (!Number.isNaN(asNum) && asNum > 0) {
+      return asNum < 1e12 ? asNum * 1000 : asNum;
+    }
+    const parsed = Date.parse(raw);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  };
+
+  const formatHoursFromMinutes = (minutes) => {
+    const mins = Number(minutes) || 0;
+    if (mins <= 0) return '0시간';
+    const hours = mins / 60;
+    return hours >= 10 ? `${Math.round(hours)}시간` : `${Number(hours.toFixed(1))}시간`;
+  };
+
+  const sortByLastPlayed = (items) => {
+    const hasAnyLastPlayed = items.some((item) => getLastPlayedTimestamp(item) > 0);
+    if (!hasAnyLastPlayed) {
+      return items;
+    }
+
+    return items
+      .map((item, idx) => ({ item, idx }))
+      .sort((a, b) => {
+        const lastPlayedDiff = getLastPlayedTimestamp(b.item) - getLastPlayedTimestamp(a.item);
+        if (lastPlayedDiff !== 0) return lastPlayedDiff;
+
+        return a.idx - b.idx;
+      })
+      .map(({ item }) => item);
   };
 
   // 4. document.title 관리
@@ -155,12 +235,6 @@ export default function App() {
     return () => window.removeEventListener('steamjoa_auth_error', handleAuthError);
   }, []);
 
-  // Steam으로 로그인(①-2)에서 돌아오면 주소 뒤에 ?steamId=17자리나 ?steamLogin=cancel, fail이 붙어 온다.
-  // 아래 자동 로그인 effect가 처음 실행될 때 한 번 읽어 여기에 남기고, 주소창의 쿼리는 지운다.
-  // 개발 모드의 StrictMode는 effect를 두 번 실행하는데, 첫 번째 실행이 쿼리를 지워서 두 번째 실행은 쿼리를 볼 수 없다.
-  // ref는 두 번째 실행에도 그대로 남으므로, 두 번째 실행도 처음 읽은 값을 보고 같은 판단을 한다.
-  // steamId: 17자리 숫자일 때만 담는다. result: 'login'(SteamID를 받음), 'cancel', 'fail', 없으면 null.
-  // handled: 이미 처리했는지다. 두 번째 실행이 POST /enter를 또 부르거나 알림을 또 띄우지 않게 한다
   const steamReturnRef = useRef(null);
 
   // 1. 자동 로그인 처리
@@ -174,15 +248,11 @@ export default function App() {
       else if (steamLogin === 'cancel' || steamLogin === 'fail') result = steamLogin;
       steamReturnRef.current = { steamId: result === 'login' ? steamId : null, result, handled: false };
       if (steamId !== null || steamLogin !== null) {
-        // 주소창에서 쿼리만 지운다(경로와 # 뒤는 그대로). 새로고침해도 같은 결과를 다시 처리하지 않게 하려는 것이다
         window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash);
       }
     }
     const steamReturn = steamReturnRef.current;
-    // Steam에서 SteamID를 받았으면 아래 "Steam으로 로그인에서 돌아왔을 때" effect가 그 SteamID로 입장한다.
-    // 그래서 여기서는 기억해 둔 예전 SteamID로 자동 입장하지 않는다
     if (steamReturn.result === 'login') return;
-    // 취소나 실패는 알림만 한 번 띄우고, 아래의 원래 자동 입장은 그대로 한다
     if (steamReturn.result !== null && !steamReturn.handled) {
       steamReturn.handled = true;
       showToast(
@@ -213,7 +283,7 @@ export default function App() {
     }
   }, []);
 
-  // 사이드바 및 라이브러리용 유저 데이터 로드 (로그인 시 자동 호출)
+  // 로그인 직후 사이드바 취향 태그 및 RECENT_PLAYTIME 로드
   useEffect(() => {
     if (isLoggedIn && userInfo) {
       getUserLibrary(userInfo.userId, 'PLAYTIME', 1)
@@ -221,6 +291,12 @@ export default function App() {
           setLibItems(res.items || []);
           setLibTotal(res.total || 0);
           setLibTasteTags(res.tasteTags || []);
+        })
+        .catch(() => {});
+
+      getUserLibrary(userInfo.userId, 'RECENT_PLAYTIME', 1)
+        .then((res) => {
+          setRecentPlaytimeItems(extractRecentPlaytimeItems(res));
         })
         .catch(() => {});
     }
@@ -261,17 +337,13 @@ export default function App() {
     }
   };
 
-  // Steam으로 로그인(①-2)에서 SteamID를 받아 돌아왔을 때 그 SteamID로 입장한다.
-  // 성공·실패 문구는 handleLogin의 것을 그대로 쓴다. 주소의 쿼리는 위 자동 로그인 effect가 먼저 읽어 steamReturnRef에 두었다.
-  // useEffectEvent는 effect 안에서 부를 함수를 만든다. effect를 다시 실행시키지 않으면서 늘 최신 handleLogin을 부른다.
-  // 이 effect가 handleLogin 선언보다 아래에 있는 것은, 선언되기 전의 함수를 쓰지 않으려는 것이다
   const loginWithSteamId = useEffectEvent((steamId) => {
     handleLogin(steamId);
   });
   useEffect(() => {
     const steamReturn = steamReturnRef.current;
     if (steamReturn?.result === 'login' && !steamReturn.handled) {
-      steamReturn.handled = true; // StrictMode의 두 번째 실행에서는 여기서 멈춰 POST /enter가 한 번만 불린다
+      steamReturn.handled = true;
       loginWithSteamId(steamReturn.steamId);
     }
   }, []);
@@ -362,14 +434,30 @@ export default function App() {
   useEffect(() => {
     if (isLoggedIn && view === 'library' && userInfo) {
       setLoading(true);
-      getUserLibrary(userInfo.userId, libSort, libPage)
-        .then((res) => {
-          setLibItems(res.items || []);
-          setLibTotal(res.total || 0);
-          setLibTasteTags(res.tasteTags || []);
-        })
-        .catch((err) => showToast(err.message))
-        .finally(() => setLoading(false));
+      if (libSort === 'RECENT_PLAYTIME') {
+        getUserLibrary(userInfo.userId, 'RECENT_PLAYTIME', libPage)
+          .then((res) => {
+            const nextRecentItems = extractRecentPlaytimeItems(res);
+            setRecentPlaytimeItems(nextRecentItems);
+            if (typeof res.total === 'number') {
+              setLibTotal(res.total);
+            }
+            if (res.tasteTags?.length) {
+              setLibTasteTags(res.tasteTags);
+            }
+          })
+          .catch((err) => showToast(err.message))
+          .finally(() => setLoading(false));
+      } else {
+        getUserLibrary(userInfo.userId, libSort, libPage)
+          .then((res) => {
+            setLibItems(res.items || []);
+            setLibTotal(res.total || 0);
+            setLibTasteTags(res.tasteTags || []);
+          })
+          .catch((err) => showToast(err.message))
+          .finally(() => setLoading(false));
+      }
     }
   }, [isLoggedIn, view, libSort, libPage, userInfo]);
 
@@ -406,12 +494,16 @@ export default function App() {
   // ⑦ 자연어 질문
   const handleAsk = async (e) => {
     e.preventDefault();
-    if (!askText.trim() || !userInfo) return;
+    const trimmed = askText.trim();
+    if (!trimmed || !userInfo || askLoading) return;
+
+    setAskLoading(true);
+    setAskSubmittedQuery(trimmed);
     setAskRes(null);
     setAskError('');
 
     try {
-      const res = await askQuestion(userInfo.userId, askText);
+      const res = await askQuestion(userInfo.userId, trimmed);
       setAskRes(res);
     } catch (err) {
       if (err.code === 'NOT_IMPLEMENTED' || err.status === 501) {
@@ -419,8 +511,22 @@ export default function App() {
       } else {
         setAskError(err.message);
       }
+    } finally {
+      setAskLoading(false);
     }
   };
+
+  const recentTopGames = sortByLastPlayed(recentPlaytimeItems).slice(0, 3);
+  const displayedLibItems =
+    libSort === 'RECENT_PLAYTIME' ? sortByLastPlayed(recentPlaytimeItems) : libItems;
+
+  const displayedRecommendItems = onlyDiscounted
+    ? recommendItems.filter((item) => item.deal != null && (item.deal.discountRate ?? 0) > 0)
+    : recommendItems;
+
+  const displayedFallbackDeals = onlyDiscounted
+    ? fallbackDeals.filter((item) => item.deal != null && (item.deal.discountRate ?? 0) > 0)
+    : fallbackDeals;
 
   return (
     <div className={isDarkMode ? 'dark-mode' : ''}>
@@ -530,7 +636,6 @@ export default function App() {
                 Steam으로 로그인하거나 SteamID·프로필 주소를 입력하면 보유 게임과 플레이 시간으로 취향을 읽어 맞춤 할인을 추천해 드려요.
               </p>
 
-              {/* ①-2 Steam으로 로그인: fetch가 아니라 브라우저 자체를 서버 주소로 보낸다. 돌아오면 위의 effect들이 처리한다 */}
               <button
                 type="button"
                 className="btn steam-login"
@@ -572,19 +677,42 @@ export default function App() {
 
         {/* VIEW 2: RECOMMEND (③ 맞춤 추천 - 실데이터 연동 사이드바 포함) */}
         {isLoggedIn && view === 'recommend' && (
-          <div className="recommend-layout" style={{ display: 'flex', gap: '24px' }}>
+          <div className="recommend-layout">
             {/* 좌측 사이드바 (실제 유저 데이터 연동) */}
-            <aside className="taste-sidebar" style={{ width: '260px', flexShrink: 0 }}>
-              <div className="taste-sidebar-card" style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: '12px', padding: '20px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+            <aside className="taste-sidebar">
+              <div className="taste-sidebar-card">
                 <div>
                   <h3 style={{ fontSize: '16px', fontWeight: '800', marginBottom: '12px' }}>내 취향</h3>
-                  <div style={{ fontSize: '13px', fontWeight: '700', color: '#4b5563', marginBottom: '8px' }}>플레이 시간으로 계산한 태그 Top 5</div>
+                  <div style={{ fontSize: '13px', fontWeight: '700', color: '#4b5563', marginBottom: '8px' }}>
+                    플레이 시간으로 계산한 태그 Top 5
+                  </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                     {libTasteTags.length > 0 ? (
                       libTasteTags.slice(0, 5).map((tagName, i) => (
-                        <div key={tagName} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '13px' }}>
-                          <span style={{ color: '#374151' }}>{i + 1} {tagName}</span>
-                          <span style={{ fontSize: '12px', color: '#0b7f63', fontWeight: '600' }}>Top {i + 1}</span>
+                        <div
+                          key={tagName}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            fontSize: '13px',
+                          }}
+                        >
+                          <span style={{ color: '#374151', fontWeight: '600' }}>
+                            <span
+                              className="rank-num-green"
+                              style={{ color: '#0b7f63', fontWeight: '700', marginRight: '6px' }}
+                            >
+                              {i + 1}
+                            </span>
+                            {tagName}
+                          </span>
+                          <span
+                            className="rank-top-green"
+                            style={{ fontSize: '12px', color: '#0b7f63', fontWeight: '600' }}
+                          >
+                            Top {i + 1}
+                          </span>
                         </div>
                       ))
                     ) : (
@@ -598,13 +726,28 @@ export default function App() {
                 <div>
                   <h3 style={{ fontSize: '15px', fontWeight: '800', marginBottom: '10px' }}>요즘 하는 게임</h3>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
-                    {libItems.length > 0 ? (
-                      libItems.slice(0, 3).map((game) => (
-                        <div key={game.appId} style={{ display: 'flex', justifyContent: 'space-between', gap: '4px' }}>
-                          <span style={{ color: '#374151', fontWeight: '600', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '150px' }}>{game.title}</span>
-                          <span style={{ color: '#6b7280', flexShrink: '0' }}>{game.playtime2Weeks ? `${Math.round(game.playtime2Weeks / 60)}시간` : '최근 0시간'}</span>
-                        </div>
-                      ))
+                    {recentTopGames.length > 0 ? (
+                      recentTopGames.map((game, i) => {
+                        const recentMins = getRecentMinutes(game);
+                        return (
+                          <div key={game.appId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                            <span style={{ color: '#374151', fontWeight: '600', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: recentMins > 0 ? '150px' : '100%' }}>
+                              <span
+                                className="rank-num-green"
+                                style={{ color: '#0b7f63', fontWeight: '700', marginRight: '6px' }}
+                              >
+                                {i + 1}
+                              </span>
+                              {game.title}
+                            </span>
+                            {recentMins > 0 && (
+                              <span style={{ color: '#6b7280', flexShrink: '0' }}>
+                                {`최근 ${formatHoursFromMinutes(recentMins)}`}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })
                     ) : (
                       <div style={{ fontSize: '12px', color: '#6b7280' }}>게임 기록이 없습니다.</div>
                     )}
@@ -614,10 +757,14 @@ export default function App() {
             </aside>
 
             {/* 우측 메인 추천 영역 */}
-            <div className="rec-main" style={{ flex: 1 }}>
+            <div className="rec-main">
               <div className="sec-head">
                 <h1>맞춤 추천</h1>
-                <p className="muted">지금 할인 중이고 평가가 검증된 게임 가운데, 나와 잘 맞는 게임이에요.</p>
+                <p className="muted">
+                  {onlyDiscounted
+                    ? '지금 할인 중이고 평가가 검증된 게임 가운데, 나와 잘 맞는 게임이에요.'
+                    : '평가가 검증된 게임 가운데, 나와 잘 맞는 게임이에요.'}
+                </p>
               </div>
 
               {userInfo?.isPrivate ? (
@@ -644,6 +791,14 @@ export default function App() {
                         {p.label}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      className="chip"
+                      aria-pressed={onlyDiscounted}
+                      onClick={() => setOnlyDiscounted((prev) => !prev)}
+                    >
+                      현재 할인 중인 게임
+                    </button>
                   </div>
 
                   {loading ? (
@@ -651,93 +806,106 @@ export default function App() {
                       맞춤 추천 목록을 불러오는 중입니다...
                     </p>
                   ) : recommendItems.length > 0 ? (
-                    <>
-                      <div className="rec-list">
-                        {recommendItems.map((item, idx) => (
-                          <article className="rc" key={item.appId}>
-                            <button
-                              type="button"
-                              className="cover-btn"
-                              onClick={() => setSelectedAppId(item.appId)}
-                            >
-                              <GameBanner appId={item.appId} title={item.title} bannerUrl={item.bannerUrl} />
-                            </button>
+                    displayedRecommendItems.length > 0 ? (
+                      <>
+                        <div className="rec-list">
+                          {displayedRecommendItems.map((item, idx) => (
+                            <article className="rc" key={item.appId}>
+                              <button
+                                type="button"
+                                className="cover-btn"
+                                onClick={() => setSelectedAppId(item.appId)}
+                              >
+                                <GameBanner appId={item.appId} title={item.title} bannerUrl={item.bannerUrl} />
+                              </button>
 
-                            <div className="rc-body">
-                              <p className="rc-rank">{(recPage - 1) * 20 + idx + 1}위</p>
-                              <h3 className="rc-title">
-                                <button
-                                  type="button"
-                                  className="link"
-                                  onClick={() => setSelectedAppId(item.appId)}
-                                >
-                                  {item.title}
-                                </button>
-                              </h3>
+                              <div className="rc-body">
+                                <p className="rc-rank">{(recPage - 1) * 20 + idx + 1}위</p>
+                                <h3 className="rc-title">
+                                  <button
+                                    type="button"
+                                    className="link"
+                                    onClick={() => setSelectedAppId(item.appId)}
+                                  >
+                                    {item.title}
+                                  </button>
+                                </h3>
 
-                              {item.deal ? (
-                                <div className="price">
-                                  <span className="cut">−{item.deal.discountRate}%</span>
-                                  <s>{fmtWon(item.deal.regularPrice)}</s>
-                                  <b>{fmtWon(item.deal.salePrice)}</b>
-                                  {item.deal.isLowest && <span className="pill low">역대 최저가</span>}
-                                  <span className="ends">{fmtLeftText(item.deal.expiresAt)}</span>
-                                </div>
-                              ) : (
-                                <p className="muted">지금은 할인 중이 아닙니다</p>
-                              )}
+                                {item.deal ? (
+                                  <div className="price">
+                                    <span className="cut">−{item.deal.discountRate}%</span>
+                                    <s>{fmtWon(item.deal.regularPrice)}</s>
+                                    <b>{fmtWon(item.deal.salePrice)}</b>
+                                    {item.deal.isLowest && <span className="pill low">역대 최저가</span>}
+                                    <span className="ends">{fmtLeftText(item.deal.expiresAt)}</span>
+                                  </div>
+                                ) : (
+                                  <p className="muted">지금은 할인 중이 아닙니다</p>
+                                )}
 
-                              {item.reasons && (
-                                <ul className="why" style={{ marginTop: '8px' }}>
-                                  {item.reasons.matchedTags?.length > 0 && (
-                                    <li>
-                                      <span className="r-label">취향 태그</span>
-                                      <span className="r-main">{item.reasons.matchedTags.join(' · ')}</span>
-                                    </li>
-                                  )}
-                                  {item.reasons.similarOwned && (
-                                    <li>
-                                      <span className="r-label">비슷한 내 게임</span>
-                                      <span className="r-main">{item.reasons.similarOwned}</span>
-                                    </li>
-                                  )}
-                                  {item.reasons.recentOwned && (
-                                    <li>
-                                      <span className="r-label">최근 한 게임</span>
-                                      <span className="r-main">{item.reasons.recentOwned}</span>
-                                    </li>
-                                  )}
-                                  {item.reasons.favoriteCompany && (
-                                    <li>
-                                      <span className="r-label">좋아하는 회사</span>
-                                      <span className="r-main">{item.reasons.favoriteCompany}</span>
-                                    </li>
-                                  )}
-                                </ul>
-                              )}
-                            </div>
+                                {item.reasons && (
+                                  <ul className="why" style={{ marginTop: '8px' }}>
+                                    {item.reasons.matchedTags?.length > 0 && (
+                                      <li>
+                                        <span className="r-label">취향 태그</span>
+                                        <span className="r-main">{item.reasons.matchedTags.join(' · ')}</span>
+                                      </li>
+                                    )}
+                                    {item.reasons.similarOwned && (
+                                      <li>
+                                        <span className="r-label">비슷한 내 게임</span>
+                                        <span className="r-main">{item.reasons.similarOwned}</span>
+                                      </li>
+                                    )}
+                                    {item.reasons.recentOwned && (
+                                      <li>
+                                        <span className="r-label">최근 한 게임</span>
+                                        <span className="r-main">{item.reasons.recentOwned}</span>
+                                      </li>
+                                    )}
+                                    {item.reasons.favoriteCompany && (
+                                      <li>
+                                        <span className="r-label">좋아하는 회사</span>
+                                        <span className="r-main">{item.reasons.favoriteCompany}</span>
+                                      </li>
+                                    )}
+                                  </ul>
+                                )}
+                              </div>
 
-                            <div className="score">
-                              <div className="ring-val">
-                                <b>{item.recPoint}</b>
-                                <small>추천 점수</small>
-                                <div className="score-breakdown" style={{ fontSize: '11px', color: '#6b7280', marginTop: '4px' }}>
-                                  일치 {item.tagPoint + item.companyPoint} + 할인 {item.discountBonus}
+                              <div className="score">
+                                <div className="ring-val">
+                                  <b>{item.recPoint}</b>
+                                  <small>추천 점수</small>
+                                  <div className="score-breakdown" style={{ fontSize: '11px', color: '#6b7280', marginTop: '4px' }}>
+                                    일치 {item.tagPoint + item.companyPoint} + 할인 {item.discountBonus}
+                                  </div>
                                 </div>
                               </div>
-                            </div>
-                          </article>
-                        ))}
-                      </div>
-
-                      {recTotal > 20 && (
-                        <div style={{ marginTop: '20px', textAlign: 'center' }}>
-                          <button type="button" className="btn-more" onClick={handleNextRecPage}>
-                            다른 게임 보기 (현재 {recPage}페이지)
-                          </button>
+                            </article>
+                          ))}
                         </div>
-                      )}
-                    </>
+
+                        {recTotal > 20 && (
+                          <div style={{ marginTop: '20px', textAlign: 'center' }}>
+                            <button type="button" className="btn-more" onClick={handleNextRecPage}>
+                              다른 게임 보기 (현재 {recPage}페이지)
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div className="empty">
+                        <p>현재 페이지에 할인 중인 게임이 없습니다.</p>
+                        {recTotal > 20 && (
+                          <div style={{ marginTop: '16px' }}>
+                            <button type="button" className="btn-more" onClick={handleNextRecPage}>
+                              다른 게임 보기 (현재 {recPage}페이지)
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )
                   ) : (
                     <div className="empty-recommend">
                       <div className="empty" style={{ marginBottom: '24px' }}>
@@ -745,7 +913,7 @@ export default function App() {
                       </div>
 
                       <div className="grid">
-                        {fallbackDeals.map((item) => (
+                        {displayedFallbackDeals.map((item) => (
                           <article className="dc" key={item.itadId || item.appId}>
                             <div style={{ position: 'relative' }}>
                               <button
@@ -1037,7 +1205,7 @@ export default function App() {
             <div className="prio" style={{ marginBottom: '16px' }}>
               {[
                 { key: 'PLAYTIME', label: '많이 한 순' },
-                { key: 'RECENT', label: '최근 순' },
+                { key: 'RECENT_PLAYTIME', label: '최신 순' },
                 { key: 'MATCH', label: '매칭 높은 순' },
               ].map((s) => (
                 <button
@@ -1059,42 +1227,45 @@ export default function App() {
             ) : (
               <>
                 <div className="rec-list">
-                  {libItems.length > 0 ? (
-                    libItems.map((item) => (
-                      <article className="rc" key={item.appId}>
-                        <button
-                          type="button"
-                          className="cover-btn"
-                          onClick={() => setSelectedAppId(item.appId)}
-                        >
-                          <GameBanner appId={item.appId} title={item.title} bannerUrl={item.bannerUrl} />
-                        </button>
+                  {displayedLibItems.length > 0 ? (
+                    displayedLibItems.map((item) => {
+                      const recentMins = getRecentMinutes(item);
+                      return (
+                        <article className="rc" key={item.appId}>
+                          <button
+                            type="button"
+                            className="cover-btn"
+                            onClick={() => setSelectedAppId(item.appId)}
+                          >
+                            <GameBanner appId={item.appId} title={item.title} bannerUrl={item.bannerUrl} />
+                          </button>
 
-                        <div className="rc-body">
-                          <h3 className="rc-title">
-                            <button
-                              type="button"
-                              className="link"
-                              onClick={() => setSelectedAppId(item.appId)}
-                            >
-                              {item.title}
-                            </button>
-                          </h3>
+                          <div className="rc-body">
+                            <h3 className="rc-title">
+                              <button
+                                type="button"
+                                className="link"
+                                onClick={() => setSelectedAppId(item.appId)}
+                              >
+                                {item.title}
+                              </button>
+                            </h3>
 
-                          <div className="muted" style={{ fontSize: '13px', marginTop: '4px' }}>
-                            총 플레이 시간: {item.playtimeForever ? `${Math.round(item.playtimeForever / 60)}시간` : '0시간'}
-                            {item.playtime2Weeks > 0 && ` (최근 2주: ${Math.round(item.playtime2Weeks / 60)}시간)`}
+                            <div className="muted" style={{ fontSize: '13px', marginTop: '4px' }}>
+                              총 플레이 시간: {formatHoursFromMinutes(getTotalMinutes(item))}
+                              {recentMins > 0 && ` (최근 2주: ${formatHoursFromMinutes(recentMins)})`}
+                            </div>
                           </div>
-                        </div>
 
-                        <div className="score">
-                          <div className="ring-val">
-                            <b>{item.matchPoint != null ? item.matchPoint : '-'}</b>
-                            <small>{item.matchPoint != null ? '매칭 점수' : '점수 준비 중'}</small>
+                          <div className="score">
+                            <div className="ring-val">
+                              <b>{item.matchPoint != null ? item.matchPoint : '-'}</b>
+                              <small>{item.matchPoint != null ? '매칭 점수' : '점수 준비 중'}</small>
+                            </div>
                           </div>
-                        </div>
-                      </article>
-                    ))
+                        </article>
+                      );
+                    })
                   ) : (
                     <div className="empty">
                       <p>보유한 게임이 없거나 불러올 수 없습니다.</p>
@@ -1128,17 +1299,31 @@ export default function App() {
                 placeholder="예: 2만 원 이하로 할인 중인 전략 게임 알려줘"
                 value={askText}
                 onChange={(e) => setAskText(e.target.value)}
+                disabled={askLoading}
               />
-              <button type="submit" className="btn">질문하기</button>
+              <button type="submit" className="btn" disabled={askLoading || !askText.trim()}>
+                {askLoading ? '처리 중...' : '질문하기'}
+              </button>
             </form>
 
-            {askError && (
+            {askLoading && (
+              <div className="empty" style={{ marginTop: '20px' }}>
+                <p style={{ fontWeight: '700', color: '#0b7f63', marginBottom: '4px' }}>
+                  질문을 받아서 처리 중입니다...
+                </p>
+                <p className="muted" style={{ fontSize: '13px' }}>
+                  “{askSubmittedQuery}” 내용을 분석하고 있어요. 잠시만 기다려 주세요.
+                </p>
+              </div>
+            )}
+
+            {!askLoading && askError && (
               <div className="empty" style={{ marginTop: '20px' }}>
                 <p style={{ color: '#ef4444' }}>{askError}</p>
               </div>
             )}
 
-            {askRes && (
+            {!askLoading && askRes && (
               <div className="ans" style={{ marginTop: '20px' }}>
                 <div className="tbl-wrap">
                   <table>
