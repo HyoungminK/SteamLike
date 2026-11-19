@@ -10,6 +10,7 @@ import {
   askQuestion,
   getUserLibrary,
   steamLoginUrl,
+  searchGames,
 } from './api';
 
 // 5. 게임 배너 컴포넌트 (Fallback 헤더 및 에러 처리)
@@ -57,13 +58,23 @@ export default function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [view, setView] = useState('start'); // 'start' | 'recommend' | 'deals' | 'wishlist' | 'library' | 'ask'
   const [userInfo, setUserInfo] = useState(null);
-  
+
   const [steamInputText, setSteamInputText] = useState('');
   const [headerLoginInput, setHeaderLoginInput] = useState('');
-  
+
+  // 우측 상단 전체 게임 검색 상태
+  const [globalSearchText, setGlobalSearchText] = useState('');
+  const [globalSearchResults, setGlobalSearchResults] = useState([]);
+  const [globalSearchSource, setGlobalSearchSource] = useState('');
+  const [globalSearchLoading, setGlobalSearchLoading] = useState(false);
+  const [globalSearchMoreLoading, setGlobalSearchMoreLoading] = useState(false);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const globalSearchRef = useRef(null);
+
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
   const [toastShow, setToastShow] = useState(false);
 
@@ -128,6 +139,170 @@ export default function App() {
     if (diffMs <= 0) return '할인 종료';
     const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
     return diffHours < 24 ? `${diffHours}시간 남음` : `${Math.floor(diffHours / 24)}일 남음`;
+  };
+
+  const getSteamStoreUrl = (appId) => `https://store.steampowered.com/app/${appId}`;
+
+  const handleOpenSteamWishlist = () => {
+    showToast('Steam 스토어를 열었습니다. 찜한 뒤 위시리스트 탭에서 새로고침해 주세요.');
+  };
+
+  const extractSearchItems = (res) => {
+    if (!res) return [];
+    if (Array.isArray(res)) return res;
+    if (Array.isArray(res.items)) return res.items;
+    if (Array.isArray(res.games)) return res.games;
+    if (Array.isArray(res.results)) return res.results;
+    return [];
+  };
+
+  // 상세 패널 추천 이유 목록 정규화
+  const getDetailReasons = (detail) => {
+    if (!detail) return [];
+    const list = [];
+
+    const rawReasons = detail.match?.reasons ?? detail.reasons;
+    if (Array.isArray(rawReasons)) {
+      rawReasons.forEach((r) => {
+        if (typeof r === 'string' && r.trim()) list.push(r.trim());
+        else if (r && typeof r === 'object') {
+          const label = r.label || r.title || '';
+          const val = r.value || r.text || r.detail || '';
+          if (label || val) list.push(label && val ? `${label}: ${val}` : label || val);
+        }
+      });
+    } else if (rawReasons && typeof rawReasons === 'object') {
+      if (Array.isArray(rawReasons.matchedTags) && rawReasons.matchedTags.length > 0) {
+        list.push(`취향 태그: ${rawReasons.matchedTags.join(' · ')}`);
+      }
+      if (rawReasons.similarOwned) {
+        list.push(`비슷한 내 게임: ${rawReasons.similarOwned}`);
+      }
+      if (rawReasons.recentOwned) {
+        list.push(`최근 한 게임: ${rawReasons.recentOwned}`);
+      }
+      if (rawReasons.favoriteCompany) {
+        list.push(`좋아하는 회사: ${rawReasons.favoriteCompany}`);
+      }
+    }
+
+    return list;
+  };
+
+  // 상세 패널 개발사 문자열 정규화
+  const getDevelopersText = (detail) => {
+    if (!detail) return '';
+    const devs = detail.developers ?? detail.developer;
+    if (Array.isArray(devs)) return devs.filter(Boolean).join(', ');
+    if (typeof devs === 'string') return devs.trim();
+    return '';
+  };
+
+  // 상단 검색창 디바운스 조회
+  useEffect(() => {
+    const trimmed = globalSearchText.trim();
+    if (!trimmed) {
+      setGlobalSearchResults([]);
+      setGlobalSearchSource('');
+      setGlobalSearchLoading(false);
+      return;
+    }
+
+    setGlobalSearchLoading(true);
+    const timer = setTimeout(() => {
+      searchGames(trimmed, { limit: 15, userId: userInfo?.userId ?? null })
+        .then((res) => {
+          setGlobalSearchResults(extractSearchItems(res));
+          setGlobalSearchSource(res.source || '');
+          setGlobalSearchOpen(true);
+        })
+        .catch(() => {
+          setGlobalSearchResults([]);
+          setGlobalSearchSource('');
+        })
+        .finally(() => {
+          setGlobalSearchLoading(false);
+        });
+    }, 250);
+
+    return () => clearTimeout(timer);
+  }, [globalSearchText, userInfo?.userId]);
+
+  // 상단 검색 드롭다운 외부 클릭 및 ESC 닫기
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (globalSearchRef.current && !globalSearchRef.current.contains(e.target)) {
+        setGlobalSearchOpen(false);
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setGlobalSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  // "더 찾기"로 추가 검색 결과 조회
+  const handleSearchMoreFromItad = async () => {
+    const trimmed = globalSearchText.trim();
+    if (!trimmed || globalSearchMoreLoading) return;
+
+    setGlobalSearchMoreLoading(true);
+    try {
+      const res = await searchGames(trimmed, {
+        source: 'itad',
+        limit: 15,
+        userId: userInfo?.userId ?? null,
+      });
+      const itadItems = extractSearchItems(res);
+
+      setGlobalSearchResults((prev) => {
+        const seenKeys = new Set(
+          prev.map((g) => (g.appId != null ? `app:${g.appId}` : `title:${(g.title || g.name || '').toLowerCase()}`))
+        );
+        const merged = [...prev];
+        for (const item of itadItems) {
+          const key = item.appId != null ? `app:${item.appId}` : `title:${(item.title || item.name || '').toLowerCase()}`;
+          if (!seenKeys.has(key)) {
+            seenKeys.add(key);
+            merged.push(item);
+          }
+        }
+        return merged;
+      });
+      setGlobalSearchSource('itad');
+      setGlobalSearchOpen(true);
+      showToast('추가 검색 결과를 불러왔습니다.');
+    } catch (err) {
+      showToast(err.message || '추가 검색에 실패했습니다.');
+    } finally {
+      setGlobalSearchMoreLoading(false);
+    }
+  };
+
+  const handleGlobalSearchSubmit = (e) => {
+    e.preventDefault();
+    const trimmed = globalSearchText.trim();
+    if (!trimmed) return;
+    setGlobalSearchOpen(true);
+    if (globalSearchResults.length === 0 && !globalSearchLoading) {
+      handleSearchMoreFromItad();
+    }
+  };
+
+  const handleSelectGlobalSearchItem = (item) => {
+    setGlobalSearchOpen(false);
+    if (item.appId) {
+      setSelectedAppId(item.appId);
+    } else {
+      showToast('Steam 앱 번호가 아직 없는 항목입니다. "더 찾기"나 스토어에서 확인해 주세요.');
+    }
   };
 
   const extractRecentPlaytimeItems = (res) => {
@@ -204,6 +379,75 @@ export default function App() {
         return a.idx - b.idx;
       })
       .map(({ item }) => item);
+  };
+
+  // 각 탭별 새로고침 핸들러
+  const handleRefreshView = async (targetView) => {
+    if (!isLoggedIn || !userInfo || refreshing || loading) return;
+    setRefreshing(true);
+    setLoading(true);
+
+    try {
+      if (targetView === 'recommend') {
+        const res = await getRecommendations(userInfo.userId, priority, recPage);
+        setRecommendItems(res.items || []);
+        setRecTotal(res.total || 0);
+
+        if ((res.count === 0 || (res.items && res.items.length === 0)) && res.page === 1) {
+          const dealsRes = await getDeals({ sort: 'rating', excludeOwnedBy: userInfo.userId, limit: 20 });
+          setFallbackDeals(dealsRes.items || []);
+        } else {
+          setFallbackDeals([]);
+        }
+        showToast('맞춤 추천 목록을 새로고침했습니다.');
+      } else if (targetView === 'deals') {
+        const params = {
+          sort: fSort,
+          limit: dealsLimit,
+          offset: dealsOffset,
+          q: fQDebounced || undefined,
+          tag: fTag.trim() || undefined,
+          maxPrice: fMaxPrice !== '' ? fMaxPrice : undefined,
+          minDiscount: fMinCut > 0 ? fMinCut : undefined,
+          excludeOwnedBy: userInfo.userId,
+        };
+        const res = await getDeals(params);
+        setDealsItems(res.items || []);
+        setDealsTotal(res.total || 0);
+        showToast('할인 목록을 새로고침했습니다.');
+      } else if (targetView === 'wishlist') {
+        let activeUserId = userInfo.userId;
+        if (userInfo.steamId) {
+          const syncedUser = await enterSteamUser(userInfo.steamId);
+          localStorage.setItem('steamjoa_userId', syncedUser.userId);
+          localStorage.setItem('steamjoa_steamId', syncedUser.steamId);
+          setUserInfo(syncedUser);
+          activeUserId = syncedUser.userId;
+        }
+        const res = await getWishlist(activeUserId);
+        setWishlistItems(res.items || []);
+        showToast('위시리스트를 새로고침했습니다.');
+      } else if (targetView === 'library') {
+        const res = await getUserLibrary(userInfo.userId, libSort, libPage);
+        if (libSort === 'RECENT_PLAYTIME') {
+          setRecentPlaytimeItems(extractRecentPlaytimeItems(res));
+        } else {
+          setLibItems(res.items || []);
+        }
+        if (typeof res.total === 'number') {
+          setLibTotal(res.total);
+        }
+        if (res.tasteTags?.length) {
+          setLibTasteTags(res.tasteTags);
+        }
+        showToast('내 게임 목록을 새로고침했습니다.');
+      }
+    } catch (err) {
+      showToast(err.message || '새로고침에 실패했습니다.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   };
 
   // 4. document.title 관리
@@ -528,6 +772,13 @@ export default function App() {
     ? fallbackDeals.filter((item) => item.deal != null && (item.deal.discountRate ?? 0) > 0)
     : fallbackDeals;
 
+  const wishlistedAppIds = new Set(wishlistItems.map((item) => item.appId));
+
+  const detailMatchPoint = selectedGameDetail?.match?.matchPoint;
+  const hasDetailMatchPoint = detailMatchPoint != null && detailMatchPoint !== '';
+  const detailReasons = getDetailReasons(selectedGameDetail);
+  const detailDevelopers = getDevelopersText(selectedGameDetail);
+
   return (
     <div className={isDarkMode ? 'dark-mode' : ''}>
       {/* 헤더 GNB */}
@@ -564,8 +815,189 @@ export default function App() {
             </nav>
           )}
 
-          {/* 3. 우측 프로필 표시 */}
+          {/* 3. 우측 전체 게임 검색 · 다크모드 · 프로필 표시 */}
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {/* 다크 버튼 왼쪽 전체 게임 검색창 */}
+            <div ref={globalSearchRef} style={{ position: 'relative' }}>
+              <form
+                onSubmit={handleGlobalSearchSubmit}
+                style={{ display: 'flex', alignItems: 'center', gap: '4px' }}
+              >
+                <input
+                  type="search"
+                  placeholder="전체 게임 검색..."
+                  aria-label="전체 게임 검색"
+                  value={globalSearchText}
+                  onChange={(e) => {
+                    setGlobalSearchText(e.target.value);
+                    if (e.target.value.trim()) setGlobalSearchOpen(true);
+                    else setGlobalSearchOpen(false);
+                  }}
+                  onFocus={() => {
+                    if (globalSearchText.trim()) setGlobalSearchOpen(true);
+                  }}
+                  style={{
+                    width: '190px',
+                    padding: '6px 10px',
+                    fontSize: '13px',
+                    borderRadius: '6px',
+                    border: '1px solid #d1d5db',
+                    backgroundColor: isDarkMode ? '#0f172a' : '#ffffff',
+                    color: isDarkMode ? '#f8fafc' : '#1a1a1a',
+                  }}
+                />
+                {globalSearchText && (
+                  <button
+                    type="button"
+                    className="btn-ghost sm"
+                    onClick={() => {
+                      setGlobalSearchText('');
+                      setGlobalSearchResults([]);
+                      setGlobalSearchSource('');
+                      setGlobalSearchOpen(false);
+                    }}
+                    title="검색어 지우기"
+                  >
+                    ✕
+                  </button>
+                )}
+              </form>
+
+              {globalSearchOpen && globalSearchText.trim() && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 'calc(100% + 6px)',
+                    right: 0,
+                    width: '360px',
+                    maxHeight: '420px',
+                    overflowY: 'auto',
+                    backgroundColor: isDarkMode ? '#1e293b' : '#ffffff',
+                    border: isDarkMode ? '1px solid #334155' : '1px solid #e5e7eb',
+                    borderRadius: '10px',
+                    boxShadow: '0 10px 25px rgba(0, 0, 0, 0.14)',
+                    zIndex: 250,
+                    padding: '6px',
+                  }}
+                >
+                  {globalSearchLoading ? (
+                    <div style={{ padding: '12px', fontSize: '12px', color: '#6b7280', textAlign: 'center' }}>
+                      전체 게임 검색 중...
+                    </div>
+                  ) : globalSearchResults.length > 0 ? (
+                    <>
+                      <div
+                        style={{
+                          padding: '4px 10px 6px',
+                          fontSize: '11px',
+                          color: '#6b7280',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                        }}
+                      >
+                        <span>검색 결과 ({globalSearchResults.length}개)</span>
+                        {globalSearchSource === 'itad' && <span>추가 검색 결과</span>}
+                      </div>
+
+                      {globalSearchResults.map((item, idx) => {
+                        const title = item.title || item.name || `App ${item.appId}`;
+                        const discountRate = item.deal?.discountRate ?? item.discountRate ?? 0;
+                        const salePrice = item.deal?.salePrice ?? item.salePrice;
+                        const regularPrice = item.deal?.regularPrice ?? item.regularPrice ?? item.price;
+
+                        return (
+                          <button
+                            key={item.appId || item.itadId || `${title}-${idx}`}
+                            type="button"
+                            onClick={() => handleSelectGlobalSearchItem(item)}
+                            style={{
+                              width: '100%',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '8px',
+                              padding: '8px 10px',
+                              border: 'none',
+                              borderRadius: '6px',
+                              background: 'transparent',
+                              color: isDarkMode ? '#f8fafc' : '#111827',
+                              textAlign: 'left',
+                              cursor: 'pointer',
+                              fontSize: '13px',
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontWeight: '600',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {title}
+                              {item.verified === false && (
+                                <span style={{ marginLeft: '6px', fontSize: '11px', color: '#9ca3af', fontWeight: '400' }}>
+                                  (평가 적음)
+                                </span>
+                              )}
+                            </span>
+
+                            {discountRate > 0 && salePrice != null ? (
+                              <span style={{ fontSize: '12px', color: '#dc2626', fontWeight: '700', flexShrink: 0 }}>
+                                −{discountRate}% {fmtWon(salePrice)}
+                              </span>
+                            ) : regularPrice != null ? (
+                              <span style={{ fontSize: '12px', color: '#6b7280', fontWeight: '600', flexShrink: 0 }}>
+                                {fmtWon(regularPrice)}
+                              </span>
+                            ) : (
+                              <span style={{ fontSize: '11px', color: '#0b7f63', fontWeight: '600', flexShrink: 0 }}>
+                                상세 보기
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+
+                      <button
+                        type="button"
+                        disabled={globalSearchMoreLoading}
+                        onClick={handleSearchMoreFromItad}
+                        style={{
+                          width: '100%',
+                          marginTop: '4px',
+                          padding: '8px 10px',
+                          border: 'none',
+                          borderTop: isDarkMode ? '1px solid #334155' : '1px solid #f3f4f6',
+                          background: 'transparent',
+                          color: '#0b7f63',
+                          fontWeight: '700',
+                          fontSize: '12px',
+                          cursor: 'pointer',
+                          textAlign: 'center',
+                        }}
+                      >
+                        {globalSearchMoreLoading ? '더 찾는 중...' : '더 찾기 →'}
+                      </button>
+                    </>
+                  ) : (
+                    <div style={{ padding: '12px', fontSize: '12px', color: '#6b7280', textAlign: 'center' }}>
+                      <div>일치하는 게임이 없습니다.</div>
+                      <button
+                        type="button"
+                        className="btn-ghost sm"
+                        style={{ marginTop: '8px' }}
+                        disabled={globalSearchMoreLoading}
+                        onClick={handleSearchMoreFromItad}
+                      >
+                        {globalSearchMoreLoading ? '찾는 중...' : '더 찾기'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               className="btn-ghost theme-toggle-btn"
@@ -758,13 +1190,23 @@ export default function App() {
 
             {/* 우측 메인 추천 영역 */}
             <div className="rec-main">
-              <div className="sec-head">
-                <h1>맞춤 추천</h1>
-                <p className="muted">
-                  {onlyDiscounted
-                    ? '지금 할인 중이고 평가가 검증된 게임 가운데, 나와 잘 맞는 게임이에요.'
-                    : '평가가 검증된 게임 가운데, 나와 잘 맞는 게임이에요.'}
-                </p>
+              <div className="sec-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
+                <div>
+                  <h1>맞춤 추천</h1>
+                  <p className="muted">
+                    {onlyDiscounted
+                      ? '지금 할인 중이고 평가가 검증된 게임 가운데, 나와 잘 맞는 게임이에요.'
+                      : '평가가 검증된 게임 가운데, 나와 잘 맞는 게임이에요.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-ghost sm"
+                  disabled={loading || refreshing}
+                  onClick={() => handleRefreshView('recommend')}
+                >
+                  {refreshing ? '새로고침 중...' : '↻ 새로고침'}
+                </button>
               </div>
 
               {userInfo?.isPrivate ? (
@@ -809,81 +1251,106 @@ export default function App() {
                     displayedRecommendItems.length > 0 ? (
                       <>
                         <div className="rec-list">
-                          {displayedRecommendItems.map((item, idx) => (
-                            <article className="rc" key={item.appId}>
-                              <button
-                                type="button"
-                                className="cover-btn"
-                                onClick={() => setSelectedAppId(item.appId)}
-                              >
-                                <GameBanner appId={item.appId} title={item.title} bannerUrl={item.bannerUrl} />
-                              </button>
+                          {displayedRecommendItems.map((item, idx) => {
+                            const isWishlisted = item.wishlisted || wishlistedAppIds.has(item.appId);
+                            return (
+                              <article className="rc" key={item.appId}>
+                                <button
+                                  type="button"
+                                  className="cover-btn"
+                                  onClick={() => setSelectedAppId(item.appId)}
+                                >
+                                  <GameBanner appId={item.appId} title={item.title} bannerUrl={item.bannerUrl} />
+                                </button>
 
-                              <div className="rc-body">
-                                <p className="rc-rank">{(recPage - 1) * 20 + idx + 1}위</p>
-                                <h3 className="rc-title">
-                                  <button
-                                    type="button"
-                                    className="link"
-                                    onClick={() => setSelectedAppId(item.appId)}
-                                  >
-                                    {item.title}
-                                  </button>
-                                </h3>
-
-                                {item.deal ? (
-                                  <div className="price">
-                                    <span className="cut">−{item.deal.discountRate}%</span>
-                                    <s>{fmtWon(item.deal.regularPrice)}</s>
-                                    <b>{fmtWon(item.deal.salePrice)}</b>
-                                    {item.deal.isLowest && <span className="pill low">역대 최저가</span>}
-                                    <span className="ends">{fmtLeftText(item.deal.expiresAt)}</span>
+                                <div className="rc-body">
+                                  <p className="rc-rank">{(recPage - 1) * 20 + idx + 1}위</p>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '4px' }}>
+                                    <h3 className="rc-title" style={{ marginBottom: 0 }}>
+                                      <button
+                                        type="button"
+                                        className="link"
+                                        onClick={() => setSelectedAppId(item.appId)}
+                                      >
+                                        {item.title}
+                                      </button>
+                                    </h3>
+                                    {isWishlisted && <span className="pill wish">찜한 게임</span>}
                                   </div>
-                                ) : (
-                                  <p className="muted">지금은 할인 중이 아닙니다</p>
-                                )}
 
-                                {item.reasons && (
-                                  <ul className="why" style={{ marginTop: '8px' }}>
-                                    {item.reasons.matchedTags?.length > 0 && (
-                                      <li>
-                                        <span className="r-label">취향 태그</span>
-                                        <span className="r-main">{item.reasons.matchedTags.join(' · ')}</span>
-                                      </li>
-                                    )}
-                                    {item.reasons.similarOwned && (
-                                      <li>
-                                        <span className="r-label">비슷한 내 게임</span>
-                                        <span className="r-main">{item.reasons.similarOwned}</span>
-                                      </li>
-                                    )}
-                                    {item.reasons.recentOwned && (
-                                      <li>
-                                        <span className="r-label">최근 한 게임</span>
-                                        <span className="r-main">{item.reasons.recentOwned}</span>
-                                      </li>
-                                    )}
-                                    {item.reasons.favoriteCompany && (
-                                      <li>
-                                        <span className="r-label">좋아하는 회사</span>
-                                        <span className="r-main">{item.reasons.favoriteCompany}</span>
-                                      </li>
-                                    )}
-                                  </ul>
-                                )}
-                              </div>
+                                  {item.deal ? (
+                                    <div className="price">
+                                      <span className="cut">−{item.deal.discountRate}%</span>
+                                      <s>{fmtWon(item.deal.regularPrice)}</s>
+                                      <b>{fmtWon(item.deal.salePrice)}</b>
+                                      {item.deal.isLowest && <span className="pill low">역대 최저가</span>}
+                                      <span className="ends">{fmtLeftText(item.deal.expiresAt)}</span>
+                                    </div>
+                                  ) : (
+                                    <p className="muted">지금은 할인 중이 아닙니다</p>
+                                  )}
 
-                              <div className="score">
-                                <div className="ring-val">
-                                  <b>{item.recPoint}</b>
-                                  <small>추천 점수</small>
-                                  <div className="score-breakdown" style={{ fontSize: '11px', color: '#6b7280', marginTop: '4px' }}>
-                                    일치 {item.tagPoint + item.companyPoint} + 할인 {item.discountBonus}
-                                  </div>
+                                  {item.reasons && (
+                                    <ul className="why" style={{ marginTop: '8px' }}>
+                                      {item.reasons.matchedTags?.length > 0 && (
+                                        <li>
+                                          <span className="r-label">취향 태그</span>
+                                          <span className="r-main">{item.reasons.matchedTags.join(' · ')}</span>
+                                        </li>
+                                      )}
+                                      {item.reasons.similarOwned && (
+                                        <li>
+                                          <span className="r-label">비슷한 내 게임</span>
+                                          <span className="r-main">{item.reasons.similarOwned}</span>
+                                        </li>
+                                      )}
+                                      {item.reasons.recentOwned && (
+                                        <li>
+                                          <span className="r-label">최근 한 게임</span>
+                                          <span className="r-main">{item.reasons.recentOwned}</span>
+                                        </li>
+                                      )}
+                                      {item.reasons.favoriteCompany && (
+                                        <li>
+                                          <span className="r-label">좋아하는 회사</span>
+                                          <span className="r-main">{item.reasons.favoriteCompany}</span>
+                                        </li>
+                                      )}
+                                    </ul>
+                                  )}
                                 </div>
-                              </div>
-                            </article>
-                          ))}
+
+                                <div className="score">
+                                  <div className="ring-val">
+                                    <b>{item.recPoint}</b>
+                                    <small>추천 점수</small>
+                                    <div className="score-breakdown" style={{ fontSize: '11px', color: '#6b7280', marginTop: '4px' }}>
+                                      일치 {item.tagPoint + item.companyPoint} + 할인 {item.discountBonus}
+                                    </div>
+                                  </div>
+                                  {item.appId && (
+                                    <a
+                                      href={getSteamStoreUrl(item.appId)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="btn-ghost sm"
+                                      style={{
+                                        marginTop: '10px',
+                                        textDecoration: 'none',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        fontSize: '12px',
+                                      }}
+                                      onClick={handleOpenSteamWishlist}
+                                    >
+                                      {isWishlisted ? '♥ Steam 찜됨' : '♡ Steam 찜하기'}
+                                    </a>
+                                  )}
+                                </div>
+                              </article>
+                            );
+                          })}
                         </div>
 
                         {recTotal > 20 && (
@@ -913,39 +1380,64 @@ export default function App() {
                       </div>
 
                       <div className="grid">
-                        {displayedFallbackDeals.map((item) => (
-                          <article className="dc" key={item.itadId || item.appId}>
-                            <div style={{ position: 'relative' }}>
-                              <button
-                                type="button"
-                                className="cover-btn"
-                                onClick={() => item.appId && setSelectedAppId(item.appId)}
-                              >
-                                <GameBanner appId={item.appId} title={item.title} bannerUrl={item.bannerUrl} />
-                              </button>
-                              {item.deal && <span className="cover-cut">−{item.deal.discountRate}%</span>}
-                            </div>
-
-                            <div className="dc-body">
-                              <h3 className="dc-title">
+                        {displayedFallbackDeals.map((item) => {
+                          const isWishlisted = item.wishlisted || (item.appId && wishlistedAppIds.has(item.appId));
+                          return (
+                            <article className="dc" key={item.itadId || item.appId}>
+                              <div style={{ position: 'relative' }}>
                                 <button
                                   type="button"
-                                  className="link"
+                                  className="cover-btn"
                                   onClick={() => item.appId && setSelectedAppId(item.appId)}
                                 >
-                                  {item.title}
+                                  <GameBanner appId={item.appId} title={item.title} bannerUrl={item.bannerUrl} />
                                 </button>
-                              </h3>
-                              {item.deal && (
-                                <div className="dc-price">
-                                  <s>{fmtWon(item.deal.regularPrice)}</s>
-                                  <b>{fmtWon(item.deal.salePrice)}</b>
-                                  {item.deal.isLowest && <span className="pill low">역대 최저가</span>}
-                                </div>
-                              )}
-                            </div>
-                          </article>
-                        ))}
+                                {item.deal && <span className="cover-cut">−{item.deal.discountRate}%</span>}
+                              </div>
+
+                              <div className="dc-body" style={{ flex: 1 }}>
+                                <h3 className="dc-title">
+                                  <button
+                                    type="button"
+                                    className="link"
+                                    onClick={() => item.appId && setSelectedAppId(item.appId)}
+                                  >
+                                    {item.title}
+                                  </button>
+                                </h3>
+                                {item.deal && (
+                                  <div className="dc-price">
+                                    <s>{fmtWon(item.deal.regularPrice)}</s>
+                                    <b>{fmtWon(item.deal.salePrice)}</b>
+                                    {item.deal.isLowest && <span className="pill low">역대 최저가</span>}
+                                  </div>
+                                )}
+
+                                {item.appId && (
+                                  <div style={{ marginTop: 'auto', paddingTop: '6px' }}>
+                                    <a
+                                      href={getSteamStoreUrl(item.appId)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="btn-ghost sm"
+                                      style={{
+                                        width: '100%',
+                                        textDecoration: 'none',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        fontSize: '12px',
+                                      }}
+                                      onClick={handleOpenSteamWishlist}
+                                    >
+                                      {isWishlisted ? '♥ Steam 찜됨' : '♡ Steam 찜하기'}
+                                    </a>
+                                  </div>
+                                )}
+                              </div>
+                            </article>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -1029,15 +1521,25 @@ export default function App() {
                   <h1>할인 목록</h1>
                   <p className="muted small">전체 할인 게임 {dealsTotal}개 중 조건에 맞는 목록입니다.</p>
                 </div>
-                <label className="sort">
-                  정렬{' '}
-                  <select value={fSort} onChange={(e) => { setFSort(e.target.value); setDealsOffset(0); }}>
-                    <option value="discount">할인율 높은 순</option>
-                    <option value="price">낮은 가격 순</option>
-                    <option value="rating">평가 높은 순</option>
-                    <option value="ending">마감 임박 순</option>
-                  </select>
-                </label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn-ghost sm"
+                    disabled={loading || refreshing}
+                    onClick={() => handleRefreshView('deals')}
+                  >
+                    {refreshing ? '새로고침 중...' : '↻ 새로고침'}
+                  </button>
+                  <label className="sort">
+                    정렬{' '}
+                    <select value={fSort} onChange={(e) => { setFSort(e.target.value); setDealsOffset(0); }}>
+                      <option value="discount">할인율 높은 순</option>
+                      <option value="price">낮은 가격 순</option>
+                      <option value="rating">평가 높은 순</option>
+                      <option value="ending">마감 임박 순</option>
+                    </select>
+                  </label>
+                </div>
               </div>
 
               {loading ? (
@@ -1048,46 +1550,71 @@ export default function App() {
                 <>
                   <div className="grid">
                     {dealsItems.length > 0 ? (
-                      dealsItems.map((item) => (
-                        <article className="dc" key={item.itadId || item.appId}>
-                          <div style={{ position: 'relative' }}>
-                            <button
-                              type="button"
-                              className="cover-btn"
-                              onClick={() => item.appId && setSelectedAppId(item.appId)}
-                            >
-                              <GameBanner appId={item.appId} title={item.title} bannerUrl={item.bannerUrl} />
-                            </button>
-                            {item.deal && <span className="cover-cut">−{item.deal.discountRate}%</span>}
-                          </div>
-
-                          <div className="dc-body">
-                            <h3 className="dc-title">
+                      dealsItems.map((item) => {
+                        const isWishlisted = item.wishlisted || (item.appId && wishlistedAppIds.has(item.appId));
+                        return (
+                          <article className="dc" key={item.itadId || item.appId}>
+                            <div style={{ position: 'relative' }}>
                               <button
                                 type="button"
-                                className="link"
+                                className="cover-btn"
                                 onClick={() => item.appId && setSelectedAppId(item.appId)}
                               >
-                                {item.title}
+                                <GameBanner appId={item.appId} title={item.title} bannerUrl={item.bannerUrl} />
                               </button>
-                            </h3>
+                              {item.deal && <span className="cover-cut">−{item.deal.discountRate}%</span>}
+                            </div>
 
-                            {item.deal && (
-                              <div className="dc-price">
-                                <s>{fmtWon(item.deal.regularPrice)}</s>
-                                <b>{fmtWon(item.deal.salePrice)}</b>
-                                {item.deal.isLowest && <span className="pill low">역대 최저가</span>}
-                              </div>
-                            )}
+                            <div className="dc-body" style={{ flex: 1 }}>
+                              <h3 className="dc-title">
+                                <button
+                                  type="button"
+                                  className="link"
+                                  onClick={() => item.appId && setSelectedAppId(item.appId)}
+                                >
+                                  {item.title}
+                                </button>
+                              </h3>
 
-                            {item.review && (
-                              <span className="rating">
-                                Steam 긍정 {item.review.score}% ({item.review.count?.toLocaleString()}개)
-                              </span>
-                            )}
-                          </div>
-                        </article>
-                      ))
+                              {item.deal && (
+                                <div className="dc-price">
+                                  <s>{fmtWon(item.deal.regularPrice)}</s>
+                                  <b>{fmtWon(item.deal.salePrice)}</b>
+                                  {item.deal.isLowest && <span className="pill low">역대 최저가</span>}
+                                </div>
+                              )}
+
+                              {item.review && (
+                                <span className="rating">
+                                  Steam 긍정 {item.review.score}% ({item.review.count?.toLocaleString()}개)
+                                </span>
+                              )}
+
+                              {item.appId && (
+                                <div style={{ marginTop: 'auto', paddingTop: '6px' }}>
+                                  <a
+                                    href={getSteamStoreUrl(item.appId)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="btn-ghost sm"
+                                    style={{
+                                      width: '100%',
+                                      textDecoration: 'none',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      fontSize: '12px',
+                                    }}
+                                    onClick={handleOpenSteamWishlist}
+                                  >
+                                    {isWishlisted ? '♥ Steam 찜됨' : '♡ Steam 찜하기'}
+                                  </a>
+                                </div>
+                              )}
+                            </div>
+                          </article>
+                        );
+                      })
                     ) : (
                       <div className="empty" style={{ gridColumn: '1/-1' }}>
                         <p>조건에 맞는 할인 게임이 없습니다.</p>
@@ -1127,9 +1654,19 @@ export default function App() {
         {/* VIEW 4: WISHLIST (④ 위시리스트) */}
         {isLoggedIn && view === 'wishlist' && (
           <section className="wishlist-page">
-            <div className="sec-head">
-              <h1>위시리스트 ({wishlistItems.length}개)</h1>
-              <p className="muted">Steam 위시리스트에 담긴 게임들의 할인 현황입니다.</p>
+            <div className="sec-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
+              <div>
+                <h1>위시리스트 ({wishlistItems.length}개)</h1>
+                <p className="muted">Steam 위시리스트에 담긴 게임들의 할인 현황입니다.</p>
+              </div>
+              <button
+                type="button"
+                className="btn-ghost sm"
+                disabled={loading || refreshing}
+                onClick={() => handleRefreshView('wishlist')}
+              >
+                {refreshing ? '새로고침 중...' : '↻ 새로고침'}
+              </button>
             </div>
 
             {loading ? (
@@ -1151,7 +1688,7 @@ export default function App() {
                       {item.deal && <span className="cover-cut">−{item.deal.discountRate}%</span>}
                     </div>
 
-                    <div className="dc-body">
+                    <div className="dc-body" style={{ flex: 1 }}>
                       <h3 className="dc-title">
                         <button
                           type="button"
@@ -1171,6 +1708,27 @@ export default function App() {
                       ) : (
                         <p className="muted" style={{ fontSize: '12px' }}>지금은 할인 안 함</p>
                       )}
+
+                      {item.appId && (
+                        <div style={{ marginTop: 'auto', paddingTop: '6px' }}>
+                          <a
+                            href={getSteamStoreUrl(item.appId)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn-ghost sm"
+                            style={{
+                              width: '100%',
+                              textDecoration: 'none',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: '12px',
+                            }}
+                          >
+                            Steam 스토어 보기
+                          </a>
+                        </div>
+                      )}
                     </div>
                   </article>
                 ))}
@@ -1186,9 +1744,19 @@ export default function App() {
         {/* VIEW 5: LIBRARY (17. 내 게임 탭) */}
         {isLoggedIn && view === 'library' && (
           <section className="library-page">
-            <div className="sec-head">
-              <h1>내 게임 ({libTotal}개)</h1>
-              <p className="muted">내가 보유한 Steam 게임과 플레이 기록입니다.</p>
+            <div className="sec-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
+              <div>
+                <h1>내 게임 ({libTotal}개)</h1>
+                <p className="muted">내가 보유한 Steam 게임과 플레이 기록입니다.</p>
+              </div>
+              <button
+                type="button"
+                className="btn-ghost sm"
+                disabled={loading || refreshing}
+                onClick={() => handleRefreshView('library')}
+              >
+                {refreshing ? '새로고침 중...' : '↻ 새로고침'}
+              </button>
             </div>
 
             {libTasteTags.length > 0 && (
@@ -1259,8 +1827,8 @@ export default function App() {
 
                           <div className="score">
                             <div className="ring-val">
-                              <b>{item.matchPoint != null ? item.matchPoint : '-'}</b>
-                              <small>{item.matchPoint != null ? '매칭 점수' : '점수 준비 중'}</small>
+                              <b>{item.matchPoint != null && item.matchPoint !== '' ? item.matchPoint : '-'}</b>
+                              <small>{item.matchPoint != null && item.matchPoint !== '' ? '매칭 점수' : '점수 준비 중'}</small>
                             </div>
                           </div>
                         </article>
@@ -1377,16 +1945,39 @@ export default function App() {
                   className="dr-banner"
                 />
 
-                <h2 style={{ marginTop: '12px' }}>{selectedGameDetail.title}</h2>
+                <h2
+                  style={{
+                    marginTop: '12px',
+                    color: isDarkMode ? '#f8fafc' : '#111827',
+                  }}
+                >
+                  {selectedGameDetail.title}
+                </h2>
 
-                {selectedGameDetail.match && (
-                  <div className="match-box" style={{ background: '#e6f4f1', padding: '12px', borderRadius: '8px', margin: '12px 0', border: '1px solid #0b7f63' }}>
+                {(selectedGameDetail.match || detailReasons.length > 0) && (
+                  <div
+                    className="match-box"
+                    style={{
+                      background: isDarkMode ? '#0f2922' : '#e6f4f1',
+                      padding: '12px',
+                      borderRadius: '8px',
+                      margin: '12px 0',
+                      border: '1px solid #0b7f63',
+                    }}
+                  >
                     <div style={{ fontWeight: 'bold', color: '#0b7f63', fontSize: '15px' }}>
-                      매칭 포인트: {selectedGameDetail.match.matchPoint}점
+                      매칭 포인트: {hasDetailMatchPoint ? `${detailMatchPoint}점` : '-'}
                     </div>
-                    {selectedGameDetail.match.reasons?.length > 0 && (
-                      <ul style={{ fontSize: '12px', marginTop: '6px', color: '#374151', paddingLeft: '16px' }}>
-                        {selectedGameDetail.match.reasons.map((r, i) => (
+                    {detailReasons.length > 0 && (
+                      <ul
+                        style={{
+                          fontSize: '12px',
+                          marginTop: '6px',
+                          color: isDarkMode ? '#e2e8f0' : '#374151',
+                          paddingLeft: '16px',
+                        }}
+                      >
+                        {detailReasons.map((r, i) => (
                           <li key={i}>{r}</li>
                         ))}
                       </ul>
@@ -1399,14 +1990,26 @@ export default function App() {
                   {selectedGameDetail.wishlisted && <span className="pill wish">위시리스트에 있음</span>}
                 </div>
 
-                <div className="dr-meta" style={{ fontSize: '13px', color: '#4b5563', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <div
+                  className="dr-meta"
+                  style={{
+                    fontSize: '13px',
+                    color: isDarkMode ? '#cbd5e1' : '#4b5563',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px',
+                  }}
+                >
                   {selectedGameDetail.review && (
                     <div>
                       <b>평가:</b> Steam 긍정 {selectedGameDetail.review.score}% ({selectedGameDetail.review.count?.toLocaleString()}개)
                     </div>
                   )}
                   {selectedGameDetail.releaseDate && <div><b>출시일:</b> {selectedGameDetail.releaseDate}</div>}
-                  {selectedGameDetail.publishers?.length > 0 && <div><b>배급사:</b> {selectedGameDetail.publishers.join(', ')}</div>}
+                  {detailDevelopers && <div><b>개발사:</b> {detailDevelopers}</div>}
+                  {selectedGameDetail.publishers?.length > 0 && (
+                    <div><b>배급사:</b> {selectedGameDetail.publishers.join(', ')}</div>
+                  )}
                 </div>
 
                 {selectedGameDetail.deal ? (
@@ -1423,21 +2026,32 @@ export default function App() {
                 )}
 
                 {selectedGameDetail.tags?.length > 0 && (
-                  <div style={{ marginTop: '8px', fontSize: '13px' }}>
+                  <div
+                    style={{
+                      marginTop: '8px',
+                      fontSize: '13px',
+                      color: isDarkMode ? '#cbd5e1' : '#374151',
+                    }}
+                  >
                     <b>태그:</b> {selectedGameDetail.tags.join(', ')}
                   </div>
                 )}
 
-                {!selectedGameDetail.owned && (
+                {selectedGameDetail.appId && (
                   <div style={{ marginTop: 'auto', paddingTop: '20px' }}>
                     <a
-                      href={selectedGameDetail.deal?.dealUrl || selectedGameDetail.storeUrl}
+                      href={getSteamStoreUrl(selectedGameDetail.appId)}
                       target="_blank"
-                      rel="noreferrer"
-                      className="btn"
+                      rel="noopener noreferrer"
+                      className={selectedGameDetail.owned ? 'btn-ghost' : 'btn'}
                       style={{ display: 'block', textAlign: 'center', textDecoration: 'none' }}
+                      onClick={!selectedGameDetail.owned ? handleOpenSteamWishlist : undefined}
                     >
-                      Steam / 구매 페이지로 이동
+                      {selectedGameDetail.owned
+                        ? 'Steam에서 보기'
+                        : selectedGameDetail.wishlisted
+                          ? 'Steam에서 구매하기'
+                          : 'Steam에서 구매/찜하기'}
                     </a>
                   </div>
                 )}
