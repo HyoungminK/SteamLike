@@ -48,6 +48,12 @@ const FORBIDDEN_FUNCS = new Set([
 
 const SYSTEM_SCHEMAS = new Set(['information_schema', 'mysql', 'performance_schema', 'sys']);
 
+// 권한은 있지만 값을 믿을 수 없어 쓰지 않게 하는 열. 쓰면 거부하고 이유를 LLM에게 알려 다시 쓰게 한다
+const UNRELIABLE_COLUMNS: Record<string, string> = {
+  last_played_at: 'last_played_at 은 쓸 수 없습니다 (Steam이 API 키 주인 계정에만 값을 줘서 대부분 비어 있음). '
+    + '최근에 한 게임은 playtime_2weeks_minutes 로 판단하세요',
+};
+
 // 이 낱말이 나오면 같은 괄호 깊이의 FROM 목록이 끝난다
 const FROM_ENDERS = new Set(['WHERE', 'GROUP', 'HAVING', 'ORDER', 'LIMIT', 'WINDOW', 'UNION', 'EXCEPT', 'INTERSECT']);
 
@@ -204,6 +210,13 @@ export function validateSql(input: string, opts: ValidateOptions = {}): Validate
         && sig[k + 1].type === 'punct' && sig[k + 1].text === '.') {
       errors.push(`${t.norm.toLowerCase()} 스키마는 볼 수 없습니다`);
     }
+  }
+
+  // 믿을 수 없는 열 (o.last_played_at, `last_played_at` 모두)
+  for (const t of sig) {
+    if (t.type !== 'word' && t.type !== 'qident') continue;
+    const why = UNRELIABLE_COLUMNS[identName(t)];
+    if (why && !errors.includes(why)) errors.push(why);
   }
 
   // 테이블 검사
