@@ -40,6 +40,12 @@ export async function enterSteamUser(steamId) {
   return handleResponse(res);
 }
 
+// ①-2 Steam으로 로그인: 이 주소는 fetch로 부르지 않고 브라우저를 보낸다.
+// 서버가 Steam 로그인 화면으로 보내고, 로그인을 마치면 첫 화면 주소 뒤에 ?steamId=17자리를 붙여 돌려보낸다
+export function steamLoginUrl() {
+  return `${API_BASE}/auth/steam`;
+}
+
 // ② GET /users/{userId}
 export async function getUserInfo(userId) {
   const res = await fetch(`${API_BASE}/users/${userId}`);
