@@ -27,21 +27,26 @@ export const libraryRouter = Router();
 // 한 쪽에 보여 줄 게임 수다. 맞춤 추천과 같다
 const PAGE_SIZE = 20;
 
-// 정렬 이름마다 DB에 줄 정렬 순서다. 값이 같은 게임끼리는 Steam 앱 번호 순으로 둔다.
-// 그래야 같은 요청에 늘 같은 순서가 나와서, 쪽을 넘겨도 겹치거나 빠지지 않는다.
+// 정렬 이름마다 DB에 줄 정렬 순서다. 어느 정렬이든 마지막 기준은 Steam 앱 번호 순이다.
+// 그래야 다른 기준이 모두 같은 게임끼리도 늘 같은 순서가 나와서, 쪽을 넘겨도 겹치거나 빠지지 않는다.
 // - PLAYTIME: 지금까지 플레이한 시간이 많은 순이다
-// - RECENT: 마지막으로 플레이한 시각이 최근인 순이다. 한 번도 안 했거나 Steam이 알려 주지 않아
-//   시각을 모르는 게임(NULL)은 맨 뒤로 보낸다. IS NULL ASC는 "비어 있지 않은 것 먼저"라는 뜻이다
+// - RECENT: 마지막으로 플레이한 시각이 최근인 순이다. 시각을 모르는 게임(NULL)은 시각을 아는 게임 뒤에 둔다.
+//   IS NULL ASC는 "비어 있지 않은 것 먼저"라는 뜻이다. 시각이 같거나 둘 다 모르는 게임끼리는
+//   최근 2주 플레이 시간이 많은 순, 그다음 총 플레이 시간이 많은 순, 마지막으로 Steam 앱 번호 순이다.
+//   Steam은 이 시각(rtime_last_played)을 .env의 STEAM_API_KEY를 발급받은 계정에만 준다.
+//   다른 사용자는 프로필이 공개여도 이 값이 빠져서, 실제 사용자 대부분은 모든 게임의 시각이 NULL이다.
+//   그때 Steam 앱 번호 순으로만 두면 "최근 순"이 뜻 없는 순서가 되므로, 플레이 시간으로 줄 세운다
 // - RECENT_PLAYTIME: 최근 2주 동안 플레이한 시간이 많은 순이다. 맞춤 추천 화면의 "내 취향" 사이드바가
 //   "요즘 하는 게임"을 보여 줄 때 쓴다. 2주 시간이 같으면, 특히 요즘 안 해서 모두 0분이면,
-//   RECENT처럼 마지막으로 플레이한 시각이 최근인 순(모르면 맨 뒤)으로 두고, 그래도 같으면 앱 번호 순이다.
+//   마지막으로 플레이한 시각이 최근인 순(모르면 뒤)으로 두고, 그래도 같으면 총 플레이 시간이 많은 순,
+//   마지막으로 Steam 앱 번호 순이다. 그래서 시각을 모르는 사용자는 2주 시간, 총 플레이 시간 순이 된다.
 //   2주 시간은 Steam에서 마지막으로 불러온 때의 값이다. 불러온 뒤에 한 게임은 다음 불러오기 때 반영된다
 // - MATCH: 매칭 점수가 높은 순이다. 점수는 DB 칸이 아니라서 DB에서는 PLAYTIME과 같은 순서로 모두 읽고,
-//   아래 sortByMatch가 점수 순으로 다시 줄 세운다. 그래서 점수가 같으면 많이 한 순, 그다음 앱 번호 순이다
+//   아래 sortByMatch가 점수 순으로 다시 줄 세운다. 그래서 점수가 같으면 많이 한 순, 그다음 Steam 앱 번호 순이다
 const ORDER_BY = {
   PLAYTIME: 'o.playtime_minutes DESC, o.steam_app_id ASC',
-  RECENT: 'o.last_played_at IS NULL ASC, o.last_played_at DESC, o.steam_app_id ASC',
-  RECENT_PLAYTIME: 'o.playtime_2weeks_minutes DESC, o.last_played_at IS NULL ASC, o.last_played_at DESC, o.steam_app_id ASC',
+  RECENT: 'o.last_played_at IS NULL ASC, o.last_played_at DESC, o.playtime_2weeks_minutes DESC, o.playtime_minutes DESC, o.steam_app_id ASC',
+  RECENT_PLAYTIME: 'o.playtime_2weeks_minutes DESC, o.last_played_at IS NULL ASC, o.last_played_at DESC, o.playtime_minutes DESC, o.steam_app_id ASC',
   MATCH: 'o.playtime_minutes DESC, o.steam_app_id ASC',
 } as const;
 type Sort = keyof typeof ORDER_BY;
@@ -101,9 +106,8 @@ SELECT tg.tag_name
 /**
  * 내 취향 태그 이름 1~5위를 순서대로 돌려준다. 플레이 기록이 없으면 빈 목록이다.
  * 플레이 기록은 있어도 그 게임들의 태그를 아직 받지 못했으면(게임 정보 대기열이 채우는 중) 빈 목록일 수 있다.
- * 기억(matchPoints.ts의 tasteTagsRemembered): 사용자마다 10분 동안 기억하고, 매칭 점수 기억과 같은 때 지운다.
- * 그 사용자의 보유 게임이나 플레이 시간이 바뀌었을 때, 어느 게임이든 태그나 회사 같은 게임 정보가 바뀌었을 때,
- * 추천 SQL 파일이 바뀌었을 때다. 기억이 없을 때만 아래 취향 SQL을 실행한다.
+ * 기억은 matchPoints.ts의 tasteTagsRemembered가 맡는다. 매칭 점수 기억과 같이 사용자마다 10분 동안 기억하고 같은 때 지운다.
+ * 언제 지우는지는 matchPoints.ts 맨 위 설명 4번에 있다. 기억이 없을 때만 아래 취향 SQL을 실행한다.
  */
 export function tasteTagsOf(userId: number): Promise<string[]> {
   return tasteTagsRemembered(userId, async () => {
@@ -174,9 +178,11 @@ libraryRouter.get('/users/:userId/library', async (req, res) => {
       bannerUrl: r.banner_url as string | null,
       playtimeForever: r.playtime_minutes as number, // 지금까지 플레이한 시간(분)이다
       playtime2Weeks: r.playtime_2weeks_minutes as number, // 최근 2주 동안의 플레이 시간(분)이다
-      // 마지막으로 플레이한 시각이다. 한 번도 안 했거나 모르면 null이다
+      // 마지막으로 플레이한 시각이다. 한 번도 안 했으면 null이다. Steam은 이 값을 STEAM_API_KEY를 발급받은
+      // 계정에만 주므로, 키 주인이 아닌 계정은 이 값이 오지 않아서 모든 게임이 null이다
       lastPlayedAt: r.last_played_at as Date | null,
-      // 매칭 점수(0~100)다. ⑥ 게임 상세의 match.matchPoint와 같다. 취향을 아직 모르면 null이다
+      // 매칭 점수(0~100)다. ⑥ 게임 상세의 match.matchPoint와 같다.
+      // 추천 SQL이 보는 취향 태그가 0개이거나, 이 게임에서 추천 SQL이 DB 오류를 냈으면 null이다
       matchPoint: points.get(r.steam_app_id) ?? null,
     })),
   });

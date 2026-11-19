@@ -8,7 +8,8 @@
  *    "할인 중"의 기준은 shapes.ts의 ON_SALE이다. 할인율 0%이거나 이미 끝난 할인은 나오지 않는다.
  * 3. 조건에 맞는 전체 개수(total)도 같은 기준으로 함께 센다. 화면이 쪽 이동 단추를 그릴 때 쓴다.
  * 4. 게임마다 평가, 태그, 할인 정보를 붙여 돌려준다.
- * 5. userId를 보내면 게임마다 그 사용자가 가진 게임인지(owned)도 붙인다. 화면은 "보유" 배지를 단다.
+ * 5. userId를 보내면 게임마다 그 사용자가 가진 게임인지(owned)와 위시리스트에 담은 게임인지(wishlisted)도 붙인다.
+ *    화면은 "보유" 배지와 "찜함" 표시를 단다.
  *
  * 할인 정보는 할인 갱신(dealRefresh.ts)이 기본 1시간마다 ITAD에서 받아 둔 것이다.
  * 검색어 검사, 쪽 나누기, 게임 항목 모양은 게임 검색(search.ts)과 같은 것을 shapes.ts에서 가져다 쓴다.
@@ -19,7 +20,7 @@ import { db } from './db';
 import { ApiError } from './errors';
 import {
   DEAL_COLUMNS, MIN_REVIEWS, MIN_SCORE, ON_SALE, likeContains, ownedAmong, ownedFlag, parseLimitOffset, parsePriceParam,
-  parseRateParam, parseSearch, parseUserId, tagsByApp, toGameItem,
+  parseRateParam, parseSearch, parseUserId, tagsByApp, toGameItem, wishlistedAmong, wishlistedFlag,
 } from './shapes';
 
 /** 할인 목록 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다. */
@@ -57,7 +58,7 @@ dealsRouter.get('/deals', async (req, res) => {
   // 한 쪽에 몇 개를 줄지(limit)와 앞에서 몇 개를 건너뛸지(offset)다. 규칙은 shapes.ts의 parseLimitOffset에 있다
   const { limit, offset } = parseLimitOffset(q);
 
-  // 보유 표시를 붙일 사용자다. 보내지 않아도 된다. 숫자가 아니면 excludeOwnedBy와 같은 400 BAD_USER_ID로 답한다
+  // 보유 배지와 찜함 표시를 붙일 사용자다. 보내지 않아도 된다. 숫자가 아니면 excludeOwnedBy와 같은 400 BAD_USER_ID로 답한다
   const userId = q.userId === undefined ? null : parseUserId(q.userId);
 
   // 아래 조건들을 모아 WHERE 절을 만든다.
@@ -66,7 +67,7 @@ dealsRouter.get('/deals', async (req, res) => {
   const where: string[] = [ON_SALE];
   const params: unknown[] = [];
 
-  // 기본은 검증된 게임만 보여 준다. 리뷰 긍정 80% 이상이고 리뷰가 500개 이상인 게임이다.
+  // 기본은 검증된 게임만 보여 준다. 기준은 shapes.ts의 MIN_SCORE와 MIN_REVIEWS다.
   // 맞춤 추천 후보와 같은 기준이다. ⑧ 게임 검색은 이 기준으로 거르지 않는다.
   // all=true면 검증된 게임이 아닌 게임과 DLC, 묶음 상품까지 모두 보여 준다
   const all = q.all === 'true';
@@ -76,7 +77,8 @@ dealsRouter.get('/deals', async (req, res) => {
   }
 
   // 태그 필터다. ?tag= 처럼 비었거나 공백뿐인 값은 보내지 않은 것으로 본다.
-  // 화면의 태그 칸을 비웠는데 0개가 나오지 않게 하려는 것이다. 다른 쿼리의 빈 값은 이렇게 다루지 않는다(docs/api.md 공통 약속)
+  // 화면의 태그 칸을 비웠는데 0개가 나오지 않게 하려는 것이다. limit, offset, all의 빈 값도 보내지 않은 것으로 보지만,
+  // sort, q, maxPrice 같은 쿼리는 빈 값이면 400이다(docs/api.md 공통 약속)
   const tag = typeof q.tag === 'string' && q.tag.trim() === '' ? undefined : q.tag;
   if (tag !== undefined) {
     // 명세서에 이 값의 오류 코드가 없어서, 없는 태그를 보내면 오류 대신 빈 목록이 된다.
@@ -146,13 +148,16 @@ dealsRouter.get('/deals', async (req, res) => {
     ),
   ]);
 
-  // 이번 쪽 게임들의 태그와 보유 여부를 쿼리 한 번씩으로 읽는다. 게임마다 따로 읽으면 게임 수만큼 DB에 물어야 한다.
-  // game 표에 없는 상품은 Steam 앱 번호가 없어서 태그도 없고, 가질 수도 없다
+  // 이번 쪽 게임들의 태그와 보유 여부와 위시리스트 여부를 쿼리 한 번씩으로 읽는다.
+  // 게임마다 따로 읽으면 게임 수만큼 DB에 물어야 한다.
+  // game 표에 없는 상품은 Steam 앱 번호가 없어서 태그도 없고, 가질 수도 위시리스트에 담을 수도 없다
   const appIds = rows.map((r) => r.steam_app_id).filter((id) => id !== null);
-  const [tags, owned] = await Promise.all([tagsByApp(appIds), ownedAmong(userId, appIds)]);
+  const [tags, owned, wished] = await Promise.all([
+    tagsByApp(appIds), ownedAmong(userId, appIds), wishlistedAmong(userId, appIds),
+  ]);
 
   // ---- 명세서 ⑤ 할인 게임 목록의 응답 모양으로 옮기기. 게임 항목 모양은 shapes.ts의 toGameItem이 정한다.
-  // toGameItem이 만든 칸을 그대로 펼쳐 넣고, 그 뒤에 owned를 더한다
+  // toGameItem이 만든 칸을 그대로 펼쳐 넣고, 그 뒤에 owned와 wishlisted를 더한다
   res.json({
     total: countRows[0].total,
     limit,
@@ -160,8 +165,10 @@ dealsRouter.get('/deals', async (req, res) => {
     sort,
     items: rows.map((r) => ({
       ...toGameItem(r, tags),
-      // userId를 보냈으면 그 사용자가 가진 게임인지다. 없는 사용자면 모두 false, 보내지 않았으면 null이다
+      // userId를 보냈으면 그 사용자가 가진 게임인지, 위시리스트에 담은 게임인지다.
+      // 없는 사용자면 모두 false, 보내지 않았으면 null이다
       owned: ownedFlag(owned, r.steam_app_id),
+      wishlisted: wishlistedFlag(wished, r.steam_app_id),
     })),
   });
 });

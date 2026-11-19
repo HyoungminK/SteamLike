@@ -20,9 +20,10 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
 import { hasItadKey, lookupSteamApps, pickAsset, searchTitles } from './itad';
+import { reportService } from './serverLog';
 import {
-  DEAL_COLUMNS, ON_SALE, appsInGame, isVerified, likeContains, likeStartsWith, ownedAmong, ownedFlag, parseLimitOffset,
-  parseSearch, parseUserId, storeUrlOf, tagsByApp, toGameItem,
+  DEAL_COLUMNS, ON_SALE, appsInGame, likeContains, likeStartsWith, ownedAmong, ownedFlag, parseLimitOffset,
+  parseSearch, parseUserId, storeUrlOf, tagsByApp, toGameCard, wishlistedAmong, wishlistedFlag,
 } from './shapes';
 
 /**
@@ -43,7 +44,7 @@ const REMEMBER_MS = 10 * 60_000;
 // 기억해 둘 검색어 수의 한도다. 넘으면 가장 오래된 것부터 잊는다. 서버 메모리가 끝없이 커지지 않게 하려는 것이다
 const REMEMBER_MAX = 500;
 
-/** ITAD에서 찾은 게임 하나다. 기억해 두는 값이라, 사람마다 다른 owned와 그때그때 바뀌는 inDb는 넣지 않는다. */
+/** ITAD에서 찾은 게임 하나다. 기억해 두는 값이라, 사람마다 다른 owned, wishlisted와 그때그때 바뀌는 inDb는 넣지 않는다. */
 type ItadHit = { appId: number; title: string; bannerUrl: string | null };
 
 // 검색어마다 ITAD에서 받은 결과와 받은 시각이다. 결과가 0개여도 기억한다.
@@ -71,7 +72,7 @@ searchRouter.get('/games', async (req, res) => {
   // 예를 들어 "더 찾기"로 찾은, 리뷰가 몇십 개뿐인 게임을 상세 화면에서 열면 game 표에 들어간다.
   // 리뷰가 적다고 거르면 그 게임이 다음 검색의 DB 결과에 나오지 않는다
   const all = q.all === 'true';
-  // 보유 표시를 붙일 사용자다. 보내지 않아도 된다. 숫자가 아니면 400 BAD_USER_ID로 답한다
+  // 보유 배지와 찜함 표시를 붙일 사용자다. 보내지 않아도 된다. 숫자가 아니면 400 BAD_USER_ID로 답한다
   const userId = q.userId === undefined ? null : parseUserId(q.userId);
   // 더 찾기: source=itad면 DB에서 찾지 않고 바로 ITAD에서 찾는다. 화면의 "더 찾기" 버튼이 보낸다.
   // 예를 들어 DB에 Portal 2만 있을 때 "portal"을 찾으면 DB 결과가 있어서 ITAD로 가지 않는다.
@@ -117,21 +118,18 @@ searchRouter.get('/games', async (req, res) => {
   const total = countRows[0].total as number;
 
   if (total > 0) {
-    // 이번 쪽 게임들의 태그와 보유 여부를 쿼리 한 번씩으로 읽는다. ⑤ 할인 게임 목록과 같은 방법이다
+    // 이번 쪽 게임들의 태그와 보유 여부와 위시리스트 여부를 쿼리 한 번씩으로 읽는다. ⑤ 할인 게임 목록과 같은 방법이다
     const appIds = rows.map((r) => r.steam_app_id as number);
-    const [tags, owned] = await Promise.all([tagsByApp(appIds), ownedAmong(userId, appIds)]);
-    // 게임 항목은 ⑤ 할인 게임 목록과 같은 모양(item)에 아래 세 칸을 더한다.
-    // - verified: 검증된 게임, 곧 리뷰 긍정 80% 이상이고 리뷰가 500개 이상이면 true다.
-    //   화면은 false면 "평가 적음"을 단다
-    // - storeUrl: Steam 상점 주소다. 할인 중이 아니면 화면의 "Steam에서 보기" 버튼이 이 주소를 연다
-    // - owned: userId를 안 보냈으면 null, 없는 사용자면 false다
+    const [tags, owned, wished] = await Promise.all([
+      tagsByApp(appIds), ownedAmong(userId, appIds), wishlistedAmong(userId, appIds),
+    ]);
+    // 게임 항목 모양과 더하는 네 칸(verified, storeUrl, owned, wishlisted)은 shapes.ts의 toGameCard가 정한다.
+    // 화면은 verified가 false면 "평가 적음"을 달고, 할인 중이 아니면 "Steam에서 보기" 버튼이 storeUrl을 연다.
+    // owned와 wishlisted는 userId를 안 보냈으면 null, 없는 사용자면 false다
     res.json({
       total,
       source: 'db',
-      items: rows.map((r) => {
-        const item = toGameItem(r, tags);
-        return { ...item, verified: isVerified(item.review), storeUrl: storeUrlOf(r.steam_app_id), owned: ownedFlag(owned, r.steam_app_id) };
-      }),
+      items: rows.map((r) => toGameCard(r, tags, owned, wished)),
     });
     return;
   }
@@ -150,9 +148,11 @@ async function itadResult(search: string, limit: number, offset: number, userId:
 
   // inDb는 우리 game 표에 이미 있는 게임인지다. 기억해 둔 결과라도 그사이 누가 상세 화면을 열어 들어갔을 수 있어서 매번 본다.
   // "더 찾기"로 온 검색에서는 화면에 이미 나온 DB 결과가 여기서 inDb: true로 다시 나온다. 화면은 appId로 걸러 낸다.
-  // 이번 쪽에 게임이 없으면 둘 다 DB에 묻지 않는다
+  // 이번 쪽에 게임이 없으면 세 가지 모두 DB에 묻지 않는다
   const appIds = page.map((h) => h.appId);
-  const [inDb, owned] = await Promise.all([appsInGame(appIds), ownedAmong(userId, appIds)]);
+  const [inDb, owned, wished] = await Promise.all([
+    appsInGame(appIds), ownedAmong(userId, appIds), wishlistedAmong(userId, appIds),
+  ]);
   // 가격, 태그, 평가는 없다. 사용자가 결과를 눌러 ⑥ 게임 상세를 열면 그때 받아서 보여 준다
   return {
     total: hits.length,
@@ -164,6 +164,7 @@ async function itadResult(search: string, limit: number, offset: number, userId:
       inDb: inDb.has(h.appId),
       storeUrl: storeUrlOf(h.appId),
       owned: ownedFlag(owned, h.appId),
+      wishlisted: wishlistedFlag(wished, h.appId), // owned와 같은 규칙이다
     })),
   };
 }
@@ -202,6 +203,7 @@ function remember(key: string, hits: ItadHit[]): void {
 async function askItad(search: string): Promise<ItadHit[] | null> {
   const found = await searchTitles(search, ITAD_ASK);
   if (found.kind !== 'found') {
+    if (found.kind === 'failed') reportService('ITAD', found.why, 'GET /games 게임 검색 (화면에는 빈 결과로 답함)');
     console.warn(`ITAD 제목 검색 실패 (${found.kind === 'failed' ? found.why : '알 수 없음'}): "${search}"는 빈 결과로 답함`);
     return null;
   }
@@ -212,12 +214,13 @@ async function askItad(search: string): Promise<ItadHit[] | null> {
 
   const apps = await lookupSteamApps(games.map((g) => g.id as string));
   if (apps.kind !== 'found') {
+    if (apps.kind === 'failed') reportService('ITAD', apps.why, 'GET /games 게임 검색 (화면에는 빈 결과로 답함)');
     console.warn(`ITAD Steam 번호 찾기 실패 (${apps.kind === 'failed' ? apps.why : '알 수 없음'}): "${search}"는 빈 결과로 답함`);
     return null;
   }
 
   // ITAD 게임 하나에 Steam 앱 번호가 여러 개 붙어 있기도 하다. 예를 들어 Portal 2는 659와 620이다.
-  // 그럴 때는 우리 game 표에 이미 있는 번호를 고르고, 없으면 가장 작은 번호를 고른다.
+  // 그럴 때는 우리 game 표에 이미 있는 Steam 앱 번호를 고르고, 없으면 가장 작은 번호를 고른다.
   // 먼저 나온 번호가 본편이 아닐 때가 있어서다. 위 예에서 Portal 2 본편은 620이다.
   // candidates는 모든 후보 번호를 겹치지 않게 모은 것이다. 그중 game 표에 있는 것을 DB에 한 번에 묻는다
   const candidates = [...new Set([...apps.value.values()].flat())];

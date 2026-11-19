@@ -1,14 +1,15 @@
 /**
- * 화면에서 할인 목록, 맞춤 추천, 위시리스트, 게임 상세, 게임 검색을 열면 보이는 할인 정보는
+ * 화면에서 할인 목록, 맞춤 추천, 위시리스트, 게임 상세, 게임 검색, 질문하기의 게임 카드를 열면 보이는 할인 정보는
  * 이 파일이 ITAD에서 미리 받아 둔 것이다.
  * 할인 갱신이라고 부른다. 서버가 켜져 있는 동안 기본 1시간마다 돈다.
  *
  * 하는 일
  * 1. ITAD에서 한국 Steam 할인을 첫 쪽부터 끝까지 받아 discounted_game 표에 덮어쓴다.
+ *    성인 게임의 할인도 받는다. ITAD는 따로 청하지 않으면 빼고 주어서, itad.ts의 getDealsPage가 mature=true를 붙인다.
  * 2. 종료 시각이 지난 할인은 한 차례가 끝날 때마다 지운다.
  * 3. 이번에 오지 않은 할인, 곧 ITAD 목록에서 빠진 할인은 목록을 끝까지 받았을 때만 지운다.
  * 4. 서버를 켤 때 마지막 갱신이 오래됐거나 한국 할인이 하나도 없으면 바로 한 번 돈다.
- * 5. 결과를 서버 창에 한 줄로 남긴다.
+ * 5. 결과를 서버 창에 한 줄로 남긴다. 중간에 멈췄고 까닭을 알면 안내 블록(serverLog.ts)을 먼저 찍는다.
  *
  * 서버에 ITAD 키가 없거나 .env의 DEAL_REFRESH_MINUTES가 0이면 돌지 않는다.
  * ITAD 키가 없을 때는 서버를 켤 때 index.ts가 서버 창에 경고를 한 줄 남긴다.
@@ -17,6 +18,7 @@
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ITAD_ID, STEAM_SHOP_ID, getDealsPage, hasItadKey, pickAsset, truncate } from './itad';
+import { reportError, reportService } from './serverLog';
 import { COUNTRY } from './shapes';
 
 // 안전장치다. 300쪽(한 쪽 200개, 모두 6만 개)을 넘으면 끝까지 못 받은 것으로 보고 멈춘다.
@@ -183,7 +185,7 @@ async function fetchAll(startedAt: string, count: Count): Promise<string | null>
       count.fresh += r.fresh;
       count.changed += r.changed;
     } catch (e) {
-      console.error(e);
+      reportError(e, `할인 갱신 ${page}쪽 저장`, '이 쪽은 저장하지 않고 이번 차례를 멈춤');
       return `${page}쪽 DB 오류`;
     }
 
@@ -198,7 +200,7 @@ async function fetchAll(startedAt: string, count: Count): Promise<string | null>
 // 1. 끝까지 받아 덮어쓴다
 // 2. 끝나면, 곧 끝까지 받았든 중간에 멈췄든 종료 시각이 지난 한국 할인을 지운다
 // 3. 끝까지 받았을 때만 이번에 안 온 할인을 지운다. 중간에 멈췄으면 아직 못 받은 쪽에 있을 수 있어서다
-// 4. 결과를 서버 창에 한 줄로 남긴다
+// 4. 결과를 서버 창에 한 줄로 남긴다. 중간에 멈췄고 까닭을 알면 안내 블록을 먼저 찍는다
 async function refreshOnce(): Promise<void> {
   // 갱신 시작 시각은 DB의 NOW()로 정한다. 받은 시각(fetched_at)도 DB 시계로 적으므로 같은 시계로 비교해야 어긋나지 않는다
   const [[{ startedAt }]] = await db.query<RowDataPacket[]>("SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s') AS startedAt");
@@ -208,7 +210,7 @@ async function refreshOnce(): Promise<void> {
   try {
     why = await fetchAll(startedAt, count);
   } catch (e) {
-    console.error(e);
+    reportError(e, '할인 갱신 받는 중', '이번 차례를 멈춤');
     why = '오류';
   }
 
@@ -219,7 +221,8 @@ async function refreshOnce(): Promise<void> {
     [COUNTRY],
   );
   if (why !== null) {
-    // 중간에 멈췄으면 여기서 끝낸다
+    // 중간에 멈췄으면 여기서 끝낸다. ITAD 키가 틀림, 너무 자주 물음, 대답 없음 때문이면 해결 방법을 블록으로 먼저 찍는다
+    reportService('ITAD', why, '할인 갱신');
     console.warn(`할인 갱신 실패 (${why}): 받은 쪽까지만 덮어씀 ${count.written}개`
       + ` · 삭제 (종료 시각 지남 ${expired.affectedRows} · 이번에 안 온 할인은 그대로 둠). 다음 차례에 다시`);
     return;
@@ -249,7 +252,7 @@ async function runRefresh(): Promise<void> {
     await refreshOnce();
   } catch (e) {
     // 시작 시각 읽기나 삭제에서 난 DB 오류다. 받는 중에 난 오류는 refreshOnce가 따로 처리한다
-    console.error('할인 갱신 실패 (오류): 다음 차례에 다시', e);
+    reportError(e, '할인 갱신', '다음 차례에 다시 함');
   } finally {
     running = false; // 성공하든 실패하든 도는 중 표시를 끈다
   }
@@ -266,7 +269,7 @@ async function refreshIfStale(minutes: number): Promise<void> {
     );
     if (r.fresh !== 1) await runRefresh();
   } catch (e) {
-    console.error('할인 갱신: 마지막 갱신 시각을 읽지 못함', e);
+    reportError(e, '할인 갱신: 마지막 갱신 시각 읽기', '지금은 건너뛰고 다음 차례에 다시 함');
   }
 }
 

@@ -1,5 +1,5 @@
 /**
- * 화면에서 입장 버튼이나 새로고침 버튼을 누르면 enter.ts와 steamSync.ts가 이 파일을 통해 Steam에 묻는다.
+ * 화면에서 입장 버튼을 누르거나 새로고침을 부르면 enter.ts와 steamSync.ts가 이 파일을 통해 Steam에 묻는다.
  *
  * 하는 일
  * 1. 입력한 글자가 17자리 SteamID인지, 프로필 주소인지, 프로필 이름인지 알아본다.
@@ -12,6 +12,7 @@
  */
 import 'dotenv/config';
 import { ApiError } from './errors';
+import { reportService } from './serverLog';
 import { MAX_UINT } from './shapes';
 import { spacer } from './throttle';
 
@@ -28,7 +29,7 @@ const steamKey = () => (process.env.STEAM_API_KEY ?? '').trim();
  */
 export const hasSteamKey = () => steamKey() !== '';
 
-// Steam 요청 사이에 0.4초(400밀리초)를 둔다. db/collect.mjs와 같은 값이다.
+// Steam 요청 사이에 0.4초(400밀리초)를 둔다. db/collect.mjs는 따로 1초를 둔다(STEAM_GAP_MS).
 // 짧은 시간에 요청을 몰아 보내면 Steam이 429로 막을 수 있어서 간격을 둔다.
 // 429는 "요청이 너무 많다"는 HTTP 상태 코드다
 const GAP_MS = 400;
@@ -47,7 +48,7 @@ const steamError = (why: string) =>
  */
 export const isSteamError = (e: unknown): e is ApiError => e instanceof ApiError && e.code === 'STEAM_ERROR';
 
-// 요청 간격을 지킨다. 요청을 줄 세워 하나씩 보내고, 앞 요청이 실제로 나간 뒤 0.4초가 지나야 다음을 보낸다.
+// 요청 간격을 지킨다. 줄 세우는 방법은 throttle.ts에 있다.
 // 두 사람이 동시에 입장해도 Steam에는 0.4초씩 떨어져 도착한다
 const waitTurn = spacer(GAP_MS);
 
@@ -185,7 +186,9 @@ export async function getPlayerSummary(steamId: string): Promise<SteamProfile | 
  * - name: 게임 이름이다
  * - playtime_forever: 지금까지 플레이한 시간(분)이다
  * - playtime_2weeks: 최근 2주 동안의 플레이 시간(분)이다
- * - rtime_last_played: 마지막으로 한 시각. 1970년 1월 1일부터 센 초다
+ * - rtime_last_played: 마지막으로 한 시각. 1970년 1월 1일부터 센 초다.
+ *   Steam은 이 칸을 .env의 STEAM_API_KEY를 발급받은 계정에만 준다. 프로필이 공개여도
+ *   키 주인이 아닌 계정은 이 값이 오지 않아서 NULL로 저장된다. playtime_forever와 playtime_2weeks는 그대로 온다
  */
 export type OwnedGame = { appid: number; name?: string; playtime_forever?: number; playtime_2weeks?: number; rtime_last_played?: number };
 
@@ -241,7 +244,12 @@ async function fetchStoreBatch(ids: number[], found: Map<number, StoreItem>): Pr
   await waitTurn();
   const input = { ids: ids.map((appid) => ({ appid })), context: STORE_CONTEXT, data_request: { include_reviews: true } };
   const url = `${steamBase()}/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`;
-  const fail = (why: string) => console.warn(`Steam 상점 GetItems 실패 (${why}): 게임 ${ids.length}개를 이름·평가 없이 넣음`);
+  // 실패를 서버 창에 한 줄 남긴다. 너무 자주 물음(429)이나 대답 없음이면 해결 방법을 블록으로 먼저 찍는다.
+  // 이 주소는 키를 쓰지 않으므로 401이나 403을 키 탓으로 알리지 않는다(reportService의 마지막 값 false)
+  const fail = (why: string) => {
+    reportService('Steam', why, 'Steam 상점 GetItems (위시리스트 게임의 이름과 평가)', false);
+    console.warn(`Steam 상점 GetItems 실패 (${why}): 게임 ${ids.length}개를 이름·평가 없이 넣음`);
+  };
 
   let res: Response;
   try {

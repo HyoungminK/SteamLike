@@ -6,30 +6,34 @@
  * 2. 요청 주소마다 담당 파일을 정해 넘긴다. 담당이 없는 주소에는 404로 답한다.
  * 3. 어느 파일에서 오류가 나도 같은 모양의 오류 응답으로 바꾼다.
  * 4. 3000번 포트를 열고, 뒤에서 도는 게임 정보 대기열과 할인 갱신을 시작한다. ITAD 키가 없으면 둘이 돌지 않는다고 경고를 한 줄 남긴다.
+ * 5. 포트를 연 직후 DB에 접속되는지, 표가 다 있는지 확인한다. 포트를 못 열거나 DB에 문제가 있으면 서버 창에 안내 블록을 찍는다.
  *
  * 이 폴더 읽는 순서
  * 1. index.ts: 지금 이 파일이다. 요청 주소와 담당 파일의 짝을 본다.
  * 2. errors.ts: 오류 응답의 모양을 정한다. 다른 파일이 오류를 낼 때 모두 이것을 쓴다.
- * 3. shapes.ts: 여러 API가 함께 쓰는 기준과 응답 묶음을 정한다. 검색어 검사와 쪽 나누기도 여기 있다.
- * 4. db.ts: DB 연결을 설정한다.
- * 5. enter.ts: docs/api.md ① 입장하기를 맡는다.
- * 6. steam.ts: Steam에 묻는 일을 모아 둔다. enter.ts와 steamSync.ts가 쓴다.
- * 7. steamSync.ts: 불러오기, 곧 Steam에서 보유 게임과 위시리스트를 다시 받아 DB를 바꾸는 일이다. 입장과 새로고침이 함께 쓴다.
- * 8. refresh.ts: docs/api.md ①-1 새로고침을 맡는다. 불러오기를 5분 규칙 없이 부른다.
- * 9. users.ts: docs/api.md ② 내 정보를 맡는다. 다른 API가 함께 쓰는 사용자 확인(없으면 404)과 사용자 요약도 여기 있다.
- * 10. recommendations.ts: docs/api.md ③ 맞춤 추천을 맡는다.
- * 11. recommendSql.ts: 추천 점수를 계산하는 SQL(db/03_recommend.sql)을 실행한다. ③ 맞춤 추천, ⑥ 게임 상세, ⑨ 내 게임이 함께 쓴다.
- * 12. wishlist.ts: docs/api.md ④ 위시리스트를 맡는다.
- * 13. deals.ts: docs/api.md ⑤ 할인 게임 목록을 맡는다.
- * 14. games.ts: docs/api.md ⑥ 게임 상세를 맡는다.
- * 15. search.ts: docs/api.md ⑧ 게임 검색을 맡는다. game 표에서 제목으로 찾고, 없으면 ITAD에서 찾는다.
- * 16. itad.ts: ITAD에 묻는 일을 모아 둔다. 게임 정보, Lookup, 할인 목록, 제목 검색을 받는다.
- * 17. infoQueue.ts: 게임 정보 대기열이다. 뒤에서 게임마다 태그와 회사 같은 게임 정보를 채운다.
- * 18. dealRefresh.ts: 할인 갱신이다. 뒤에서 기본 1시간마다 할인을 새로 받는다.
- * 19. throttle.ts: Steam과 ITAD에 요청을 너무 빨리 보내지 않게 간격을 지킨다.
- * 20. ask.ts: docs/api.md ⑦ 질문하기를 맡는다. llm 폴더의 NL2SQL 모듈에 질문을 넘기고 결과를 표로 바꾼다.
- * 21. library.ts: docs/api.md ⑨ 내 게임을 맡는다. 내 게임 탭과 맞춤 추천 화면의 "내 취향" 사이드바가 쓴다.
- * 22. matchPoints.ts: ⑨ 내 게임의 매칭 점수를 ⑥ 게임 상세와 같은 계산으로 구하고, 점수와 내 취향 태그를 사용자마다 기억해 둔다.
+ * 3. serverLog.ts: 서버 창에 오류를 읽기 쉬운 안내 블록(언제, 어디, 무엇, 원인, 해결, 자세히)으로 찍는다. 자주 나는 원인과 해결이 모여 있다.
+ * 4. shapes.ts: 여러 API가 함께 쓰는 기준과 응답 묶음을 정한다. 검색어 검사와 쪽 나누기도 여기 있다.
+ * 5. db.ts: DB 연결을 설정한다.
+ * 6. enter.ts: docs/api.md ① 입장하기를 맡는다.
+ * 7. steam.ts: Steam에 묻는 일을 모아 둔다. enter.ts와 steamSync.ts가 쓰고, refresh.ts는 Steam API 키가 있는지만 본다.
+ * 8. steamSync.ts: 불러오기, 곧 Steam에서 보유 게임과 위시리스트를 다시 받아 DB를 바꾸는 일이다. 입장과 새로고침이 함께 쓴다.
+ * 9. refresh.ts: docs/api.md ①-1 새로고침을 맡는다. 불러오기를 5분 규칙 없이 부른다.
+ * 10. steamLogin.ts: docs/api.md ①-2 Steam으로 로그인을 맡는다. Steam 로그인 화면에서 SteamID를 받아 화면으로 돌려보낸다.
+ * 11. users.ts: docs/api.md ② 내 정보를 맡는다. 다른 API가 함께 쓰는 사용자 확인(없으면 404)과 사용자 요약도 여기 있다.
+ * 12. recommendations.ts: docs/api.md ③ 맞춤 추천을 맡는다.
+ * 13. recommendSql.ts: 추천 점수를 계산하는 SQL(db/03_recommend.sql)을 실행한다. ③ 맞춤 추천, ⑥ 게임 상세, ⑨ 내 게임이 함께 쓴다.
+ * 14. wishlist.ts: docs/api.md ④ 위시리스트를 맡는다.
+ * 15. deals.ts: docs/api.md ⑤ 할인 게임 목록을 맡는다.
+ * 16. games.ts: docs/api.md ⑥ 게임 상세를 맡는다.
+ * 17. search.ts: docs/api.md ⑧ 게임 검색을 맡는다. game 표에서 제목으로 찾고, 없으면 ITAD에서 찾는다.
+ * 18. itad.ts: ITAD에 묻는 일을 모아 둔다. 게임 정보, Lookup, 할인 목록, 제목 검색을 받는다.
+ * 19. infoQueue.ts: 게임 정보 대기열이다. 뒤에서 게임마다 태그와 회사 같은 게임 정보를 채운다.
+ * 20. dealRefresh.ts: 할인 갱신이다. 뒤에서 기본 1시간마다 할인을 새로 받는다.
+ * 21. throttle.ts: Steam과 ITAD에 요청을 너무 빨리 보내지 않게 간격을 지킨다.
+ * 22. ask.ts: docs/api.md ⑦ 질문하기를 맡는다. llm 폴더의 NL2SQL 모듈에 질문을 넘기고 결과를 표로 바꾼다.
+ * 23. gameCards.ts: ⑦ 질문하기의 결과 표에서 게임을 찾아 게임 카드(games)를 정해 둔 SQL로 읽는다.
+ * 24. library.ts: docs/api.md ⑨ 내 게임을 맡는다. 내 게임 탭과 맞춤 추천 화면의 "내 취향" 사이드바가 쓴다.
+ * 25. matchPoints.ts: ⑨ 내 게임의 매칭 점수를 ⑥ 게임 상세와 같은 계산으로 구하고, 점수와 내 취향 태그를 사용자마다 기억해 둔다.
  *
  * 처음 배우는 사람을 위한 기초 설명(=>, async와 await, Map, SQL의 ? 같은 것)은 이 순서에서 처음 나오는 파일에
  * 자세히 적고, 뒤 파일에서는 한 줄로 줄였다.
@@ -38,6 +42,7 @@ import 'dotenv/config'; // .env 파일의 설정을 읽어 둔다. 아래에서 
 import cors from 'cors';
 import express from 'express';
 import { askRouter } from './ask';
+import { checkDbOnStart } from './db';
 import { startDealRefresh } from './dealRefresh';
 import { dealsRouter } from './deals';
 import { enterRouter } from './enter';
@@ -49,6 +54,8 @@ import { libraryRouter } from './library';
 import { recommendationsRouter } from './recommendations';
 import { refreshRouter } from './refresh';
 import { searchRouter } from './search';
+import { reportError } from './serverLog';
+import { steamLoginRouter } from './steamLogin';
 import { usersRouter } from './users';
 import { wishlistRouter } from './wishlist';
 
@@ -67,6 +74,7 @@ app.get('/health', (_req, res) => {
 
 app.use(enterRouter); // docs/api.md ① 입장하기를 맡는다
 app.use(refreshRouter); // docs/api.md ①-1 새로고침을 맡는다
+app.use(steamLoginRouter); // docs/api.md ①-2 Steam으로 로그인을 맡는다
 app.use(usersRouter); // docs/api.md ② 내 정보를 맡는다
 app.use(recommendationsRouter); // docs/api.md ③ 맞춤 추천을 맡는다
 app.use(wishlistRouter); // docs/api.md ④ 위시리스트를 맡는다
@@ -101,10 +109,16 @@ const shown = ['127.0.0.1', '0.0.0.0', '::'].includes(HOST) ? 'localhost' : HOST
 // Express 5는 그때도 이 함수를 부르면서 err에 까닭을 넣어 준다
 app.listen(PORT, HOST, (err?: Error) => {
   if (err) {
-    console.error(`포트 ${PORT}을 열지 못했습니다 (HOST=${HOST}): ${err.message}`);
-    process.exit(1); // 포트를 못 열면 서버가 일을 할 수 없으므로 바로 끝낸다
+    // 까닭과 해결을 안내 블록으로 찍는다. 백엔드가 이미 다른 서버 창에서 켜져 있는 경우(EADDRINUSE)가 가장 흔하다
+    reportError(err, '백엔드 켜기', '백엔드가 켜지지 않고 끝남');
+    // 포트를 못 열면 서버가 일을 할 수 없으므로 끝낸다.
+    // 서버 창에는 글자가 조금 늦게 찍힐 수 있어서, 블록이 다 찍힌 뒤에 끝낸다. write의 두 번째 값이 "다 찍은 뒤에 할 일"이다
+    process.stderr.write('', () => process.exit(1));
+    return;
   }
   console.log(`백엔드 실행 중: http://${shown}:${PORT}/health (HOST=${HOST})`);
+  // DB에 접속되는지, 표 9개가 다 있는지 확인한다(db.ts). 기다리지 않는다. 문제가 있어도 서버는 켜 둔다
+  void checkDbOnStart();
   // ITAD 키가 없으면 아래 두 작업이 아무 말 없이 돌지 않는다. 모르고 지나치지 않게 서버 창에 경고를 한 줄 남긴다.
   // 이 함수는 서버를 켤 때 한 번만 불리므로 경고도 한 번만 남는다. 키가 있으면 아무것도 남기지 않고, 키 값은 적지 않는다
   if (!hasItadKey()) {

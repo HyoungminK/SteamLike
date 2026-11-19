@@ -1,5 +1,5 @@
 /**
- * 화면에서 입장하거나 새로고침 버튼을 누르면, Steam에서 보유 게임과 위시리스트를 다시 받는 일은 이 파일이 한다.
+ * 화면에서 입장하거나 새로고침을 부르면, Steam에서 보유 게임과 위시리스트를 다시 받는 일은 이 파일이 한다.
  * 이 일을 "불러오기"라고 부른다. ① 입장하기(enter.ts)와 ①-1 새로고침(refresh.ts)이 syncLibrary 하나를 함께 쓴다.
  *
  * 하는 일
@@ -38,13 +38,12 @@ export type SteamAsked = { at: number; isPrivate: boolean };
 
 // 사용자 번호마다 Steam에 마지막으로 물은 기록이다.
 // - 무엇을: 불러오기(입장과 새로고침 모두)가 Steam에 묻는 일을 마친 시각과 그때 비공개였는지다.
-//   성공과 비공개는 늘 적는다. 실패는 이미 있던 사용자의 불러오기가 Steam 문제(오류, 시간 초과, 키가 틀림)로 실패했을 때만 적는다.
-//   새 사용자의 첫 불러오기가 실패했을 때와, DB 오류처럼 Steam 문제가 아닌 실패는 적지 않는다(syncLibrary 설명)
+//   성공과 비공개는 늘 적는다. 실패를 적는 때와 적지 않는 때는 아래 syncLibrary 설명에 있다
 // - 왜: 입장하기의 5분 규칙이 이 시각을 본다. DB의 마지막 불러온 시각은 성공했을 때만 적혀서,
 //   그것만 보면 비공개 사용자나 Steam이 실패한 사용자는 들어올 때마다 Steam에 다시 묻기 때문이다.
 //   비공개였는지는 5분 안이라 묻지 않은 입장도 지난번처럼 isPrivate를 알려 주려고 함께 적는다
 // - 얼마나 오래: 서버를 끌 때까지다. DB가 아니라 서버 메모리에 두므로 서버를 다시 켜면 비워진다.
-//   그때 입장하기는 지금처럼 DB의 마지막 불러온 시각으로 판단한다
+//   그때 입장하기는 DB의 마지막 불러온 시각으로 판단한다
 // - 언제 지우나: 따로 지우지 않는다. 대신 아래 ASKED_MAX명을 넘으면 가장 오래 쓰지 않은 사용자부터 잊는다.
 //   잊힌 사용자도 DB의 시각으로 판단하므로 틀린 답을 주지는 않는다
 // 끝난 시각을 적는 까닭: 불러오는 동안 같은 사람이 다시 입장하면 5분 규칙에 걸리지 않고 진행 중인 불러오기를 함께 기다리게 하려는 것이다.
@@ -286,7 +285,8 @@ async function replaceLibrary(userId: number, owned: OwnedGame[], wishlist: numb
           // 최근 2주 동안의 플레이 시간(분)이다. 최근 2주에 안 했으면 Steam이 이 칸을 빼고 주므로 0이 된다
           minutes(g.playtime_2weeks),
           // 마지막으로 한 시각이다. Steam은 1970년부터 센 초로 주므로 1000을 곱해 시각으로 바꾼다.
-          // 한 번도 안 한 게임은 0으로 오므로 비워 둔다
+          // 한 번도 안 한 게임은 0으로 오므로 비워 둔다. 또 Steam은 이 값을 STEAM_API_KEY를 발급받은
+          // 계정에만 준다. 키 주인이 아닌 계정은 이 값이 오지 않아서 NULL이다(steam.ts의 OwnedGame 설명)
           minutes(g.rtime_last_played) > 0 ? new Date(g.rtime_last_played! * 1000) : null,
         ])],
       );
@@ -303,7 +303,8 @@ async function replaceLibrary(userId: number, owned: OwnedGame[], wishlist: numb
       );
     }
 
-    // 마지막으로 불러온 시각을 지금으로 적는다. 다음 입장 때 5분이 지났는지 볼 때 쓴다
+    // 마지막으로 불러온 시각을 지금으로 적는다. 화면이 받는 lastSyncedAt이 이 값이다.
+    // 서버 메모리에 Steam에 물은 기록이 없을 때는 입장하기의 5분 규칙도 이 시각을 본다(위 askedAt 설명)
     await conn.query('UPDATE steam_user SET last_library_synced_at = NOW() WHERE user_id = ?', [userId]);
     await conn.commit(); // 여기까지 모두 성공했으면 한꺼번에 확정한다
     return ownedDiffers(before, after);

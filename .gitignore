@@ -7,6 +7,8 @@
 # 실제 Steam 사용자 데이터 (SteamID, 보유 게임)
 02_real_data.sql
 raw/
+# 이름이 조금 달라진 실제 데이터 파일도 막는다 (예: 02_real_data_1113.sql)
+*real_data*
 
 # 가짜 API로 만든 시험용 결과 (다시 만들 수 있음)
 02_mock_data.sql

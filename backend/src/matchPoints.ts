@@ -5,13 +5,13 @@
  * 하는 일
  * 1. 보유 게임의 매칭 점수를 ⑥ 게임 상세와 같은 함수(recommendSql.ts의 runMatchQuery)로 하나씩 구한다.
  *    그래서 같은 게임이면 게임 상세의 match.matchPoint와 같은 점수가 나온다.
- * 2. 한 번에 넷씩 동시에 구한다. 추천 SQL은 게임 하나에 십몇 ms가 걸려서, 하나씩 구하면 보유 게임이 많을 때 느리다.
+ * 2. 한 번에 넷씩 동시에 구한다. 추천 SQL은 게임 하나에 0.01초 남짓 걸려서, 하나씩 구하면 보유 게임이 많을 때 느리다.
  * 3. 구한 점수와 취향 태그(계산은 library.ts의 취향 SQL)를 사용자마다 기억해 두고 다음 요청에 다시 쓴다.
  *    쪽을 넘기거나 정렬을 바꾸거나, 사이드바와 내 게임 탭이 연달아 부를 때마다 다시 구하지 않게 하려는 것이다.
  * 4. 점수나 취향이 달라질 수 있는 일이 생기면 기억을 지운다. 점수와 취향은 늘 함께 지운다.
  *    - 그 사용자의 보유 게임 목록이나 플레이 시간(총, 2주)이 바뀜: 입장과 새로고침의 불러오기(steamSync.ts)가 저장한 뒤.
  *      그 사용자만 지운다. 바뀐 게 없으면 지우지 않는다
- *    - 어느 게임이든 태그, 개발사·배급사, 평점, 종류가 바뀜: 게임 정보 받기(itad.ts)가 저장한 뒤. 모두 지운다.
+ *    - 어느 게임이든 태그, 개발사와 배급사, 평가, 종류가 바뀜: 게임 정보 받기(itad.ts)가 저장한 뒤. 모두 지운다.
  *      ⑥ 게임 상세가 게임 하나를 새로 받으면 바로 지우고, 게임 정보 대기열(infoQueue.ts)은 한 차례가 끝날 때 한 번 지운다.
  *      태그 희소도는 모든 게임의 태그로 계산하므로 다른 사람의 점수와 취향도 달라질 수 있어서 모두 지운다.
  *      바뀐 게 없으면 지우지 않는다
@@ -22,6 +22,7 @@
  *    그래서 기억한 지 10분이 지나면 다시 구한다. 바로 반영하려면 서버를 다시 켠다.
  */
 import { checkRecommendSqlFile, isDbError, onRecommendSqlChange, runMatchQuery } from './recommendSql';
+import { reportError } from './serverLog';
 
 // 한 번에 동시에 구하는 게임 수다. DB 연결 묶음은 연결이 10개라서, 다른 요청이 쓸 연결을 남겨 두려고 넷으로 둔다.
 // 실제 DB에서 보유 게임 148개를 하나씩 구하면 약 2초, 넷씩 구하면 약 0.6초였다
@@ -180,15 +181,16 @@ async function fill(userId: number, appIds: number[]): Promise<Map<number, numbe
 
 // 게임 하나의 매칭 점수다. 취향을 모르면 runMatchQuery가 null을 준다.
 // 추천 SQL이 이 게임에서 DB 오류를 내면 그 게임만 점수 없이(null) 주고, 오류 번호는 onDbError로 알려 위의 한 줄에 모은다.
-// 예를 들어 평점이 50% 미만인 게임은 보정 평점을 구하다 오류 1690(값이 범위를 넘음)이 난다.
+// 서버 창에는 원인과 해결을 안내 블록으로도 찍는다. 같은 오류가 1분 안에 또 나면 블록은 다시 찍지 않는다(serverLog.ts).
 // ⑥ 게임 상세와 같은 규칙이다. 게임 하나 때문에 목록 전체가 500이 되지 않게 하려는 것이다.
-// SQL 파일에 변수나 칸이 없는 것처럼 설정이 잘못된 오류는 번호가 없어서 그대로 올라가 500이 된다(recommendSql.ts의 isDbError)
+// 어떤 오류가 DB 오류인지는 recommendSql.ts의 isDbError 설명에 있다
 async function pointOf(userId: number, appId: number, onDbError: (errno: number) => void): Promise<number | null> {
   try {
     const r = await runMatchQuery(userId, appId);
     return r === null ? null : (r.match_point as number);
   } catch (e) {
     if (!isDbError(e)) throw e;
+    reportError(e, `내 게임 매칭 점수: 사용자 ${userId} · 게임 ${appId}`, '이 게임만 점수 없이 답함');
     onDbError(e.errno);
     return null;
   }
