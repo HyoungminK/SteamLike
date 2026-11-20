@@ -23,7 +23,9 @@ export const DB_OBJECTS: DbObject[] = [
       { name: 'steam_app_id', type: 'INT UNSIGNED', desc: '게임 번호 → game.steam_app_id' },
       { name: 'playtime_minutes', type: 'INT UNSIGNED', desc: '총 플레이시간(분). 시간 = /60' },
       { name: 'playtime_2weeks_minutes', type: 'INT UNSIGNED', desc: '최근 2주 플레이시간(분). 0이면 요즘 안 함' },
-      { name: 'last_played_at', type: 'DATETIME', desc: '마지막으로 플레이한 시각 (NULL 가능)' },
+      // last_played_at 은 뷰에 있지만 LLM에게 보여 주지 않는다.
+      // Steam API(rtime_last_played)가 API 키 주인 계정에만 값을 줘서, 다른 사용자는 거의 다 NULL 이다.
+      // 이 열로 정렬·조건을 걸면 틀린 답이 나오므로 검사기(validate.ts)에서도 거부한다.
     ],
   },
   {

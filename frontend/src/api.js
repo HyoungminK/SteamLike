@@ -69,7 +69,7 @@ export async function getWishlist(userId) {
 // ⑤ GET /deals
 export async function getDeals(params = {}) {
   const query = new URLSearchParams();
-  
+
   if (params.sort) query.append('sort', params.sort);
   if (params.limit) query.append('limit', params.limit);
   if (params.offset !== undefined) query.append('offset', params.offset);
@@ -84,17 +84,30 @@ export async function getDeals(params = {}) {
 
   const queryString = query.toString();
   const url = queryString ? `${API_BASE}/deals?${queryString}` : `${API_BASE}/deals`;
-  
+
   const res = await fetch(url);
   return handleResponse(res);
 }
 
 // ⑥ GET /games/{appId}
 export async function getGameDetail(appId, userId = null) {
-  const url = userId 
-    ? `${API_BASE}/games/${appId}?userId=${userId}` 
+  const url = userId
+    ? `${API_BASE}/games/${appId}?userId=${userId}`
     : `${API_BASE}/games/${appId}`;
   const res = await fetch(url);
+  return handleResponse(res);
+}
+
+// ⑧ GET /games?q=... (전체 게임 검색: DB 우선, 없으면 ITAD / source=itad 시 ITAD 검색)
+export async function searchGames(q, { source, page = 1, limit = 15, userId = null } = {}) {
+  const query = new URLSearchParams();
+  query.append('q', String(q).trim());
+  if (source) query.append('source', source);
+  if (page) query.append('page', page);
+  if (limit) query.append('limit', limit);
+  if (userId != null) query.append('userId', userId);
+
+  const res = await fetch(`${API_BASE}/games?${query.toString()}`);
   return handleResponse(res);
 }
 

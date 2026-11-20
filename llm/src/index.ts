@@ -1,6 +1,6 @@
 // 백엔드가 가져다 쓰는 입구.
 //   import { askQuestion, createGenerator, configFromEnv, createNl2SqlPool, dbConfigFromEnv } from '../../llm/src/index.ts';
-export { askQuestion } from './nl2sql.ts';
+export { askQuestion, extractGameIds, GAME_ID_COLUMN } from './nl2sql.ts';
 export type { AskOptions, AskResult, Attempt, Status } from './nl2sql.ts';
 export { validateSql, stripFences } from './validate.ts';
 export type { ValidateResult, ValidateOptions } from './validate.ts';
