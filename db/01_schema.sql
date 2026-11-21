@@ -28,15 +28,21 @@ CREATE TABLE game (
   steam_app_id        INT UNSIGNED      NOT NULL,
   itad_game_id        CHAR(36)          NULL,
   title               VARCHAR(255)      NOT NULL,
+  title_kr            VARCHAR(255)      NULL,
+  description		  TEXT			    NULL,
   type                VARCHAR(20)       NULL,
+  mature              TINYINT(1)        NULL DEFAULT NULL COMMENT '0=일반, 1=성인, NULL=미확인',
   release_date        DATE              NULL,
+  supports_kr         TINYINT(1)        NULL DEFAULT NULL COMMENT '0=한글미지원,1=한글지원,NULL=모름',
   banner_url          VARCHAR(500)      NULL,
   steam_review_score  TINYINT UNSIGNED  NULL,
   steam_review_count  INT UNSIGNED      NULL,
   itad_checked_at     DATETIME          NULL,
   PRIMARY KEY (steam_app_id),
   UNIQUE (itad_game_id),
-  CHECK (steam_review_score <= 100)
+  CHECK (steam_review_score <= 100),
+  CHECK (mature IN (0, 1)),
+  CHECK (supports_kr IN (0, 1))
 );
 
 CREATE TABLE owned_game (
@@ -68,11 +74,11 @@ CREATE TABLE discounted_game (
   country_code     CHAR(2)           NOT NULL,
   itad_game_id     CHAR(36)          NOT NULL,
   title            VARCHAR(255)      NOT NULL,
+  title_kr         VARCHAR(255)      NULL,
   type             VARCHAR(20)       NULL,
-
-  mature           TINYINT(1)        NULL DEFAULT NULL
-                   COMMENT '0=일반, 1=성인(Steam ID 3,4), NULL=미확인',
-
+  description	   TEXT			     NULL,
+  mature           TINYINT(1)        NULL DEFAULT NULL COMMENT '0=일반, 1=성인, NULL=미확인',
+  supports_kr      TINYINT(1)        NULL DEFAULT NULL COMMENT '0=한글미지원,1=한글지원,NULL=모름',
   regular_price    DECIMAL(12,2)     NOT NULL,
   sale_price       DECIMAL(12,2)     NOT NULL,
   discount_rate    TINYINT UNSIGNED  NOT NULL,
@@ -90,6 +96,7 @@ CREATE TABLE discounted_game (
   CHECK (discount_rate <= 100),
   CHECK (store_low_price >= 0),
   CHECK (mature IN (0, 1)),
+  CHECK (supports_kr IN (0, 1)),
 
   INDEX (country_code, discount_rate),
   INDEX (country_code, sale_price),
