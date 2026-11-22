@@ -40,10 +40,11 @@ SET @uid = 1, @cc = 'KR', @min_score = 80, @min_reviews = 500,
     @only_discount = 0, @min_cut = NULL, @max_cut = NULL,
     @min_price = NULL, @max_price = NULL;
 
-WITH
+
 -- ① 내 게임마다 무게: 장기 플레이 + 최근 2주 플레이를 더 강하게 반영
 --    로그를 써서 플레이시간이 아주 큰 게임 하나가 취향 전체를 독점하지 않게 하고,
 --    최근 2주 플레이는 현재 관심사로 보고 2배 가중한다.
+WITH
 mine AS (
   SELECT steam_app_id,
          LN(1 + GREATEST(playtime_minutes, 0) / 60.0)
@@ -144,8 +145,8 @@ scored AS (
          ROUND(LEAST(COALESCE(cp.pt, 0), GREATEST(0, 100 - COALESCE(tp.pt, 0)))) AS company_pt,
          COALESCE(tp.hits, 0) AS tag_hits,
          -- 보정 평점: 리뷰가 적을수록 50% 쪽으로 당김 (SteamDB 방식)
-         c.steam_review_score
-           - (c.steam_review_score - 50) * POW(2, -LOG10(c.steam_review_count + 1)) AS adj_rating,
+         c.steam_review_score - (CAST(c.steam_review_score AS SIGNED) - 50) * 
+          POW(2, -LOG10(c.steam_review_count + 1)) AS adj_rating,
          -- 순위가 같은 게임끼리 섞는 값: 같은 날에는 같고, 날이 바뀌면 달라짐
          CRC32(CONCAT(@uid, '-', c.steam_app_id, '-', CURDATE())) AS rot
   FROM cand c

@@ -117,7 +117,8 @@ scored AS (
          COALESCE(tp.hits, 0) AS tag_hits,
          -- 보정 평점: 리뷰가 적을수록 50% 쪽으로 당김 (SteamDB 방식)
          c.steam_review_score
-           - (c.steam_review_score - 50) * POW(2, -LOG10(c.steam_review_count + 1)) AS adj_rating,
+			- (CAST(c.steam_review_score AS SIGNED) - 50)
+			* POW(2, -LOG10(c.steam_review_count + 1)) AS adj_rating,
          -- 순위가 같은 게임끼리 섞는 값: 같은 날에는 같고, 날이 바뀌면 달라짐
          CRC32(CONCAT(@uid, '-', c.steam_app_id, '-', CURDATE())) AS rot
   FROM cand c

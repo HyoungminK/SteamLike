@@ -16,7 +16,7 @@
 //   5) 게임 목록 채우기: 기준(긍정 비율·리뷰 수)을 넘는 Steam 게임 전부를 실행할 때마다 CATALOG_MINUTES분씩 이어서 받음
 //      Steam  GetAppList (모든 게임 번호) → GetItems (200개씩 리뷰 수·긍정 비율 확인)
 //      ITAD   Lookup → Game Info (리뷰가 많은 게임부터 하나씩)
-//   6) 테이블 9개에 맞춰 SQL 파일 쓰기 (게임 목록은 지금까지 받은 것 전부)
+//   6) ITAD mature + Steam Store 한국어 제목·설명·한국어 지원 여부를 포함해 테이블 9개 SQL 쓰기
 // ITAD 요청 한도(5분에 1000번)를 넘지 않게 요청 사이를 0.32초 띄우고, 429가 오면 Retry-After만큼 쉬었다가 다시 한다.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -61,8 +61,8 @@ const cfg = {
   out: env('OUT', '02_real_data.sql'),
   rawDir: env('RAW_DIR', 'raw'),
   refreshInfo: env('REFRESH_INFO', '0') === '1',
-  matureRescanDays: int(env('MATURE_RESCAN_DAYS', '30'), 'MATURE_RESCAN_DAYS'),
-  matureGapMs: int(env('MATURE_GAP_MS', '1200'), 'MATURE_GAP_MS'),
+  storeRescanDays: int(env('STORE_RESCAN_DAYS', env('MATURE_RESCAN_DAYS', '30')), 'STORE_RESCAN_DAYS'),
+  storeGapMs: int(env('STORE_GAP_MS', env('MATURE_GAP_MS', '1200')), 'STORE_GAP_MS'),
   steamBase: env('STEAM_API_BASE', 'https://api.steampowered.com').replace(/\/$/, ''),
   itadBase: env('ITAD_API_BASE', 'https://api.isthereanydeal.com').replace(/\/$/, ''),
   itadGapMs: int(env('ITAD_GAP_MS', '320'), 'ITAD_GAP_MS'),
@@ -133,8 +133,9 @@ async function main() {
     log(`  ITAD 할인 ${cc}: ${deals[cc].length}개`);
   }
 
-  // 3-1) 할인 게임의 Steam AppID 매핑 → 성인 콘텐츠 분류 (캐시 재사용)
-  const matureByItad = await classifyDealMaturity(deals, infos);
+  // 3-1) 할인 게임의 ITAD ID → Steam AppID 매핑 (Steam Store 한국어 정보 조회용)
+  //      mature는 더 이상 Steam에서 판정하지 않고 ITAD의 mature 값을 그대로 쓴다.
+  const dealSteamAppIds = await mapDealSteamAppIds(deals, infos);
 
   // 4) ITAD Game Info: 모든 보유 게임(플레이 시간이 긴 순, 0분 포함) → 위시 순
   //    보유 기록 자체는 GameInfo 성공 여부와 무관하게 아래 buildRows에서 모두 저장한다.
@@ -152,8 +153,17 @@ async function main() {
   // 5) 게임 목록 채우기 (기준을 넘는 Steam 게임 전부, 시간 한도 안에서 이어서)
   const catalog = await fillCatalog(infos);
 
+  // 5-1) Steam Store 한국어 메타데이터: 한국어 제목·설명·한국어 지원 여부
+  //      보유/위시 + 카탈로그 + 할인 게임 AppID를 합쳐 한 번씩만 조회하고 캐시한다.
+  const storeAppIds = [...new Set([
+    ...allApps,
+    ...catalog.ready.map((c) => c.appid),
+    ...Object.values(dealSteamAppIds),
+  ].filter((id) => Number.isInteger(id) && id > 0))];
+  const steamStore = await getSteamStoreMetadata(storeAppIds);
+
   // 6) 테이블 행 만들기 → SQL
-  const rows = buildRows(users, appNames, wishApps, lookup, deals, infos, catalog, matureByItad);
+  const rows = buildRows(users, appNames, wishApps, lookup, deals, infos, catalog, dealSteamAppIds, steamStore);
   writeFileSync(cfg.out, toSql(rows, catalog), 'utf8');
 
   log(`\n완료: ${cfg.out} (${duration(Date.now() - started)}, Steam 요청 ${stats.steam}번 · ITAD 요청 ${stats.itad}번` +
@@ -221,27 +231,8 @@ async function getWishlist(steamId) {
   return [...new Set(items.map((i) => i.appid).filter((a) => Number.isInteger(a) && a > 0))];
 }
 
-// 성인게임 필터: Steam Store AppDetails의 content_descriptors.ids에서 3 또는 4만 1.
-// API 실패 / 코드 없음은 NULL (절대 0으로 추정하지 않음).
-async function getMatureStatus(appid) {
-  const url = `https://store.steampowered.com/api/appdetails?appids=${appid}&cc=us&l=english`;
-  // Steam Store API는 Steam Web API 키를 사용하지 않음. 실패 시 재실행 때 재시도.
-  try {
-    const r = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'SteamJoa-Prototype/1.0' },
-      signal: AbortSignal.timeout(20000) });
-    if (!r.ok) return null;
-    const json = await r.json();
-    if (json?.[String(appid)]?.success !== true) return null;
-    const ids = json[String(appid)]?.data?.content_descriptors?.ids;
-    if (!Array.isArray(ids)) return null;
-    return ids.includes(3) || ids.includes(4) ? 1 : 0;
-  } catch (e) {
-    warn(`성인 분류 조회 실패 AppID ${appid}: ${e.message}`);
-    return null;
-  }
-}
-
-// ITAD ID → Steam의 app/숫자. Steam에서 package 또는 bundle만 알려주면 미확인.
+// 할인 게임의 ITAD ID → Steam AppID 매핑.
+// mature 판정에는 쓰지 않고, Steam Store의 한국어 제목/설명/언어 정보를 가져올 때만 사용한다.
 function steamAppFromShopId(value) {
   const items = Array.isArray(value) ? value : [value];
   for (const entry of items) {
@@ -252,13 +243,11 @@ function steamAppFromShopId(value) {
   return null;
 }
 
-async function classifyDealMaturity(deals, infos) {
+async function mapDealSteamAppIds(deals, infos) {
   const allDeals = [...new Map(Object.values(deals).flat().map((d) => [d.id, d])).values()];
-  const cache = loadJson('steam_mature_cache.json', {});
   const mapped = loadJson('itad_deal_steam_ids.json', {});
-  const now = Date.now();
-  const expireMs = cfg.matureRescanDays * DAY;
   const missing = [];
+
   for (const d of allDeals) {
     const appid = infos[d.id]?.info?.appid;
     if (Number.isInteger(appid) && appid > 0) mapped[d.id] = appid;
@@ -266,7 +255,6 @@ async function classifyDealMaturity(deals, infos) {
   }
 
   // 공식 ITAD 역방향 Lookup: POST /lookup/shop/61/id/v1
-  // 응답은 ITAD ID별 Steam shop ID (app/숫자, sub/숫자 등).
   for (let i = 0; i < missing.length; i += 200) {
     const ids = missing.slice(i, i + 200);
     try {
@@ -283,36 +271,67 @@ async function classifyDealMaturity(deals, infos) {
       warn(`할인 게임 Steam ID 역조회 실패: ${e.message}`);
     }
   }
-  saveJson('itad_deal_steam_ids.json', mapped);
 
-  const uniqueApps = [...new Set(allDeals.map((d) => mapped[d.id]).filter((x) => Number.isInteger(x) && x > 0))];
-  const todo = uniqueApps.filter((id) =>
-    !cache[id] || ![0, 1].includes(cache[id].mature) ||
-    !Number.isFinite(Date.parse(cache[id].checkedAt)) || now - Date.parse(cache[id].checkedAt) >= expireMs);
-  log(`  성인 콘텐츠 검사: 할인 ${allDeals.length}개 · AppID 확인 ${uniqueApps.length}개 · 신규/재검사 ${todo.length}개`);
-  let success = 0;
-  let failure = 0;
+  saveJson('itad_deal_steam_ids.json', mapped);
+  const found = allDeals.filter((d) => Number.isInteger(mapped[d.id]) && mapped[d.id] > 0).length;
+  log(`  할인 게임 Steam AppID 매핑: ${found}/${allDeals.length}개`);
+  return mapped;
+}
+
+// Steam Store AppDetails에서 한국어 제목·짧은 설명·한국어 지원 여부를 받는다.
+// l=koreana는 Steam의 한국어 언어 코드다. 이 API는 Web API 키를 사용하지 않는다.
+async function fetchSteamStoreInfoKr(appid) {
+  const url = `https://store.steampowered.com/api/appdetails?appids=${appid}&cc=kr&l=koreana`;
+  try {
+    const r = await fetch(url, {
+      headers: { Accept: 'application/json', 'User-Agent': 'SteamJoa-Prototype/1.0' },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!r.ok) return null;
+    const json = await r.json();
+    const root = json?.[String(appid)];
+    if (root?.success !== true || !root?.data) return null;
+    const d = root.data;
+    const languages = typeof d.supported_languages === 'string' ? d.supported_languages : '';
+    const supportsKr = /(?:Korean|한국어)/i.test(languages) ? 1 : 0;
+    return {
+      titleKr: typeof d.name === 'string' && d.name.trim() ? cut(d.name.trim(), 255) : null,
+      description: typeof d.short_description === 'string' && d.short_description.trim()
+        ? cut(d.short_description.trim(), 16000) : null,
+      supportsKr,
+      checkedAt: new Date().toISOString(),
+    };
+  } catch (e) {
+    warn(`Steam Store 한국어 정보 조회 실패 AppID ${appid}: ${e.message}`);
+    return null;
+  }
+}
+
+async function getSteamStoreMetadata(appids) {
+  const cache = loadJson('steam_store_kr_cache.json', {});
+  const now = Date.now();
+  const expireMs = cfg.storeRescanDays * DAY;
+  const todo = [...new Set(appids)].filter((appid) => {
+    const c = cache[appid];
+    return !c || !Number.isFinite(Date.parse(c.checkedAt)) || now - Date.parse(c.checkedAt) >= expireMs;
+  });
+
+  log(`  Steam Store 한국어 정보: 대상 ${appids.length}개 · 신규/재검사 ${todo.length}개`);
+  let success = 0, failure = 0;
   for (let i = 0; i < todo.length; i++) {
-    // 연속적인 Steam Store 요청을 제한한다.
-    if (i) await sleep(cfg.matureGapMs);
+    if (i) await sleep(cfg.storeGapMs);
     const appid = todo[i];
-    const mature = await getMatureStatus(appid);
-    if (mature === null) failure++;
-    else { cache[appid] = { mature, checkedAt: new Date().toISOString() }; success++; }
+    const info = await fetchSteamStoreInfoKr(appid);
+    if (info) { cache[appid] = info; success++; }
+    else failure++;
     if ((i + 1) % 50 === 0) {
-      saveJson('steam_mature_cache.json', cache);
-      log(`    콘텐츠 분류 ${i + 1}/${todo.length} · 성공 ${success} · 실패 ${failure}`);
+      saveJson('steam_store_kr_cache.json', cache);
+      log(`    한국어 정보 ${i + 1}/${todo.length} · 성공 ${success} · 실패 ${failure}`);
     }
   }
-  saveJson('steam_mature_cache.json', cache);
-  const result = {};
-  for (const d of allDeals) {
-    const appid = mapped[d.id];
-    result[d.id] = [0, 1].includes(cache[appid]?.mature) ? cache[appid].mature : null;
-  }
-  const counts = [0, 1, null].map((v) => Object.values(result).filter((x) => x === v).length);
-  log(`  성인 콘텐츠 결과: 일반 ${counts[0]} · 성인 ${counts[1]} · 미확인 ${counts[2]}`);
-  return result;
+  saveJson('steam_store_kr_cache.json', cache);
+  log(`  Steam Store 한국어 정보 결과: 성공 ${success} · 실패 ${failure} · 캐시 전체 ${Object.keys(cache).length}`);
+  return cache;
 }
 
 // Steam 상점의 모든 게임 번호 (키 필요, 한 번에 최대 50,000개, appid 순서)
@@ -485,7 +504,7 @@ function slimInfo(i) {
   const a = i.assets || {};
   const k = ['banner400', 'banner300', 'banner600', 'banner145', 'boxart'].find((key) => a[key]);
   return {
-    id: i.id, title: i.title, type: i.type, appid: i.appid, releaseDate: i.releaseDate,
+    id: i.id, title: i.title, type: i.type, appid: i.appid, releaseDate: i.releaseDate, mature: typeof i.mature === 'boolean' ? i.mature : null,
     assets: k ? { [k]: a[k] } : {}, tags: i.tags, developers: i.developers, publishers: i.publishers,
     reviews: (i.reviews || []).filter((r) => r.source === 'Steam').map((r) => ({ source: 'Steam', score: r.score, count: r.count })),
   };
@@ -677,15 +696,16 @@ function retryAfter(v) {
 }
 
 // ---------------------------------------------------------------- 테이블 행 만들기
-function buildRows(users, appNames, wishApps, lookup, deals, infos, catalog, matureByItad) {
+function buildRows(users, appNames, wishApps, lookup, deals, infos, catalog, dealSteamAppIds, steamStore) {
   const now = iso(started);
   const games = new Map(); // steam_app_id → game 행
   const itadOwner = new Map(); // itad_game_id → steam_app_id (UNIQUE라서 한 게임에만)
 
   const addGame = (appid, itadId, fallbackTitle) => {
     if (games.has(appid)) return games.get(appid);
-    const g = { appid, itadId: null, title: fallbackTitle, type: null, releaseDate: null, banner: null,
-                score: null, count: null, checkedAt: null, steam: null, tags: [], devs: [], pubs: [] };
+    const g = { appid, itadId: null, title: fallbackTitle, titleKr: null, description: null, mature: null, supportsKr: null,
+                type: null, releaseDate: null, banner: null, score: null, count: null, checkedAt: null, steam: null,
+                tags: [], devs: [], pubs: [] };
     games.set(appid, g);
     if (itadId) linkItad(g, itadId);
     return g;
@@ -756,6 +776,13 @@ function buildRows(users, appNames, wishApps, lookup, deals, infos, catalog, mat
     g.score = Number.isFinite(steam?.score) ? Math.round(steam.score) : (g.steam ? g.steam[0] : null);
     g.count = Number.isFinite(steam?.count) ? Math.round(steam.count) : (g.steam ? g.steam[1] : null);
     g.checkedAt = isoOrNull(cached.fetchedAt) || iso(started);
+    g.mature = typeof info.mature === 'boolean' ? (info.mature ? 1 : 0) : null;
+    const store = steamStore[g.appid];
+    if (store) {
+      g.titleKr = store.titleKr ?? null;
+      g.description = store.description ?? null;
+      g.supportsKr = [0, 1].includes(store.supportsKr) ? store.supportsKr : null;
+    }
     for (const t of info.tags || []) {
       if (typeof t !== 'string' || !t.trim() || [...t].length > 50) continue;
       const k = tagKey(t);
@@ -772,6 +799,12 @@ function buildRows(users, appNames, wishApps, lookup, deals, infos, catalog, mat
     }
   }
   for (const g of games.values()) {
+    const store = steamStore[g.appid];
+    if (store) {
+      g.titleKr ??= store.titleKr ?? null;
+      g.description ??= store.description ?? null;
+      g.supportsKr ??= [0, 1].includes(store.supportsKr) ? store.supportsKr : null;
+    }
     if (!g.title) g.title = `Steam App ${g.appid}`;
     g.title = cut(g.title, 255);
   }
@@ -787,7 +820,14 @@ function buildRows(users, appNames, wishApps, lookup, deals, infos, catalog, mat
         && d.deal.cut >= 0 && d.deal.cut <= 100 && typeof d.deal.url === 'string' && d.deal.url.length <= 500;
       if (!ok) { skipped++; continue; }
       dealRows.push({
-        cc, itadId: d.id, title: cut(d.title, 255), type: d.type ?? null, mature: matureByItad[d.id] ?? null,
+        cc, itadId: d.id, title: cut(d.title, 255),
+        titleKr: steamStore[dealSteamAppIds[d.id]]?.titleKr ?? null,
+        description: steamStore[dealSteamAppIds[d.id]]?.description ?? null,
+        type: d.type ?? null,
+        mature: typeof d.mature === 'boolean' ? (d.mature ? 1 : 0)
+          : (typeof infos[d.id]?.info?.mature === 'boolean' ? (infos[d.id].info.mature ? 1 : 0) : null),
+        supportsKr: [0, 1].includes(steamStore[dealSteamAppIds[d.id]]?.supportsKr)
+          ? steamStore[dealSteamAppIds[d.id]].supportsKr : null,
         regular: reg.amount, sale: p.amount, cut: d.deal.cut,
         storeLow: Number.isFinite(d.deal.storeLow?.amount) ? d.deal.storeLow.amount : null,
         currency: p.currency, expiresAt: isoOrNull(d.deal.expiry),
@@ -856,21 +896,21 @@ START TRANSACTION;
   insert(out, 'company', ['company_id', 'company_name'],
     [...r.companies.entries()].sort((a, b) => a[0] - b[0]).map(([id, name]) => [id, name]));
   insert(out, 'tag', ['tag_id', 'tag_name'], r.tags.map((t) => [t.id, t.name]));
-  insert(out, 'game', ['steam_app_id', 'itad_game_id', 'title', 'type', 'release_date', 'banner_url',
-                       'steam_review_score', 'steam_review_count', 'itad_checked_at'],
-    r.games.map((g) => [g.appid, g.itadId, g.title, g.type, g.releaseDate, g.banner,
-                        g.score === null ? null : Math.min(Math.max(g.score, 0), 100), g.count, g.checkedAt]));
+  insert(out, 'game', ['steam_app_id', 'itad_game_id', 'title', 'title_kr', 'description', 'type', 'mature', 'release_date',
+                       'supports_kr', 'banner_url', 'steam_review_score', 'steam_review_count', 'itad_checked_at'],
+    r.games.map((g) => [g.appid, g.itadId, g.title, g.titleKr, g.description, g.type, g.mature, g.releaseDate,
+                        g.supportsKr, g.banner, g.score === null ? null : Math.min(Math.max(g.score, 0), 100), g.count, g.checkedAt]));
   insert(out, 'game_company', ['steam_app_id', 'company_id', 'role'],
     r.games.flatMap((g) => [...g.devs.map((c) => [g.appid, c, 'DEVELOPER']), ...g.pubs.map((c) => [g.appid, c, 'PUBLISHER'])]));
   insert(out, 'game_tag', ['steam_app_id', 'tag_id'], r.games.flatMap((g) => g.tags.map((t) => [g.appid, t])));
   insert(out, 'owned_game', ['user_id', 'steam_app_id', 'playtime_minutes', 'playtime_2weeks_minutes', 'last_played_at'],
     r.owned.map((o) => [o.userId, o.appid, o.play, o.play2, o.last]));
   insert(out, 'wishlist', ['user_id', 'steam_app_id'], r.wish.map((w) => [w.userId, w.appid]));
-  insert(out, 'discounted_game', ['country_code', 'itad_game_id', 'title', 'type', 'mature', 'regular_price', 'sale_price',
-                                  'discount_rate', 'store_low_price', 'currency', 'expires_at', 'image_url',
-                                  'deal_url', 'fetched_at'],
-    r.deals.map((d) => [d.cc, d.itadId, d.title, d.type, d.mature, d.regular, d.sale, d.cut, d.storeLow, d.currency,
-                        d.expiresAt, d.image, d.url, d.fetchedAt]));
+  insert(out, 'discounted_game', ['country_code', 'itad_game_id', 'title', 'title_kr', 'type', 'description', 'mature', 'supports_kr',
+                                  'regular_price', 'sale_price', 'discount_rate', 'store_low_price', 'currency', 'expires_at',
+                                  'image_url', 'deal_url', 'fetched_at'],
+    r.deals.map((d) => [d.cc, d.itadId, d.title, d.titleKr, d.type, d.description, d.mature, d.supportsKr, d.regular,
+                        d.sale, d.cut, d.storeLow, d.currency, d.expiresAt, d.image, d.url, d.fetchedAt]));
   out.push('COMMIT;\n');
   return out.join('\n');
 }

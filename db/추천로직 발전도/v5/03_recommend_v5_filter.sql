@@ -204,7 +204,9 @@ components AS (
  LEAST(1,GREATEST(0,COALESCE(ins.sim,0))) AS i,
  LEAST(1,GREATEST(0,COALESCE(cs.sim,0))) AS company_c,
  COALESCE(gs.matched_tag_count,0) AS matched_tag_count,
- c.steam_review_score - (c.steam_review_score-50)*POW(2,-LOG10(c.steam_review_count+1)) AS adj_rating
+ c.steam_review_score
+  - (CAST(c.steam_review_score AS SIGNED) - 50)
+    * POW(2, -LOG10(c.steam_review_count + 1)) AS adj_rating
  FROM cand c LEFT JOIN global_sim gs ON gs.steam_app_id=c.steam_app_id
  LEFT JOIN best_cluster bc ON bc.steam_app_id=c.steam_app_id
  LEFT JOIN individual_sim ins ON ins.candidate_id=c.steam_app_id

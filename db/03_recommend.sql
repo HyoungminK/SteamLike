@@ -1,11 +1,11 @@
--- 03_recommend_v7_simple_filter.sql | V7 simple content-based scoring, shared discount filtering
+-- 03_recommend_v8.sql | V8 전체 태그 기반 추천
 
--- V7 핵심:
+-- V8 핵심:
 --   1) 최근 2주 플레이는 장기 플레이보다 2배 가중
 --   2) 흔한 태그는 IDF 희소도로 감점
---   3) 태그 점수만으로 최대 100점 가능
+--   3) 전체 태그 코사인 유사도로 태그 점수 계산 (최대 100점)
 --   4) 회사는 플레이 기반 선호도에 따라 최대 +20 보너스, 최종 match_point는 100점 상한
---   5) 할인 보너스(최대 +10)와 MATCH/RATING/DISCOUNT/PRICE/ENDING 정렬은 원본 그대로
+--   5) 할인 가산 후 추천 점수는 최대 100점. 정렬은 MATCH/RATING/DISCOUNT/PRICE/ENDING 지원
 -- 공통 입력 (두 버전 동일):
 -- @uid: 사용자번호, @cc: 국가, @min_score/@min_reviews: Steam 검증 최소값
 -- @min_match: 최소 매치포인트, @priority: MATCH/RATING/DISCOUNT/PRICE/ENDING
@@ -29,9 +29,9 @@
 -- taste_tags = 내 취향 태그 수(0~5). 0이면 취향을 아직 알 수 없음 (게임 정보가 아직 안 채워졌거나 플레이 기록이 없음)
 -- rec_total = 최소 매칭을 넘은 후보 수, rec_page = 실제로 준 쪽
 -- 후보 = game 테이블에서 검증 기준을 넘고 아직 안 가진 게임 (할인 여부와 상관없음)
--- V7 매칭 포인트 = 태그 취향 점수(최대 100) + 회사 선호 보너스(최대 +20), 단 최종 match_point는 최대 100
+-- V8 매칭 포인트 = 태그 취향 점수(최대 100) + 회사 선호 보너스(최대 +20), 단 최종 match_point는 최대 100
 -- 할인 가산점 = 지금 할인 중이면 할인율 10%마다 1점 (최대 10점), 아니면 0점
--- 추천 점수 = 매칭 포인트 + 할인 가산점. 최소 매칭(@min_match)은 가산점 전 매칭 포인트로 거른다
+-- 추천 점수 = 매칭 포인트 + 할인 가산점 (최대 100). 최소 매칭(@min_match)은 가산점 전 매칭 포인트로 거른다
 -- 우선순위 순으로 줄 세워 그 쪽의 20개를 준다. 후보가 20개보다 많으면 우선순위에 따라 나오는 게임도 달라진다.
 -- 할인율·가격·마감 순에서는 할인 중이 아닌 게임이, 마감 순에서는 종료일을 모르거나 이미 끝난 할인도 맨 뒤로 간다.
 -- 실행: 아래 SET 줄의 값만 바꿔서 파일 전체를 실행 (게임 하나만 보려면 @app에 그 게임 번호)
@@ -40,10 +40,11 @@ SET @uid = 1, @cc = 'KR', @min_score = 80, @min_reviews = 500,
     @only_discount = 0, @min_cut = NULL, @max_cut = NULL,
     @min_price = NULL, @max_price = NULL;
 
-WITH
+
 -- ① 내 게임마다 무게: 장기 플레이 + 최근 2주 플레이를 더 강하게 반영
 --    로그를 써서 플레이시간이 아주 큰 게임 하나가 취향 전체를 독점하지 않게 하고,
 --    최근 2주 플레이는 현재 관심사로 보고 2배 가중한다.
+WITH
 mine AS (
   SELECT steam_app_id,
          LN(1 + GREATEST(playtime_minutes, 0) / 60.0)
@@ -59,14 +60,22 @@ rarity AS (
   FROM game_tag
   GROUP BY tag_id
 ),
--- ③ 내 취향 태그 Top 5: 태그 점수 = (그 태그가 붙은 내 게임 무게의 합) × 희소도
-tag_rank AS (
-  SELECT gt.tag_id, SUM(m.w) * MAX(r.r) AS s,
-         ROW_NUMBER() OVER (ORDER BY SUM(m.w) * MAX(r.r) DESC, gt.tag_id) AS rk
+-- ③ 전체 취향 태그 벡터와 표시용 상위 5개
+user_tags AS (
+  SELECT gt.tag_id, SUM(m.w) * MAX(r.r) AS s
   FROM mine m
   JOIN game_tag gt ON gt.steam_app_id = m.steam_app_id
-  JOIN rarity r    ON r.tag_id = gt.tag_id
+  JOIN rarity r ON r.tag_id = gt.tag_id
+  WHERE r.r > 0
   GROUP BY gt.tag_id
+),
+user_tag_norm AS (
+  SELECT SQRT(SUM(s * s)) AS norm
+  FROM user_tags
+),
+tag_rank AS (
+  SELECT tag_id, s, ROW_NUMBER() OVER (ORDER BY s DESC, tag_id) AS rk
+  FROM user_tags
 ),
 taste AS (SELECT tag_id, s, rk FROM tag_rank WHERE rk <= 5),
 -- ④ 회사 선호도: 내가 그 회사 게임을 얼마나 플레이했는지를 0~1로 정규화
@@ -112,14 +121,25 @@ cand AS (
          )))
      OR g.steam_app_id = @app
 ),
--- ⑥ 취향 태그 점수 (최대 100): 후보가 가진 내 취향 태그 점수의 합 / Top 5 점수의 합
---    회사가 하나도 겹치지 않아도 태그만으로 100점에 도달할 수 있다.
-tag_pt AS (
-  SELECT c.steam_app_id, 100 * SUM(t.s) / NULLIF((SELECT SUM(s) FROM taste), 0) AS pt, COUNT(*) AS hits
-  FROM cand c
+-- ⑥ 전체 태그 코사인 유사도 × 100
+--    후보 벡터는 태그 희소도를 사용한다. 겹치지 않는 후보 태그도 벡터 길이에 포함한다.
+candidate_tag_stats AS (
+  SELECT c.steam_app_id,
+         SUM(r.r * COALESCE(u.s, 0)) AS dot_product,
+         SQRT(SUM(r.r * r.r)) AS norm,
+         COUNT(u.tag_id) AS hits
+  FROM (SELECT DISTINCT steam_app_id FROM cand) c
   JOIN game_tag gt ON gt.steam_app_id = c.steam_app_id
-  JOIN taste t     ON t.tag_id = gt.tag_id
+  JOIN rarity r ON r.tag_id = gt.tag_id AND r.r > 0
+  LEFT JOIN user_tags u ON u.tag_id = gt.tag_id
   GROUP BY c.steam_app_id
+),
+tag_pt AS (
+  SELECT c.steam_app_id,
+         LEAST(100, 100 * c.dot_product / NULLIF(c.norm * u.norm, 0)) AS pt,
+         c.hits
+  FROM candidate_tag_stats c
+  CROSS JOIN user_tag_norm u
 ),
 -- ⑦ 회사 선호 보너스 (계산상 최대 20): 회사 선호도 × 역할 가중치
 --    개발사는 1.0, 배급사는 0.5. 여러 회사가 있으면 가장 강한 한 회사의 값만 사용한다.
@@ -135,17 +155,18 @@ company_pt AS (
 -- ⑧ 후보마다 매칭 포인트, 보정 평점, 섞기 값
 --    match_point = MIN(100, 태그점수 + 회사보너스)
 --    company_pt는 실제로 최종점수에 들어간 회사 기여분만 표시한다.
---    rec_point는 기존과 동일하게 match_point + 할인 보너스(최대 +10)다.
+--    rec_point는 match_point에 할인 보너스(최대 +10)를 더한 뒤 100점으로 제한한다.
 scored AS (
   SELECT c.*,
          ROUND(LEAST(100, COALESCE(tp.pt, 0) + COALESCE(cp.pt, 0))) AS match_point,
-         ROUND(LEAST(100, COALESCE(tp.pt, 0) + COALESCE(cp.pt, 0))) + c.discount_bonus AS rec_point,
+         LEAST(100, ROUND(LEAST(100, COALESCE(tp.pt, 0) + COALESCE(cp.pt, 0)))
+                    + c.discount_bonus) AS rec_point,
          ROUND(COALESCE(tp.pt, 0)) AS tag_pt,
          ROUND(LEAST(COALESCE(cp.pt, 0), GREATEST(0, 100 - COALESCE(tp.pt, 0)))) AS company_pt,
          COALESCE(tp.hits, 0) AS tag_hits,
          -- 보정 평점: 리뷰가 적을수록 50% 쪽으로 당김 (SteamDB 방식)
-         c.steam_review_score
-           - (c.steam_review_score - 50) * POW(2, -LOG10(c.steam_review_count + 1)) AS adj_rating,
+         c.steam_review_score - (CAST(c.steam_review_score AS SIGNED) - 50) * 
+          POW(2, -LOG10(c.steam_review_count + 1)) AS adj_rating,
          -- 순위가 같은 게임끼리 섞는 값: 같은 날에는 같고, 날이 바뀌면 달라짐
          CRC32(CONCAT(@uid, '-', c.steam_app_id, '-', CURDATE())) AS rot
   FROM cand c
