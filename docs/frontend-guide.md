@@ -2,13 +2,13 @@
 
 > 이 문서는 프론트용 요약이고, 자세한 규칙은 [docs/api.md](api.md)에 있다. 둘이 다르게 읽히면 api.md와 백엔드 코드가 맞다.
 
-2026-11-18 · 커밋 5f6292e 기준
+2026-11-18 · 커밋 5f6292e 기준 · 2026-11-23 한국어 상점 정보(0절) 더함
 
 ## 이 문서를 읽는 법
 
 - 화면마다 같은 순서로 쓴다. **부를 API → 보낼 것 → 화면에 쓸 칸 → 예시 응답 → 화면 팁 → 오류**.
 - 절 제목의 ①~⑨는 docs/api.md의 절 번호다. 더 자세한 규칙은 api.md의 같은 번호 절을 본다.
-- **예시 응답**은 임시 더미 DB(`db/01`, `02`, `04`)로 백엔드를 실제로 켜고 불러 받은 응답에서 항목만 1~2개로 줄인 것이다. 남긴 항목의 칸은 하나도 빼지 않았다. 게임 이름, 숫자, 시각은 더미 데이터다.
+- **예시 응답**은 임시 더미 DB(`db/01`, `02`, `04`)로 백엔드를 실제로 켜고 불러 받은 응답에서 항목만 1~2개로 줄인 것이다. 남긴 항목의 칸은 하나도 빼지 않았다. 게임 이름, 숫자, 시각은 더미 데이터다. 다만 2026-11-23에 더한 한국어 상점 정보(`titleKr`, `supportsKr`, `mature`, 상세의 `description`, 0절)는 예시에 넣지 않았다. 더미 DB에서는 모두 `null`이다.
 - Steam, ITAD, AI가 있어야 나오는 응답 넷(새로고침 성공, 비공개 프로필 입장, "더 찾기", 질문하기 성공)은 가짜 Steam(`db/mock-api.mjs`), 시험용 가짜 ITAD, 정해 둔 SQL을 내는 시험용 AI로 받았다. 칸 이름과 모양은 진짜와 같고, 게임 이름과 SQL 문장은 지어낸 것이다.
 - **AI에게 줄 때**: 이 파일, `frontend/src/api.js`, `frontend/src/App.jsx`를 함께 준다. 칸 이름은 이 문서의 표와 예시에 있는 것만 쓰게 한다. 표에 없는 칸이 필요하면 api.md에서 찾고, 거기에도 없으면 지어내지 말고 백엔드에 묻는다.
 
@@ -35,6 +35,21 @@
 | --- | --- | --- |
 | `review` | `score` 긍정 리뷰 %, `count` 리뷰 수. ③ 추천에만 `adjusted`(보정 평점, 소수 한 자리)가 더 있다 | 평가를 모르면 `review` 전체가 `null` |
 | `deal` | `regularPrice` 정가, `salePrice` 할인가, `discountRate` 할인율(1 이상), `isLowest` 역대 최저가면 true, `expiresAt` 끝나는 시각, `dealUrl` 할인 페이지 주소 | 할인 중이 아니면 `deal` 전체가 `null`. `expiresAt`만 따로 `null`일 수 있다(끝나는 날을 모름) |
+
+**한국어 상점 정보** (자세한 규칙은 api.md "한국어 상점 정보")
+
+| 칸 | 어디에 | 뜻 |
+| --- | --- | --- |
+| `titleKr` | 게임이 나오는 모든 항목(③④⑤⑥⑦⑧⑨), `title` 바로 뒤 | 한국 Steam 상점 이름. 모르면 `null` |
+| `supportsKr` | 같음 | 한글 지원. `true`, `false`, `null`(모름) |
+| `mature` | 같음 | 성인 게임. `true`, `false`, `null`(모름) |
+| `description` | ⑥ 게임 상세에만 | 짧은 소개(글자). 모르면 `null` |
+
+- **`null`은 "모름"이다. `false`가 아니다.** `if (!item.supportsKr)`처럼 쓰면 모름까지 "한글 미지원"이 된다. 표시는 `item.supportsKr === true`, `item.supportsKr === false`로 나누고, 대신할 값은 `||`가 아니라 `??`로 준다.
+- 이름은 `item.titleKr ?? item.title`로 보여 준다.
+- `description`은 HTML이 아니라 글자로 넣는다(`{description}`). `dangerouslySetInnerHTML`은 쓰지 않는다. 서버가 `&amp;` 같은 표기를 이미 글자로 바꿔 주므로 `<`, `&`가 그대로 올 수 있다.
+- 필터 두 개: 4절 할인 목록(⑤)과 5절 게임 검색(⑧)에 `koreanOnly=true`(한글 지원 게임만, 모름은 빠짐), `hideMature=true`(성인 게임을 뺌, 모름은 남음). 켤 때만 붙인다. 게임 검색의 ITAD 결과(`source: "itad"`)에는 `koreanOnly`가 걸리지 않는다.
+- 한글 이름 검색: 할인 목록의 `q`와 게임 검색의 `q`는 `title`과 `titleKr` 둘 다에서 찾는다. 예: `q=토탈워`, `q=레인보우식스`.
 
 예시: 없는 사용자 번호로 `GET /users/999/wishlist`를 불렀을 때(404)
 
@@ -333,13 +348,14 @@ export async function refreshUser(userId) {
 | --- | --- | --- |
 | `sort` | `discount` 할인율 높은 순, `price` 할인가 낮은 순, `ending` 마감 임박 순, `rating` 평점 높은 순. 소문자 그대로 | `discount` |
 | `limit`, `offset` | 한 번에 받을 개수(1~100), 앞에서 건너뛸 개수. 20개씩이면 2쪽은 `offset=20` | `20`, `0` |
-| `q` | 제목 검색(1~100자). 할인 중인 게임 안에서만 찾는다 | 없음 |
+| `q` | 제목 검색(1~100자). 할인 중인 게임 안에서만 찾는다. `title`과 `titleKr` 둘 다에서 찾는다 | 없음 |
 | `tag` | 이 태그가 붙은 게임만. 대소문자는 가리지 않는다 | 없음 |
 | `maxPrice` | 할인가가 이 값(원) 이하 | 없음 |
 | `minDiscount` | 할인율이 이 값(%) 이상, 0~100 | 없음 |
 | `excludeOwnedBy` | 이 사용자가 가진 게임은 뺀다 | 없음 |
 | `userId` | **보내야 `owned`, `wishlisted`가 true나 false로 채워진다.** 안 보내면 둘 다 null | 없음 |
 | `all` | `true`면 검증 기준(긍정 80% 이상, 리뷰 500개 이상)을 건너뛰고, 우리 게임 목록(`game` 표)에 없는 할인 상품(DLC, 묶음 상품 등)까지 모두 준다 | `false` |
+| `koreanOnly`, `hideMature` | `true`일 때만 켜진다. 0절 "한국어 상점 정보" | `false` |
 
 **화면에 쓸 칸**
 
@@ -350,6 +366,7 @@ export async function refreshUser(userId) {
 | `items[].appId` | Steam 앱 번호. 누르면 ⑥ 상세 | `all=true`에서 우리 게임 목록에 없는 상품. 상세를 열 수 없으니 `deal.dealUrl`로 보낸다 |
 | `items[].itadId` | ITAD 게임 ID. `appId`가 null일 수 있으니 React `key`로는 이 값을 쓴다 | 안 됨 |
 | `items[].title` | 이름 | 안 됨 |
+| `items[].titleKr`, `supportsKr`, `mature` | 0절 "한국어 상점 정보" | 모름 |
 | `items[].type` | 상품 종류(`game`, `dlc`, `package` 등) | 모름 |
 | `items[].bannerUrl` | 배너 그림 주소 | 그림이 없음 |
 | `items[].review` | 공통 `review` | 평가를 모름(`all=true`일 때) |
@@ -358,7 +375,7 @@ export async function refreshUser(userId) {
 | `items[].owned` | 그 사용자가 가진 게임이면 true | `userId`를 안 보냄 |
 | `items[].wishlisted` | 그 사용자의 위시리스트에 있으면 true | `userId`를 안 보냄 |
 
-**성인 게임**: 할인 갱신이 ITAD에서 성인 게임(ITAD의 `mature`) 할인까지 받으므로, 이 목록에 성인 게임도 들어 있다. 지금은 응답에 성인 여부 칸도, 거르는 필터도 없다(10절).
+**성인 게임**: 할인 갱신이 ITAD에서 성인 게임(ITAD의 `mature`) 할인까지 받으므로, 이 목록에 성인 게임도 들어 있다. 항목의 `mature`가 `true`면 성인 게임이고, `hideMature=true`를 보내면 뺀다(0절).
 
 예시: `GET /deals?limit=2&userId=1` (2개 중 첫 번째)
 
@@ -439,6 +456,9 @@ export async function refreshUser(userId) {
 | `userId` | 보내면 항목마다 `owned`, `wishlisted`가 채워진다 | 없음 |
 | `source` | "더 찾기"일 때만 `itad`(소문자). DB를 건너뛰고 바로 ITAD에서 찾는다 | 없음 |
 | `limit`, `offset` | 4절과 같은 규칙 | `20`, `0` |
+| `koreanOnly`, `hideMature` | `true`일 때만 켜진다. ITAD 결과에는 `hideMature`만 걸린다. 0절 "한국어 상점 정보" | `false` |
+
+`q`는 DB에서 `title`과 `titleKr` 둘 다에서 찾는다. 항목에는 `title` 바로 뒤에 `titleKr`, `supportsKr`, `mature`가 붙는다. ITAD 결과에서는 `titleKr`와 `supportsKr`가 늘 `null`이다.
 
 **화면에 쓸 칸**: 모양은 `{total, source, items}`이고, `source`에 따라 항목의 칸이 다르다.
 
@@ -522,6 +542,8 @@ export async function refreshUser(userId) {
 | 칸 | 뜻 | null이 될 때 |
 | --- | --- | --- |
 | `title`, `storeUrl` | 이름, Steam 상점 주소 | 안 됨 |
+| `titleKr`, `supportsKr`, `mature` | 0절 "한국어 상점 정보" | 모름 |
+| `description` | 짧은 소개. 글자로 넣는다(0절) | 모름 |
 | `bannerUrl` | 배너 그림 주소 | 그림이 없음 |
 | `type` | 상품 종류. 보통 `game` | 모름 |
 | `releaseDate` | 출시일(날짜 글자) | 모름 |
@@ -801,7 +823,7 @@ export async function refreshUser(userId) {
 
 ## 10. 곧 추가될 것
 
-- **한국어 지원 여부**(`korean`)와 **성인 게임 여부**(`mature`): 게임 항목의 칸과 할인 목록의 필터로 들어올 예정이다. 칸 이름이 정해지면 이 절을 채운다. 지금 응답에는 이 칸이 없다.
+- 지금은 없다. 전에 여기 적었던 한국어 지원 여부와 성인 게임 여부는 `supportsKr`, `mature`라는 이름으로 들어왔다(0절 "한국어 상점 정보").
 
 ## 지금 화면에서 고치면 좋은 것
 

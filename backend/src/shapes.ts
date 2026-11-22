@@ -175,7 +175,8 @@ export function toDeal(r: RowDataPacket) {
  * - title_kr: 한국 Steam 상점에 나오는 이름이다
  * - supports_kr: 한글을 지원하면 1, 안 하면 0이다
  * - mature: 성인 게임이면 1, 아니면 0이다
- * 셋 다 모르면 칸이 비어 있다(NULL). 지금은 DB를 만들 때 채운 값만 있고, 서버는 이 칸을 읽기만 한다.
+ * 셋 다 모르면 칸이 비어 있다(NULL). DB를 만들 때 채운 값에 더해, 서버가 게임 정보 받기(itad.ts)와
+ * 할인 갱신의 빈 줄 채우기(dealRefresh.ts)로 채운다. title_kr와 supports_kr는 Steam 한국 상점에서, mature는 ITAD에서 받는다.
  * ⑤ 할인 게임 목록은 game 표에 빈칸이 있으면 할인 표의 값으로 메워야 해서 이 목록을 쓰지 않고 따로 적는다
  */
 export const KR_COLUMNS = 'g.title_kr, g.supports_kr, g.mature';
@@ -200,6 +201,27 @@ export function toKrFields(r: RowDataPacket | undefined) {
     supportsKr: toFlag(r?.supports_kr),
     mature: toFlag(r?.mature),
   };
+}
+
+// decodeHtml이 되돌리는 이름 붙은 표기다. &#39;는 아래의 &#숫자; 규칙으로 되돌린다
+const HTML_NAMES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+
+/**
+ * 글 속의 HTML 표기를 글자로 되돌린다. ⑥ 게임 상세의 description에 쓴다. DB 값은 바꾸지 않고 응답에서만 되돌린다.
+ * DB를 만들 때 넣은 소개는 "&amp;"처럼 HTML 표기로 바뀌어 있고, 서버가 새로 넣는 소개는 글자 그대로다.
+ * 화면에서 둘이 똑같이 보이게 하려는 것이다.
+ * 되돌리는 것: &amp; &lt; &gt; &quot; &apos; 와, &#39; 같은 &#숫자; 와 &#x16진수; 꼴의 글자 번호다.
+ * 한 번만 훑어서 되돌리므로 "&amp;lt;"는 "&lt;"가 되고 "<"까지 가지 않는다.
+ * 글자로 바꿀 수 없는 번호(0, 너무 큰 수, 홀로 쓸 수 없는 번호 D800~DFFF)는 그대로 둔다.
+ * 정규식은 & 뒤에 위 이름이나 #숫자, #x16진수가 오고 ;로 끝나는 곳을 찾는다
+ */
+export function decodeHtml(s: string): string {
+  return s.replace(/&(?:(amp|lt|gt|quot|apos)|#(\d+)|#[xX]([0-9a-fA-F]+));/g, (whole, name, dec, hex) => {
+    if (name !== undefined) return HTML_NAMES[name];
+    const code = dec !== undefined ? Number(dec) : parseInt(hex, 16);
+    const ok = Number.isInteger(code) && code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff);
+    return ok ? String.fromCodePoint(code) : whole;
+  });
 }
 
 /**

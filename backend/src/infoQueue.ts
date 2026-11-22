@@ -8,6 +8,8 @@
  *    위시리스트를 저장하면 바로 깨운다.
  * 2. 정보를 아직 받지 않은 게임, 받은 지 7일이 지난 보유 게임, 7일이 지난 위시리스트 게임 순서로 고른다.
  * 3. 고른 게임을 하나씩 itad.ts의 게임 정보 받기로 ITAD에서 받아 저장한다.
+ *    같은 때 Steam 한국 상점에서 한국어 이름, 짧은 소개, 한글 지원 여부도 받아 저장한다.
+ *    Steam 상점 정보를 못 받아도 실패로 세지 않고, 차례 끝 요약에 "Steam 정보 못 받음"으로 따로 센다.
  * 4. 연달아 세 번 실패하면 ITAD에 문제가 있다고 보고 1분 뒤에 다시 한다.
  * 5. 한 차례에서 매칭 점수에 쓰이는 정보(태그, 개발사와 배급사, 평가, 종류)가 바뀐 게임이 하나라도 있었으면,
  *    차례가 끝날 때 ⑨ 내 게임이 기억해 둔 점수와 취향을 한 번만 모두 지운다.
@@ -33,7 +35,7 @@ let running = false;
 let wokenWhileRunning = false;
 
 // 다음에 받을 게임 하나를 고른다. 없으면 null이다. 순서는 세 단계다.
-// 1. 아직 정보를 받지 않은 게임이다. itad_checked_at이 비어 있는 게임이다
+// 1. 아직 정보를 받지 않은 게임이다. itad_checked_at(ITAD와 Steam 상점 정보를 받은 시각)이 비어 있는 게임이다
 //    누가 가진 게임을 먼저 받고, 그 안에서는 플레이 시간이 긴 순이다.
 //    여러 사람이 가진 게임은 그중 가장 긴 시간으로 본다. 아무도 안 가진 게임은 그 뒤에 받는다
 // 2. 받은 지 7일이 지났고 누가 가진 게임. 플레이 시간이 긴 순이다
@@ -69,6 +71,7 @@ async function runOnce(): Promise<void> {
   const count: Record<InfoResult, number> = { saved: 0, missing: 0, failed: 0 };
   let fails = 0; // 연달아 실패한 횟수다
   let scoresChanged = 0; // 이번 차례에서 매칭 점수에 쓰이는 정보가 바뀐 게임 수다
+  let steamMissed = 0; // 이번 차례에서 Steam 상점 정보를 못 받은 게임 수다. 상점에 없거나 Steam이 실패했다
   // 차례가 어떻게 끝나든(다 받음, 연달아 실패해서 멈춤, DB 오류) 바뀐 게임이 있었으면 finally에서 기억을 한 번 지운다
   try {
     for (;;) {
@@ -87,6 +90,7 @@ async function runOnce(): Promise<void> {
         const done = await fetchGameInfoForQueue(appId);
         result = done.result;
         if (done.scoresChanged) scoresChanged++;
+        if (done.steamMissed) steamMissed++;
       } catch (e) {
         reportError(e, `게임 정보 대기열: 게임 ${appId}`, '이 게임은 실패로 세고 다음 게임으로 넘어감');
         result = 'failed';
@@ -102,7 +106,8 @@ async function runOnce(): Promise<void> {
     if (scoresChanged > 0) forgetAllMatchPoints();
   }
   if (tried.length > 0) {
-    console.log(`게임 정보 대기열: ${tried.length}개 (받음 ${count.saved} · ITAD에 없음 ${count.missing} · 실패 ${count.failed})`
+    console.log(`게임 정보 대기열: ${tried.length}개 (받음 ${count.saved} · ITAD에 없음 ${count.missing} · 실패 ${count.failed}`
+      + ` · Steam 정보 못 받음 ${steamMissed})`
       + (scoresChanged > 0 ? ` · 점수에 쓰이는 정보가 바뀐 게임 ${scoresChanged}개라서 내 게임 점수와 취향 기억을 지움` : ''));
   }
 }

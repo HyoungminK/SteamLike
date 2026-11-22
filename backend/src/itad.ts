@@ -4,7 +4,8 @@
  *
  * 하는 일
  * 1. Lookup: Steam 앱 번호로 그 게임의 ITAD 게임 ID를 찾는다.
- * 2. 게임 정보 받기: 이름, 종류, 출시일, 배너, 평가, 태그, 개발사와 배급사를 받아 DB에 저장한다.
+ * 2. 게임 정보 받기: 이름, 종류, 출시일, 배너, 평가, 성인 게임 여부, 태그, 개발사와 배급사를 받아 DB에 저장한다.
+ *    같은 때 Steam 한국 상점에서 한국어 이름, 짧은 소개, 한글 지원 여부도 받아 함께 저장한다(steam.ts).
  * 3. 할인 목록을 한 쪽씩 받는다. 할인 갱신(dealRefresh.ts)이 쓴다.
  * 4. 게임 검색(search.ts)을 위해 제목으로 게임을 찾고, ITAD 게임 ID로 Steam 앱 번호를 찾는다.
  * 5. 모든 ITAD 요청 사이에 0.32초 간격을 둔다.
@@ -19,6 +20,7 @@ import { db } from './db';
 import { forgetAllMatchPoints } from './matchPoints';
 import { reportService } from './serverLog';
 import { COUNTRY, MAX_UINT } from './shapes';
+import { getKoreanStoreInfo, type KrStoreInfo } from './steam';
 import { spacer } from './throttle';
 
 // ITAD 주소와 키는 환경 변수에서만 읽는다. ITAD_API_BASE를 비우면 진짜 ITAD에 묻고, 시험할 때만 가짜 서버 주소로 바꾼다.
@@ -240,6 +242,8 @@ type GameInfo = {
   releaseDate: string | null;
   banner: string | null;
   review: { score: number; count: number } | null; // ITAD가 Steam 리뷰를 줄 때만 있다
+  // 성인 게임이면 true다. ITAD가 true나 false로 주지 않으면 null이고, 그때는 DB에 있던 값을 그대로 둔다
+  mature: boolean | null;
   tags: string[];
   companies: { id: number; name: string; role: 'DEVELOPER' | 'PUBLISHER' }[];
 };
@@ -305,10 +309,22 @@ function readInfo(info: any): GameInfo {
     releaseDate: isDate(info.releaseDate) ? info.releaseDate : null,
     banner: pickAsset(info.assets),
     review: score !== null && count !== null && count >= 0 && count <= MAX_UINT ? { score, count } : null,
+    mature: typeof info.mature === 'boolean' ? info.mature : null,
     tags,
     companies,
   };
 }
+
+/**
+ * Steam 한국 상점 정보 세 칸(한국어 이름, 짧은 소개, 한글 지원)을 고치는 SET 글이다. 값 세 개는 krStoreParams로 만든다.
+ * COALESCE(?, 칸)은 받은 값이 null(모름)이면 칸에 있던 값을 그대로 둔다는 뜻이다.
+ * 그래서 상점에 소개가 없는 게임도 DB를 만들 때 넣은 소개가 지워지지 않는다.
+ * game 표와 discounted_game 표의 칸 이름이 같아서, 게임 정보 받기와 할인 갱신의 빈 줄 채우기(dealRefresh.ts)가 함께 쓴다
+ */
+export const KR_STORE_SET =
+  'title_kr = COALESCE(?, title_kr), description = COALESCE(?, description), supports_kr = COALESCE(?, supports_kr)';
+/** KR_STORE_SET의 ? 세 자리에 차례로 넣을 값이다. */
+export const krStoreParams = (s: Extract<KrStoreInfo, { kind: 'found' }>) => [s.titleKr, s.description, s.supportsKr];
 
 // 태그 이름으로 tag 표의 태그 ID를 찾고, 없으면 새로 넣는다.
 // 대소문자와 악센트는 DB의 비교 규칙대로 가리지 않는다. "Indie"와 "indie"는 같은 태그다.
@@ -335,13 +351,15 @@ function sameItems<T>(a: T[], b: T[]): boolean {
 // saveInfo의 결과다.
 // - notLinked: ITAD 게임 ID를 붙이지 못해 모두 되돌렸다
 // - changed: 저장했고, 매칭 점수에 쓰이는 값(태그, 개발사와 배급사, 평가, 종류)이 하나라도 바뀌었다
-// - unchanged: 저장했지만 그 값들은 그대로다. 이름, 출시일, 배너만 바뀌었거나 아무것도 안 바뀌었다
+// - unchanged: 저장했지만 그 값들은 그대로다. 이름, 출시일, 배너, 성인 게임 여부, 한국 상점 정보만 바뀌었거나
+//   아무것도 안 바뀌었다
 type SaveResult = 'notLinked' | 'changed' | 'unchanged';
 
 // 받은 게임 정보를 DB에 저장한다. 아래 일을 한 트랜잭션 안에서 한다.
 // 1. game 표에 없던 게임이면 먼저 넣는다
 // 2. ITAD 게임 ID를 붙이거나 바꾼다
-// 3. 이름, 종류, 출시일, 배너, 평가를 고친다
+// 3. 이름, 종류, 출시일, 배너, 평가, 성인 게임 여부를 고친다.
+//    steam이 found면 Steam 한국 상점 정보 세 칸도 같은 UPDATE에서 고친다. 아니면 그 세 칸은 그대로 둔다
 // 4. 태그와 회사를 모두 지우고 새로 넣는다
 // 중간에 실패하면 모두 되돌린다. 태그는 지워졌는데 새 태그는 없는 상태 같은 것이 남지 않는다.
 // 고치기 전 값을 읽어 두었다가, 매칭 점수에 쓰이는 값이 바뀌었는지 결과로 알려 준다.
@@ -354,7 +372,7 @@ type SaveResult = 'notLinked' | 'changed' | 'unchanged';
 // ID를 붙이지 못하면 모두 되돌리고 notLinked를 돌려준다. 확인한 뒤 그사이 다른 게임이 그 ID를 가져갔거나,
 // 이 게임의 ID가 바뀐 경우다
 async function saveInfo(
-  appId: number, itadId: string, exists: boolean, linkFrom: string | null | undefined, f: GameInfo,
+  appId: number, itadId: string, exists: boolean, linkFrom: string | null | undefined, f: GameInfo, steam: KrStoreInfo,
 ): Promise<SaveResult> {
   const conn = await db.getConnection(); // 트랜잭션은 연결 하나 안에서만 묶이므로 연결 하나를 빌린다
   try {
@@ -396,14 +414,25 @@ async function saveInfo(
     );
 
     // 평가는 ITAD가 Steam 리뷰를 줄 때만 덮어쓴다. 안 주면 Steam에서 받아 둔 평가를 지우지 않는다.
+    // 성인 게임 여부도 ITAD가 true나 false로 줄 때만 덮어쓴다. 1이나 0으로 바꿔 넣는다.
+    // Steam 한국 상점 정보는 받았을 때만 고치고(KR_STORE_SET), 상점에 없거나 실패했으면 세 칸을 그대로 둔다.
     // COALESCE(?, title)은 새 이름이 비어 있으면 있던 이름을 그대로 둔다는 뜻이다.
-    // itad_checked_at은 게임 정보를 받은 시각이다. 7일 뒤에 다시 받을지 정할 때 쓴다
+    // itad_checked_at은 ITAD와 Steam 상점 정보를 받은 시각이다. 7일 뒤에 다시 받을지 정할 때 쓴다.
+    // Steam 상점 정보를 못 받았어도 ITAD 정보를 받았으면 적는다. 한 번만 적는다
     const review = f.review ? ', steam_review_score = ?, steam_review_count = ?' : '';
+    const mature = f.mature !== null ? ', mature = ?' : '';
+    const store = steam.kind === 'found' ? `, ${KR_STORE_SET}` : '';
     await conn.query(
-      `UPDATE game SET title = COALESCE(?, title), type = ?, release_date = ?, banner_url = ?${review},
+      `UPDATE game SET title = COALESCE(?, title), type = ?, release_date = ?, banner_url = ?${review}${mature}${store},
               itad_checked_at = NOW()
         WHERE steam_app_id = ?`,
-      [f.title, f.type, f.releaseDate, f.banner, ...(f.review ? [f.review.score, f.review.count] : []), appId],
+      [
+        f.title, f.type, f.releaseDate, f.banner,
+        ...(f.review ? [f.review.score, f.review.count] : []),
+        ...(f.mature !== null ? [f.mature ? 1 : 0] : []),
+        ...(steam.kind === 'found' ? krStoreParams(steam) : []),
+        appId,
+      ],
     );
 
     // 태그: 이 게임의 태그를 모두 지우고 새로 넣는다. 같은 태그 ID가 두 번 들어가지 않게 Set에 모은다.
@@ -434,7 +463,8 @@ async function saveInfo(
     await conn.commit(); // 여기까지 모두 성공했으면 한꺼번에 확정한다
 
     // 매칭 점수에 쓰이는 값이 바뀌었는지 본다. 태그, 개발사와 배급사, 평가, 종류다.
-    // 이름, 출시일, 배너는 점수에 쓰이지 않으므로 바뀌어도 changed로 보지 않는다.
+    // 이름, 출시일, 배너, 성인 게임 여부, 한국 상점 정보(한국어 이름, 소개, 한글 지원)는
+    // 점수에 쓰이지 않으므로 바뀌어도 changed로 보지 않는다.
     // 태그는 태그 ID로, 회사는 "회사 ID:역할" 글자로 비교한다. 평가는 ITAD가 Steam 리뷰를 줘서 덮어쓴 때만 비교한다
     const changed =
       old.type !== f.type
@@ -455,24 +485,31 @@ async function saveInfo(
 /**
  * 게임 정보 받기의 결과 세 가지다.
  * - saved: 정보를 받아 game 표와 태그, 회사를 고쳤다. game 표에 없던 게임이면 새로 넣었다.
- * - missing: ITAD에 없는 게임이다. game 표에 있으면 확인한 시각만 지금으로 바꿔서 7일 뒤에 다시 본다.
+ *   Steam 한국 상점 정보도 받았으면 같은 때 고쳤다.
+ * - missing: ITAD에 없는 게임이다. game 표에 있으면 확인한 시각(itad_checked_at)을 지금으로 바꾸고,
+ *   Steam 한국 상점 정보를 받았으면 그것도 같은 때 고친다. 7일 뒤에 다시 본다.
  *   Lookup이 null을 줬거나, 게임 정보가 404였거나, 찾은 ITAD 게임 ID를 다른 게임이 이미 쓰는 경우다.
  *   다른 게임과 겹친 경우에는 warnTaken이 서버 창에 겹침 기록을 남긴다.
  * - failed: 실패다. 답이 없거나 429, 서버 오류, 키가 틀린 401이나 403 같은 답이었다. 아무것도 바꾸지 않고 다음에 다시 한다.
+ *   Steam에는 묻지 않는다.
+ * Steam 상점 정보를 못 받은 것(상점에 없음, Steam 실패)은 failed가 아니다. ITAD 정보는 그대로 저장하고 세 칸만 그대로 둔다.
  */
 export type InfoResult = 'saved' | 'missing' | 'failed';
 
 /**
- * 게임 정보를 받은 지 7일이 지나면 다시 받는다.
+ * ITAD와 Steam 상점 정보를 받은 지 7일이 지나면 다시 받는다. 받은 시각은 game.itad_checked_at 하나로 본다.
  * 게임 상세(games.ts)와 게임 정보 대기열(infoQueue.ts)이 이 값 하나를 함께 쓴다.
  */
 export const INFO_DAYS = 7;
 
 /**
- * 게임 정보 받기의 결과(result)와, 매칭 점수에 쓰이는 값(태그, 개발사와 배급사, 평가, 종류)이 바뀌었는지(scoresChanged)다.
- * scoresChanged는 result가 saved일 때만 true일 수 있다.
+ * 게임 정보 받기의 결과(result)와 두 가지 표시다.
+ * - scoresChanged: 매칭 점수에 쓰이는 값(태그, 개발사와 배급사, 평가, 종류)이 바뀌었으면 true다.
+ *   result가 saved일 때만 true일 수 있다. 성인 게임 여부와 한국 상점 정보는 점수에 쓰이지 않아서 넣지 않는다
+ * - steamMissed: Steam 한국 상점 정보를 물었는데 받지 못했으면(상점에 없음, Steam 실패) true다.
+ *   묻지 않은 때(ITAD 실패, game 표에 없는 게임이 ITAD에도 없음)는 false다. 대기열이 서버 창 요약에 센다
  */
-export type InfoDone = { result: InfoResult; scoresChanged: boolean };
+export type InfoDone = { result: InfoResult; scoresChanged: boolean; steamMissed: boolean };
 
 // 지금 받고 있는 게임들이다. 같은 게임을 동시에 부르면 ITAD에는 한 번만 묻는다.
 // 예를 들어 게임 정보 대기열이 받고 있는 게임을 누가 상세 화면으로 열면, 새로 묻지 않고 그 결과를 함께 기다린다.
@@ -491,7 +528,7 @@ function fetchShared(appId: number): Promise<InfoDone> {
 }
 
 /**
- * 게임 하나의 정보를 ITAD에서 받아 DB에 저장하고, 결과(saved, missing, failed)를 돌려준다. ⑥ 게임 상세가 쓴다.
+ * 게임 하나의 정보를 ITAD와 Steam 한국 상점에서 받아 DB에 저장하고, 결과(saved, missing, failed)를 돌려준다. ⑥ 게임 상세가 쓴다.
  * 같은 게임을 이미 받고 있으면 그 일이 끝나기를 함께 기다린다.
  * ITAD 게임 ID가 없는 게임은 Lookup으로 먼저 찾는다.
  * 정보를 받은 지 7일이 지나 다시 받을 때는 Lookup으로 ITAD 게임 ID를 다시 확인한다.
@@ -542,27 +579,57 @@ async function recheckItadId(appId: number, current: string): Promise<string> {
   return found.value;
 }
 
+// Steam 한국 상점에서 게임 하나의 정보를 받는다. 못 받으면 서버 창에 경고 한 줄만 남긴다.
+// 오류를 던지지 않는다. Steam 때문에 태그와 회사 같은 ITAD 정보를 저장하지 못하는 일이 없게 하려는 것이다
+async function askSteamStore(appId: number): Promise<KrStoreInfo> {
+  let got: KrStoreInfo;
+  try {
+    got = (await getKoreanStoreInfo([appId])).get(appId) ?? { kind: 'failed', why: '답에 그 게임이 없음' };
+  } catch (e) {
+    got = { kind: 'failed', why: e instanceof Error ? e.message : '알 수 없는 오류' };
+  }
+  if (got.kind === 'notInStore') {
+    console.warn(`Steam 상점 정보 못 받음: 게임 ${appId}는 한국 Steam 상점에 없음. 한국어 이름·소개·한글 지원은 있던 값 그대로`);
+  } else if (got.kind === 'failed') {
+    console.warn(`Steam 상점 정보 못 받음 (${got.why}): 게임 ${appId}의 한국어 이름·소개·한글 지원은 있던 값 그대로`);
+  }
+  return got;
+}
+
 // 게임 정보 받기의 실제 순서다. fetchShared가 같은 게임을 한 번만 부르도록 감싸서 쓴다.
-// missing은 확인한 시각만 적고 failed는 아무것도 바꾸지 않는다. 그래서 둘 다 scoresChanged가 늘 false다
+// missing은 확인한 시각과 Steam 상점 정보만 적고 failed는 아무것도 바꾸지 않는다. 그래서 둘 다 scoresChanged가 늘 false다
 async function fetchGameInfoOnce(appId: number): Promise<InfoDone> {
-  if (!hasItadKey()) return { result: 'failed', scoresChanged: false };
+  if (!hasItadKey()) return { result: 'failed', scoresChanged: false, steamMissed: false };
   const [rows] = await db.query<RowDataPacket[]>(
     'SELECT itad_game_id, itad_checked_at FROM game WHERE steam_app_id = ?',
     [appId],
   );
   const exists = rows.length > 0; // 우리 game 표에 이미 있는 게임인지다
 
-  // ITAD에 없는 게임일 때: game 표에 있으면 확인한 시각만 지금으로 적어서, 7일 동안은 다시 묻지 않는다
+  // Steam 한국 상점 정보는 ITAD 결과가 saved나 missing으로 정해진 뒤에, 게임 하나에 한 번만 묻는다.
+  // 저장 직전에 ITAD 게임 ID를 붙이지 못해 saved가 missing으로 바뀌어도 다시 묻지 않고 받아 둔 것을 쓴다.
+  // ??=는 왼쪽이 비어 있을 때만 오른쪽 값을 넣는다. 처음 부를 때만 Steam에 묻는다는 뜻이다
+  let steamAsked: Promise<KrStoreInfo> | null = null;
+  const steamStore = () => (steamAsked ??= askSteamStore(appId));
+
+  // ITAD에 없는 게임일 때: game 표에 있으면 확인한 시각을 지금으로 적어서, 7일 동안은 다시 묻지 않는다.
+  // Steam 상점 정보는 받았으면 같은 UPDATE에서 고친다
   const missing = async (): Promise<InfoDone> => {
-    if (exists) await db.query('UPDATE game SET itad_checked_at = NOW() WHERE steam_app_id = ?', [appId]);
-    return { result: 'missing', scoresChanged: false };
+    if (!exists) return { result: 'missing', scoresChanged: false, steamMissed: false };
+    const steam = await steamStore();
+    const store = steam.kind === 'found' ? `, ${KR_STORE_SET}` : '';
+    await db.query(`UPDATE game SET itad_checked_at = NOW()${store} WHERE steam_app_id = ?`, [
+      ...(steam.kind === 'found' ? krStoreParams(steam) : []),
+      appId,
+    ]);
+    return { result: 'missing', scoresChanged: false, steamMissed: steam.kind !== 'found' };
   };
   // 실패했을 때: 서버 창에 까닭을 남기고 아무것도 바꾸지 않는다. 다음에 다시 한다.
   // 까닭이 키가 틀림, 너무 자주 물음, 대답 없음이면 그 앞에 해결 안내 블록(serverLog.ts)도 찍는다
   const fail = (why: string): InfoDone => {
     reportService('ITAD', why, `게임 정보 받기: 게임 ${appId}`);
     console.warn(`ITAD 게임 정보 받기 실패 (${why}): 게임 ${appId}는 다음에 다시`);
-    return { result: 'failed', scoresChanged: false };
+    return { result: 'failed', scoresChanged: false, steamMissed: false };
   };
 
   // 1단계: 어떤 ITAD 게임 ID로 정보를 받을지 정한다.
@@ -593,7 +660,7 @@ async function fetchGameInfoOnce(appId: number): Promise<InfoDone> {
   }
 
   // 2단계: 게임 정보를 받는다.
-  // 새로 바꾸려던 ID에 게임 정보가 없으면(404) ID를 바꾸지 않고 확인한 시각만 남긴다
+  // 새로 바꾸려던 ID에 게임 정보가 없으면(404) ID를 바꾸지 않고 확인한 시각과 Steam 상점 정보만 남긴다(missing)
   const got = await getGameInfo(itadId);
   if (got.kind === 'failed') return fail(`게임 정보 ${got.why}`);
   if (got.kind === 'missing') {
@@ -603,15 +670,19 @@ async function fetchGameInfoOnce(appId: number): Promise<InfoDone> {
     return missing();
   }
 
-  // 3단계: 한 트랜잭션 안에서 저장한다.
+  // 3단계: Steam 한국 상점 정보를 받는다. 트랜잭션을 열기 전에 받아서, Steam을 기다리는 동안 DB 줄을 잠가 두지 않는다
+  const steam = await steamStore();
+
+  // 4단계: 한 트랜잭션 안에서 저장한다.
   // ID를 붙이거나 바꾸는 일도 여기서 함께 하므로, 실패하면 game 표가 그대로 남는다
-  const saved = await saveInfo(appId, itadId, exists, linkFrom, readInfo(got.value));
+  const saved = await saveInfo(appId, itadId, exists, linkFrom, readInfo(got.value), steam);
   if (saved !== 'notLinked') {
     if (typeof linkFrom === 'string') console.log(`ITAD 번호 바꿈: 게임 ${appId} ${linkFrom} → ${itadId}`);
-    return { result: 'saved', scoresChanged: saved === 'changed' };
+    return { result: 'saved', scoresChanged: saved === 'changed', steamMissed: steam.kind !== 'found' };
   }
   // ID를 붙이지 못했다. 위에서 확인한 뒤 저장하기 전에 다른 게임이 그 ID를 가져갔거나, 이 게임의 ID가 그사이 바뀌었다.
-  // 어느 쪽인지 찾아 기록을 남기고, ITAD에 없는 게임처럼 확인한 시각만 적는다
+  // 어느 쪽인지 찾아 기록을 남기고, ITAD에 없는 게임처럼 확인한 시각과 Steam 상점 정보만 적는다(missing).
+  // Steam 상점 정보는 3단계에서 받아 둔 것을 다시 쓴다
   const [owner] = await db.query<RowDataPacket[]>('SELECT steam_app_id FROM game WHERE itad_game_id = ?', [itadId]);
   if (owner.length > 0) {
     warnTaken(appId, linkFrom ?? null, itadId, owner[0].steam_app_id);

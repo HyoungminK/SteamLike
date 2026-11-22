@@ -9,6 +9,8 @@
  *    사진 주소는 steam_user.profile_url(프로필 사진 주소 칸)에 저장된다.
  * 4. 처음 보는 위시리스트 게임의 이름과 평가를 Steam 상점에서 받는다.
  * 5. 이름 찾기, 닉네임, 보유 게임, 위시리스트 요청이 실패하면 502 STEAM_ERROR로 알린다.
+ * 6. 한국 Steam 상점에서 게임의 한국어 이름, 짧은 소개, 한글 지원 여부를 받는다.
+ *    게임 정보 받기(itad.ts)와 할인 갱신의 빈 줄 채우기(dealRefresh.ts)가 쓴다.
  */
 import 'dotenv/config';
 import { ApiError } from './errors';
@@ -292,6 +294,116 @@ async function fetchStoreBatch(ids: number[], found: Map<number, StoreItem>): Pr
     const ok = score !== null && count !== null && score >= 0 && score <= 100 && count >= 0 && count <= MAX_UINT;
     found.set(appid, { name, score: ok ? score : null, count: ok ? count : null });
   }
+}
+
+// ---- 한국 Steam 상점에서 한국어 이름, 짧은 소개, 한글 지원 받기 (IStoreBrowseService/GetItems, 키가 필요 없다)
+// 위 getStoreItems(위시리스트용 영어 이름과 평가)와 주소는 같지만, 묻는 말(한국어)과 받는 칸이 달라서 따로 둔다.
+// 상점 appdetails는 같은 정보를 주지만 한 번에 게임 하나만 물을 수 있어서, 할인 수천 개를 채우기에 너무 느리다
+
+/**
+ * 한국 상점에서 받은 게임 하나의 결과다. 셋 중 하나다.
+ * - found: 받았다. 세 값 중 null인 것은 "모름"이라, 저장하는 쪽은 그 칸의 있던 값을 그대로 둔다.
+ *   - titleKr: 한국 상점의 이름이다. 앞뒤 공백만 떼고 255자(DB 칸 길이)까지 자른다
+ *   - description: 짧은 소개다. 공백(줄바꿈 포함)을 한 칸으로 줄이고 앞뒤 공백을 뗀다.
+ *     &amp; 같은 HTML 표기로 바꾸지 않고 글자 그대로 둔다. 상점에 소개가 없으면 null이다
+ *   - supportsKr: 한글 지원이다. 언어 목록의 한국어 항목이 supported: true면 1, 아니면(항목이 없어도) 0이다.
+ *     언어 목록이 아예 오지 않으면 알 수 없어서 null이다
+ * - notInStore: 한국 상점에 없는 게임이다. 답의 success가 1이 아니다. 실제로는 42나 15가 온다
+ * - failed: 그 게임이 든 묶음을 묻다가 실패했거나, 답에 그 게임이 빠져 있었다. why에 까닭이 있다
+ */
+export type KrStoreInfo =
+  | { kind: 'found'; titleKr: string | null; description: string | null; supportsKr: 0 | 1 | null }
+  | { kind: 'notInStore' }
+  | { kind: 'failed'; why: string };
+
+// 한국어 이름과 한국어 소개를 한국 상점 기준으로 받는다
+const KR_CONTEXT = { language: 'koreana', country_code: 'KR', steam_realm: 1 };
+// Steam의 언어 번호에서 한국어는 4다. 2026-11-23에 Dota 2(한국어 음성)와 ELDEN RING(한국어 자막)의 실제 답으로 확인했다
+const KOREAN = 4;
+// 소개는 이만큼(글자 수)까지 자른다. DB 칸(TEXT)은 65,535바이트이고 한 글자가 많으면 4바이트라서 16,383자까지 들어간다.
+// 실제 소개는 300자 안팎이라 잘릴 일은 거의 없다
+const DESC_MAX = 16000;
+// [...s]처럼 글자 단위로 나눠 자르므로 한글이나 이모지가 중간에 깨지지 않는다.
+// itad.ts의 truncate와 같은 일이지만, itad.ts가 이 파일을 가져다 쓰므로 거꾸로 가져오지 않고 여기 따로 둔다
+const cut = (s: string, n: number) => [...s].slice(0, n).join('');
+
+/**
+ * 여러 게임의 한국 상점 정보를 200개씩 묶어 받는다. 결과는 Steam 앱 번호마다 found, notInStore, failed 중 하나다.
+ * 물은 게임은 모두 결과에 들어간다. 같은 번호를 두 번 넣어도 한 번만 묻는다.
+ * 요청은 이 파일의 다른 Steam 요청과 같은 0.4초 간격 줄에 선다. 실패해도 오류를 던지지 않고 failed로 담는다.
+ * 서버 창에는 아무것도 찍지 않는다. 결과를 어떻게 알릴지는 부르는 쪽이 정한다
+ */
+export async function getKoreanStoreInfo(appids: number[]): Promise<Map<number, KrStoreInfo>> {
+  const result = new Map<number, KrStoreInfo>();
+  const unique = [...new Set(appids)];
+  for (let i = 0; i < unique.length; i += STORE_BATCH) {
+    await fetchKrBatch(unique.slice(i, i + STORE_BATCH), result);
+  }
+  return result;
+}
+
+// 한 묶음을 묻고 결과를 result에 담는다. 400이나 414면 getStoreItems처럼 반으로 나눠 다시 묻는다
+async function fetchKrBatch(ids: number[], result: Map<number, KrStoreInfo>): Promise<void> {
+  await waitTurn();
+  const input = {
+    ids: ids.map((appid) => ({ appid })),
+    context: KR_CONTEXT,
+    data_request: { include_basic_info: true, include_supported_languages: true },
+  };
+  const url = `${steamBase()}/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`;
+  // 묶음 전체가 실패했다. 묶음의 게임을 모두 failed로 담는다
+  const fail = (why: string) => {
+    for (const id of ids) result.set(id, { kind: 'failed', why });
+  };
+
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  } catch {
+    return fail('응답 없음');
+  }
+  // 주소가 너무 길어 거절되면 반으로 나눠 다시 묻는다. 까닭은 getStoreItems의 같은 자리에 있다
+  if ((res.status === 400 || res.status === 414) && ids.length > 1) {
+    const half = Math.ceil(ids.length / 2);
+    await fetchKrBatch(ids.slice(0, half), result);
+    await fetchKrBatch(ids.slice(half), result);
+    return;
+  }
+  if (res.status !== 200) return fail(`응답 ${res.status}`);
+  let body: any;
+  try {
+    body = await res.json();
+  } catch {
+    return fail('알 수 없는 응답');
+  }
+  const items = body?.response?.store_items;
+  if (!Array.isArray(items)) return fail('store_items 없음');
+
+  const asked = new Set(ids);
+  for (const it of items) {
+    // 게임의 Steam 앱 번호다. appid 칸이 없는 답도 있어서 그때는 id 칸을 쓴다. 묻지 않은 게임이 섞여 오면 버린다
+    const appid = Number.isInteger(it?.appid) && it.appid > 0 ? it.appid : it?.id;
+    if (!asked.has(appid)) continue;
+    result.set(appid, it.success === 1 ? readKrItem(it) : { kind: 'notInStore' });
+  }
+  // 물었는데 답에 없는 게임은 상점에 없다고 단정하지 않고 실패로 둔다. 다음에 다시 묻는다
+  for (const id of ids) if (!result.has(id)) result.set(id, { kind: 'failed', why: '답에 그 게임이 없음' });
+}
+
+// 상점에 있는 게임 하나의 답에서 세 값을 고른다. 규칙은 위 KrStoreInfo 설명에 있다.
+// 정규식 /\s+/g는 빈칸, 줄바꿈, 탭 같은 공백이 하나 이상 이어진 곳을 모두 찾는다
+function readKrItem(it: any): KrStoreInfo {
+  const name = typeof it.name === 'string' ? it.name.trim() : '';
+  const sd = it.basic_info?.short_description;
+  const desc = typeof sd === 'string' ? sd.replace(/\s+/g, ' ').trim() : '';
+  const langs = it.supported_languages;
+  const korean = Array.isArray(langs) ? langs.find((l: any) => l?.elanguage === KOREAN) : undefined;
+  return {
+    kind: 'found',
+    titleKr: name === '' ? null : cut(name, 255),
+    description: desc === '' ? null : cut(desc, DESC_MAX),
+    supportsKr: !Array.isArray(langs) ? null : korean?.supported === true ? 1 : 0,
+  };
 }
 
 /**

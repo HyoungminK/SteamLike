@@ -3,8 +3,8 @@
  *
  * 하는 일
  * 1. GET /games/{appId} 요청을 받아 게임 정보, 평가, 태그, 개발사와 배급사, 지금의 할인을 모아 준다.
- * 2. 게임 정보를 받은 적이 없거나 받은 지 7일이 지났으면 ITAD에서 새로 받은 뒤에 보여 준다.
- * 3. 우리 DB에 없는 게임이면 ITAD에서 찾아 새로 넣는다.
+ * 2. 게임 정보를 받은 적이 없거나 받은 지 7일이 지났으면 ITAD와 Steam 한국 상점에서 새로 받은 뒤에 보여 준다.
+ * 3. 우리 DB에 없는 게임이면 ITAD에서 찾아 새로 넣는다. Steam 한국 상점 정보도 함께 받는다.
  * 4. userId를 함께 보내면 그 사용자가 가졌는지, 위시리스트에 있는지, 취향에 얼마나 맞는지도 붙인다.
  * 5. 한국어 상점 정보(titleKr, supportsKr, mature)와 짧은 소개(description)를 붙인다.
  *    소개는 이 API에만 준다. 목록 응답이 무거워지지 않게 하려는 것이다.
@@ -17,7 +17,8 @@ import { fetchGameInfo, hasItadKey, INFO_DAYS } from './itad';
 import { isDbError, runMatchQuery, toReasons } from './recommendSql';
 import { reportError } from './serverLog';
 import {
-  DEAL_COLUMNS, KR_COLUMNS, MAX_UINT, ON_SALE, isVerified, parseId, parseUserId, storeUrlOf, toDeal, toKrFields, toReview,
+  DEAL_COLUMNS, KR_COLUMNS, MAX_UINT, ON_SALE, decodeHtml, isVerified, parseId, parseUserId, storeUrlOf, toDeal, toKrFields,
+  toReview,
 } from './shapes';
 import { userExists } from './users';
 
@@ -30,7 +31,8 @@ const gameNotFound = () => new ApiError(404, 'GAME_NOT_FOUND', '그런 게임이
 // 게임 한 줄과, 지금 할인 중이면 그 게임의 한국 할인을 읽는다. 게임이 없으면 null이다.
 // 한국어 상점 정보 세 칸(KR_COLUMNS)과 짧은 소개(description)도 함께 읽는다.
 // 할인 중인지는 다른 API와 같은 기준(shapes.ts의 ON_SALE)으로 정한다. 할인 중이 아니면 할인 칸이 비어서 온다.
-// info_fresh는 게임 정보를 받은 지 7일(INFO_DAYS)이 안 됐으면 1이다. 받은 적이 없으면 비어 있다.
+// info_fresh는 게임 정보, 곧 ITAD와 Steam 상점 정보를 받은 지(itad_checked_at) 7일(INFO_DAYS)이 안 됐으면 1이다.
+// 받은 적이 없으면 비어 있다.
 // 시각 비교는 DB의 NOW()로 한다. 받은 시각도 DB 시계로 적었으므로, 서버 컴퓨터 시계와 어긋나도 맞게 비교된다.
 // 게임 정보 대기열(infoQueue.ts)은 이것의 반대, 곧 7일이 지난 게임을 고른다. 그래서 두 곳의 기준이 같다
 async function readGame(appId: number): Promise<RowDataPacket | null> {
@@ -140,8 +142,9 @@ gamesRouter.get('/games/:appId', async (req, res) => {
     releaseDate: g.release_date, // '2024-05-06' 같은 글자다. 모르면 null이다
     bannerUrl: g.banner_url,
     storeUrl: storeUrlOf(g.steam_app_id),
-    // 한국 Steam 상점의 짧은 소개다. 모르면 null이다. 목록 응답에는 넣지 않고 이 상세에만 준다
-    description: typeof g.description === 'string' ? g.description : null,
+    // 한국 Steam 상점의 짧은 소개다. 모르면 null이다. 목록 응답에는 넣지 않고 이 상세에만 준다.
+    // DB를 만들 때 넣은 소개에는 &amp; 같은 HTML 표기가 섞여 있어서, 글자로 되돌려 준다(shapes.ts의 decodeHtml)
+    description: typeof g.description === 'string' ? decodeHtml(g.description) : null,
     review,
     // 검증된 게임인지다. 리뷰 긍정 80% 이상이고 리뷰가 500개 이상이면 true다
     verified: isVerified(review),
