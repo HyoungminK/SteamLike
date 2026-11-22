@@ -15,7 +15,7 @@
  */
 import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
-import { DEAL_COLUMNS, MAX_UINT, ON_SALE, ownedAmong, tagsByApp, toGameCard, wishlistedAmong } from './shapes';
+import { DEAL_COLUMNS, KR_COLUMNS, MAX_UINT, ON_SALE, ownedAmong, tagsByApp, toGameCard, wishlistedAmong } from './shapes';
 
 // 결과 표에서 Steam 앱 번호로 볼 칸 이름이다. 대소문자는 가리지 않는다. 여럿이 있으면 이 목록의 앞쪽 이름을 고른다
 const APP_ID_COLUMNS = ['steam_app_id', 'app_id', 'appid'];
@@ -51,11 +51,12 @@ function toAppId(v: unknown): number | null {
 }
 
 // Steam 앱 번호들의 게임 카드를 읽는다. ⑧ 게임 검색의 DB 결과와 같은 칸과 같은 할인 기준(ON_SALE)이다.
+// 한국어 상점 정보 세 칸(KR_COLUMNS)도 함께 읽어서, 카드에 titleKr, supportsKr, mature가 붙는다.
 // 돌려주는 순서는 appIds의 순서 그대로이고, game 표에 없는 Steam 앱 번호는 뺀다
 async function cardsByAppIds(userId: number, appIds: number[]): Promise<GameCard[]> {
   if (appIds.length === 0) return [];
   const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT g.steam_app_id, g.itad_game_id, g.title, g.type, g.banner_url,
+    `SELECT g.steam_app_id, g.itad_game_id, g.title, g.type, g.banner_url, ${KR_COLUMNS},
             g.steam_review_score, g.steam_review_count,
             ${DEAL_COLUMNS}
        FROM game g

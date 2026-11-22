@@ -9,6 +9,7 @@
  *    "내 취향" 사이드바의 "요즘 하는 게임"은 RECENT_PLAYTIME을 쓴다.
  * 3. 게임마다 매칭 점수(matchPoint)를 붙인다. ⑥ 게임 상세와 같은 계산이고, matchPoints.ts가 구해서 기억해 둔다.
  *    매칭 높은 순(MATCH)은 모든 보유 게임의 점수를 구한 뒤 줄 세우고, 다른 정렬은 이번 쪽의 게임만 구한다.
+ *    게임마다 한국어 상점 정보(titleKr, supportsKr, mature)도 붙인다.
  * 4. 플레이 기록으로 내 취향 태그 1~5위를 계산한다. 맞춤 추천(db/03_recommend.sql)의 취향 계산과 같은 규칙이다.
  *    계산한 취향은 matchPoints.ts가 점수와 함께 사용자마다 기억한다. 사이드바와 내 게임 탭이 연달아 불러도 한 번만 계산한다.
  * 5. 명세서의 응답 모양으로 옮겨 돌려준다.
@@ -18,7 +19,7 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
 import { matchPointsOf, tasteTagsRemembered } from './matchPoints';
-import { parsePageNumber, parseUserId } from './shapes';
+import { KR_COLUMNS, parsePageNumber, parseUserId, toKrFields } from './shapes';
 import { requireUser } from './users';
 
 /** 내 게임 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다. */
@@ -142,9 +143,11 @@ libraryRouter.get('/users/:userId/library', async (req, res) => {
   const pages = Math.ceil(total / PAGE_SIZE);
   const shownPage = pages === 0 ? 1 : ((page - 1) % pages) + 1;
 
-  // 보유 게임 표(o)에 게임 표(g)를 이어 이름과 배너를 붙인다. 보유 게임은 늘 game 표에 있다(외래키).
+  // 보유 게임 표(o)에 게임 표(g)를 이어 이름, 배너, 한국어 상점 정보 세 칸(KR_COLUMNS)을 붙인다.
+  // 보유 게임은 늘 game 표에 있다(외래키).
   // 정렬 순서는 위 ORDER_BY에서 고른 것이고, 사용자가 보낸 글자가 아니라 코드에 정해 둔 글자라 쿼리에 바로 넣어도 된다
-  const select = `SELECT o.steam_app_id, g.title, g.banner_url, o.playtime_minutes, o.playtime_2weeks_minutes, o.last_played_at
+  const select = `SELECT o.steam_app_id, g.title, g.banner_url, ${KR_COLUMNS},
+            o.playtime_minutes, o.playtime_2weeks_minutes, o.last_played_at
        FROM owned_game o
        JOIN game g ON g.steam_app_id = o.steam_app_id
       WHERE o.user_id = ?
@@ -175,6 +178,7 @@ libraryRouter.get('/users/:userId/library', async (req, res) => {
     items: rows.map((r) => ({
       appId: r.steam_app_id as number,
       title: r.title as string,
+      ...toKrFields(r), // titleKr, supportsKr, mature 세 칸이다. 모르면 null이다
       bannerUrl: r.banner_url as string | null,
       playtimeForever: r.playtime_minutes as number, // 지금까지 플레이한 시간(분)이다
       playtime2Weeks: r.playtime_2weeks_minutes as number, // 최근 2주 동안의 플레이 시간(분)이다

@@ -6,7 +6,7 @@
  * 1. GET /users/{userId}/recommendations 요청의 정렬 기준(priority)과 쪽(page),
  *    "할인하는 게임만 보기"(onSaleOnly)와 할인율, 가격 범위를 검사한다.
  * 2. 추천 점수 계산은 db/03_recommend.sql이 모두 한다. 이 파일은 recommendSql.ts로 실행만 맡긴다.
- * 3. 계산 결과에 없는 배너, 정가, 할인 페이지 주소를 DB에서 한 번 더 읽어 붙인다.
+ * 3. 계산 결과에 없는 배너, 정가, 할인 페이지 주소, 한국어 상점 정보(titleKr, supportsKr, mature)를 DB에서 한 번 더 읽어 붙인다.
  *    위시리스트에 담은 게임인지(wishlisted)도 함께 읽어 붙인다. 추천 SQL은 고치지 않는다.
  * 4. 추천이 0개면 왜 0개인지(emptyReason)를 알아본다.
  * 5. 명세서 ③ 맞춤 추천의 응답 모양으로 옮겨 돌려준다.
@@ -17,7 +17,8 @@ import { db } from './db';
 import { ApiError } from './errors';
 import { isPriority, runRecommendQuery, toReasons, type RecommendFilter } from './recommendSql';
 import {
-  ON_SALE, parsePageNumber, parsePriceParam, parseRateParam, parseUserId, toDeal, wishlistedAmong, wishlistedFlag,
+  KR_COLUMNS, ON_SALE, parsePageNumber, parsePriceParam, parseRateParam, parseUserId, toDeal, toKrFields, wishlistedAmong,
+  wishlistedFlag,
 } from './shapes';
 import { requireUser } from './users';
 
@@ -76,7 +77,8 @@ recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => 
   // 자세한 건 recommendSql.ts의 runRecommendQuery에 있다
   const rows = await runRecommendQuery({ userId, priority, app: null, page, filter });
 
-  // 추천 결과에 없는 배너, 정가, 할인 페이지 주소를 추천된 게임들에 대해 한 번에 읽는다.
+  // 추천 결과에 없는 배너, 정가, 할인 페이지 주소, 한국어 상점 정보 세 칸(KR_COLUMNS)을 추천된 게임들에 대해 한 번에 읽는다.
+  // 한국어 상점 정보는 추천 SQL을 고치지 않으려고 여기서 붙인다. 추천 후보를 거르는 데는 쓰지 않는다.
   // 할인 중인지는 다른 API와 같은 기준(shapes.ts의 ON_SALE)으로 정하고, 게임 표와는 ITAD 게임 ID로 잇는다.
   // 할인 중이 아닌 게임은 할인 칸이 비어서 와서, 아래에서 deal이 null이 된다.
   // Map은 열쇠로 값을 바로 찾는 상자다. Steam 앱 번호로 그 게임의 추가 정보를 바로 찾으려고 쓴다
@@ -88,7 +90,7 @@ recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => 
     const appIds = rows.map((r) => r.app_id as number);
     const [[extraRows], wishedIds] = await Promise.all([
       db.query<RowDataPacket[]>(
-        `SELECT g.steam_app_id, g.banner_url, d.itad_game_id AS deal_itad_id, d.regular_price, d.deal_url
+        `SELECT g.steam_app_id, g.banner_url, ${KR_COLUMNS}, d.itad_game_id AS deal_itad_id, d.regular_price, d.deal_url
            FROM game g
            LEFT JOIN discounted_game d ON d.itad_game_id = g.itad_game_id AND ${ON_SALE}
           WHERE g.steam_app_id IN (?)`,
@@ -106,6 +108,7 @@ recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => 
     return {
       appId: r.app_id,
       title: r.title,
+      ...toKrFields(e), // titleKr, supportsKr, mature 세 칸이다. 위에서 다시 읽은 값이고, 모르면 null이다
       bannerUrl: e?.banner_url ?? null,
       recPoint: r.rec_point,
       matchPoint: r.match_point,

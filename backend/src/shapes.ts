@@ -11,6 +11,8 @@
  *    게임 항목 모양(toGameCard)은 ⑦ 질문하기의 games도 쓴다.
  * 5. 한 쪽에 나온 게임들의 태그와, 그 사용자가 가졌는지와 위시리스트에 담았는지와, 우리 game 표에 있는지를
  *    쿼리 한 번씩으로 읽는다.
+ * 6. 게임마다 붙는 한국어 상점 정보 세 칸(한국어 이름, 한글 지원, 성인 게임)의 모양과,
+ *    ⑤ 할인 게임 목록과 ⑧ 게임 검색의 필터 두 개(koreanOnly, hideMature)를 읽는 규칙을 둔다.
  *
  * 기준과 모양은 docs/api.md의 "모든 API에 공통인 약속"을 따른다.
  */
@@ -166,6 +168,50 @@ export function toDeal(r: RowDataPacket) {
   };
 }
 
+// ---- 한국어 상점 정보 (한국어 이름, 한글 지원, 성인 게임)
+
+/**
+ * 한국어 상점 정보 세 칸을 읽는 칸 목록이다. 게임 표를 g라는 이름으로 붙인 쿼리에 끼워 넣어 쓴다.
+ * - title_kr: 한국 Steam 상점에 나오는 이름이다
+ * - supports_kr: 한글을 지원하면 1, 안 하면 0이다
+ * - mature: 성인 게임이면 1, 아니면 0이다
+ * 셋 다 모르면 칸이 비어 있다(NULL). 지금은 DB를 만들 때 채운 값만 있고, 서버는 이 칸을 읽기만 한다.
+ * ⑤ 할인 게임 목록은 game 표에 빈칸이 있으면 할인 표의 값으로 메워야 해서 이 목록을 쓰지 않고 따로 적는다
+ */
+export const KR_COLUMNS = 'g.title_kr, g.supports_kr, g.mature';
+
+/**
+ * DB의 0, 1, NULL 칸을 화면에 보낼 false, true, null로 바꾼다. supports_kr(한글 지원)와 mature(성인 게임)에 쓴다.
+ * null은 "모름"이라 false와 뜻이 다르다. 0과 1이 아닌 값도 모름으로 본다.
+ */
+export const toFlag = (v: unknown): boolean | null => (v === 1 ? true : v === 0 ? false : null);
+
+/**
+ * 게임 한 줄의 한국어 상점 정보를 화면에 보낼 세 칸으로 바꾼다. 줄에는 title_kr, supports_kr, mature가 있어야 한다.
+ * - titleKr: 한국어 상점 이름이다. 모르면 null이다
+ * - supportsKr: 한글을 지원하면 true, 안 하면 false, 모르면 null이다
+ * - mature: 성인 게임이면 true, 아니면 false, 모르면 null이다
+ * 게임이 나오는 응답(할인 목록, 게임 검색, 질문하기의 게임 카드, 게임 상세, 맞춤 추천, 위시리스트, 내 게임)이 모두 쓴다.
+ * 줄이 없으면(undefined) 세 칸 모두 null이다. 맞춤 추천에서 추가 조회한 줄을 못 찾았을 때다
+ */
+export function toKrFields(r: RowDataPacket | undefined) {
+  return {
+    titleKr: typeof r?.title_kr === 'string' ? r.title_kr : null,
+    supportsKr: toFlag(r?.supports_kr),
+    mature: toFlag(r?.mature),
+  };
+}
+
+/**
+ * ⑤ 할인 게임 목록과 ⑧ 게임 검색의 필터 두 개를 읽는다. all과 같은 규칙이라, 글자 'true'일 때만 켜고
+ * 빈 값, 'TRUE', '1', 같은 이름을 두 번 보낸 값처럼 그 밖의 값은 모두 끈 것으로 본다. 오류로 막지 않는다.
+ * - koreanOnly: 한글을 지원하는 게임(supports_kr가 1)만 남긴다. 모름(NULL)도 뺀다
+ * - hideMature: 성인 게임(mature가 1)을 뺀다. 모름(NULL)은 남긴다
+ */
+export function parseKrFilters(q: Record<string, unknown>): { koreanOnly: boolean; hideMature: boolean } {
+  return { koreanOnly: q.koreanOnly === 'true', hideMature: q.hideMature === 'true' };
+}
+
 // ---- ⑤ 할인 게임 목록과 ⑧ 게임 검색이 함께 쓰는 규칙. ③ 맞춤 추천과 ⑦ 질문하기도 일부를 쓴다
 
 /**
@@ -290,7 +336,8 @@ export async function appsInGame(appIds: number[]): Promise<Set<number>> {
 
 /**
  * DB의 게임 한 줄을 ⑤ 할인 게임 목록과 ⑧ 게임 검색의 게임 항목 모양으로 바꾼다.
- * 줄에는 steam_app_id, itad_game_id, title, type, banner_url, 평가 칸, 할인 칸(DEAL_COLUMNS)이 있어야 한다.
+ * 줄에는 steam_app_id, itad_game_id, title, type, banner_url, 평가 칸, 할인 칸(DEAL_COLUMNS),
+ * 한국어 상점 정보 칸(title_kr, supports_kr, mature)이 있어야 한다.
  * tags는 tagsByApp으로 미리 읽어 둔 태그다. 태그가 없으면 빈 목록이다
  */
 export function toGameItem(r: RowDataPacket, tags: Map<number, string[]>) {
@@ -298,6 +345,7 @@ export function toGameItem(r: RowDataPacket, tags: Map<number, string[]>) {
     appId: r.steam_app_id as number | null, // 할인 목록에서 all=true면 game 표에 없는 상품이라 비어 있을 수 있다
     itadId: r.itad_game_id as string | null,
     title: r.title as string,
+    ...toKrFields(r), // titleKr, supportsKr, mature 세 칸이다. 모르면 null이다
     type: r.type as string | null,
     bannerUrl: r.banner_url as string | null,
     review: toReview(r),

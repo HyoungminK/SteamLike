@@ -56,7 +56,7 @@
 | 날짜 | 출시일만 날짜 글자: `"2025-11-19"` |
 | 가격 | 원 단위 정수. `19000`은 19,000원. 쉼표와 ₩ 표시는 화면이 붙인다 |
 | 할인율·평점 | 0~100 정수. 할인율 `50`은 50%, 평점 `92`는 Steam 긍정 리뷰 92%. 추천의 보정 평점(adjusted)만 소수 한 자리 |
-| 이름·태그·회사 | DB에 있는 그대로 보낸다. 실제 데이터는 대부분 영어(`Strategy`)이고 번역하지 않는다 |
+| 이름·태그·회사 | DB에 있는 그대로 보낸다. 실제 데이터는 대부분 영어(`Strategy`)이고 번역하지 않는다. 한국 Steam 상점의 이름은 `title`과 따로 `titleKr`로 준다(아래 "한국어 상점 정보") |
 | 값이 없을 때 | 값 하나는 `null`, 목록은 빈 목록 `[]`. 목록 자리에는 null을 쓰지 않는다 |
 | 오류 | 상태 코드와 `{"error": 코드, "message": 설명}`. 화면은 `error` 코드로 판단하고, `message`는 사람에게 그대로 보여줘도 된다 |
 
@@ -67,9 +67,9 @@
 | 빈 값이나 공백을 보내면 | 쿼리 |
 | --- | --- |
 | 400 (그 쿼리의 오류 코드) | ③ `priority`, `page`, `onSaleOnly`, `minDiscount`, `maxDiscount`, `minPrice`, `maxPrice` · ⑤ `sort`, `q`, `maxPrice`, `minDiscount`, `excludeOwnedBy`, `userId` · ⑥ `userId` · ⑧ `q`, `userId`, `source` · ⑨ `sort`, `page` |
-| 안 보낸 것으로 봄 | ⑤ `limit`, `offset`, `all`, `tag` · ⑧ `limit`, `offset`, `all` |
+| 안 보낸 것으로 봄 | ⑤ `limit`, `offset`, `all`, `tag`, `koreanOnly`, `hideMature` · ⑧ `limit`, `offset`, `all`, `koreanOnly`, `hideMature` |
 
-`limit`과 `offset`은 숫자가 아닌 값도 기본값으로 바꾸고(⑤, ⑧ 절 참고), `all`은 `true`가 아니면 모두 `false`로 본다.
+`limit`과 `offset`은 숫자가 아닌 값도 기본값으로 바꾸고(⑤, ⑧ 절 참고), `all`, `koreanOnly`, `hideMature`는 `true`가 아니면 모두 `false`로 본다(`TRUE`, `1`도 `false`).
 
 ### 자주 나오는 묶음 2가지
 
@@ -96,6 +96,23 @@
 | `dealUrl` | 할인 페이지 주소. "사러 가기" 버튼에 쓴다 | `"https://..."` |
 
 할인 정보는 서버가 1시간마다 ITAD에서 받아 온 때 기준이다. 갱신과 갱신 사이에 끝난 할인은 다음 갱신 전까지 표에 남아 있지만, 서버가 응답할 때 위 기준으로 걸러서 `deal`을 `null`로 준다. 그래서 응답에 끝난 할인은 나오지 않는다. 다만 화면을 오래 열어 두면 받은 뒤에 `expiresAt`이 지날 수 있으므로, 화면은 `expiresAt`이 지났으면 "할인 종료"로 표시하거나 다시 불러온다.
+
+### 한국어 상점 정보
+
+게임이 나오는 응답은 항목마다 아래 세 칸을 `title` 바로 뒤에 준다. ③ 맞춤 추천, ④ 위시리스트, ⑤ 할인 목록, ⑥ 게임 상세, ⑦ 질문하기의 `games`, ⑧ 게임 검색(DB 결과와 ITAD 결과), ⑨ 내 게임이다. 짧은 소개(`description`)는 ⑥ 게임 상세에만 준다. 목록 응답이 무거워지지 않게 하려는 것이다.
+
+| 칸 | 뜻 | 예 |
+| --- | --- | --- |
+| `titleKr` | 한국 Steam 상점에 나오는 이름. 모르면 `null`. 영어 이름과 같은 게임도 많다 | `"톰 클랜시의 레인보우식스 시즈"` |
+| `supportsKr` | 한글 지원. `true` 지원, `false` 미지원, `null` 모름 | `true` |
+| `mature` | 성인 게임. `true` 성인, `false` 일반, `null` 모름 | `false` |
+| `description` (⑥만) | 한국 Steam 상점의 짧은 소개(글자). 모르면 `null`. 한국어 소개가 없는 게임은 영어 소개다 | `"…"` |
+
+**`supportsKr`와 `mature`의 `null`은 "모름"이다. `false`가 아니다.** 화면이 `null`을 `false`처럼 다루면 안 된다. 예를 들어 `if (!item.supportsKr)`는 모름까지 "한글 미지원"으로 보여 준다. `true`, `false`, `null`을 따로 나눠 보여 주고(예: `true`면 "한글", `false`면 "한글 미지원", `null`이면 아무것도 안 붙임), 대신할 값을 줄 때는 `||`가 아니라 `??`를 쓴다. `item.mature ?? '모름'`은 `null`일 때만 '모름'이 되지만, `item.mature || '모름'`은 `false`까지 '모름'으로 바꾼다. 이름도 `item.titleKr ?? item.title`처럼 쓴다.
+
+실제 DB(2026-11-23) 기준 `game` 8,490개 중 8,167개에 `titleKr`·`supportsKr`가 있다. `mature`는 157개에만 있어서 대부분 `null`이다. 할인 표(`discounted_game`)는 2,000개 모두 `mature`가 있다. ⑤ 할인 목록은 `game`의 값이 없으면 할인 표의 값을 쓰므로, 할인 목록에서는 `mature`를 대부분 안다. 이 값들은 DB를 만들 때 Steam 한국 상점에서 받아 채운 것이고, 서버는 지금 읽기만 한다. 새로 들어온 게임은 세 칸이 모두 `null`일 수 있다. 더미 DB는 이 칸을 채우지 않아서, 이 문서의 응답 예시(더미 DB)에서는 모두 `null`이다.
+
+⑤ 할인 목록과 ⑧ 게임 검색에는 이 값으로 거르는 필터가 있다. `koreanOnly=true`는 `supportsKr`가 `true`인 게임만 남기고(모름은 빠짐), `hideMature=true`는 `mature`가 `true`인 게임만 뺀다(모름은 남음). 둘 다 `true`일 때만 켜진다. 두 API는 이름을 찾을 때 `title`과 `titleKr` 둘 다에서 찾는다.
 
 **오류 응답 예시** (없는 사용자 번호로 불렀을 때, 상태 코드 404):
 
@@ -420,6 +437,9 @@ curl -X POST http://localhost:3000/users/1/refresh
     {
       "appId": 9000110,
       "title": "Frostline Dominion",
+      "titleKr": null,
+      "supportsKr": null,
+      "mature": null,
       "bannerUrl": null,
       "recPoint": 105,
       "matchPoint": 100,
@@ -447,6 +467,7 @@ curl -X POST http://localhost:3000/users/1/refresh
 | `count` | 이번 쪽의 추천 개수. 0이면 `items`는 `[]` |
 | `emptyReason` | 추천이 0개일 때 그 까닭. `NO_TASTE`: 플레이 기록이 있는 보유 게임이 하나도 없어서 취향을 알 수 없음. `NO_MATCH`: 플레이 기록은 있지만 50점을 넘거나 할인 조건에 맞는 게임이 없음. 추천이 1개 이상이면 `null` |
 | `appId`, `title`, `bannerUrl` | Steam 게임 번호, 이름, 배너 그림 주소(없으면 `null`) |
+| `titleKr`, `supportsKr`, `mature` | 공통 "한국어 상점 정보". 모르면 `null`. 추천 후보를 거르는 데는 쓰지 않는다(③에는 `koreanOnly`, `hideMature` 필터가 없다) |
 | `recPoint` | 추천 점수 = `matchPoint` + `discountBonus` (0~110) |
 | `matchPoint` | 매칭 점수 = `tagPoint` + `companyPoint` (0~100) |
 | `tagPoint` | 내 취향 태그와 겹치는 정도 (0~80) |
@@ -460,7 +481,7 @@ curl -X POST http://localhost:3000/users/1/refresh
 | `deal` | 공통 `deal`. 할인 중이 아니면 `null` |
 | `wishlisted` | 이 사용자의 위시리스트에 있는 게임이면 `true`, 아니면 `false`. 늘 `true`나 `false`다(⑥ 게임 상세와 같은 `wishlist` 표). 추천 후보는 안 가진 게임이라 `owned` 칸은 없다 |
 
-**점수는 이렇게 계산한다.** 계산은 DB의 `03_recommend.sql`이 다 하고, 서버는 결과를 위 모양으로 옮기기만 한다. 배너, 정가, 할인 페이지 주소와 `wishlisted`는 서버가 결과를 받은 뒤 추천된 게임들에 대해 쿼리 한 번씩으로 읽어 붙인다(추천 SQL은 위시리스트를 보지 않는다).
+**점수는 이렇게 계산한다.** 계산은 DB의 `03_recommend.sql`이 다 하고, 서버는 결과를 위 모양으로 옮기기만 한다. 배너, 정가, 할인 페이지 주소, 한국어 상점 정보와 `wishlisted`는 서버가 결과를 받은 뒤 추천된 게임들에 대해 쿼리 한 번씩으로 읽어 붙인다(추천 SQL은 위시리스트와 한국어 상점 정보를 보지 않는다).
 
 1. 내 게임마다 무게를 매긴다. 오래 한 게임, 최근 2주에 한 게임일수록 무겁다.
 2. 무거운 게임에 붙은 태그 중 흔하지 않은 태그 5개가 내 취향 태그(1~5위)다.
@@ -521,6 +542,9 @@ curl -X POST http://localhost:3000/users/1/refresh
     {
       "appId": 9000430,
       "title": "Moonlit Oath",
+      "titleKr": null,
+      "supportsKr": null,
+      "mature": null,
       "bannerUrl": null,
       "review": {"score": 86, "count": 2587},
       "deal": {"regularPrice": 16500, "salePrice": 3300, "discountRate": 80, "isLowest": true, "expiresAt": "2026-11-07T08:06:34.000Z", "dealUrl": "https://example.com/deals/kr/01907987-b1e7-7c9b-ae0a-0000935170bb"}
@@ -528,6 +552,9 @@ curl -X POST http://localhost:3000/users/1/refresh
     {
       "appId": 9000530,
       "title": "Tram City Builder",
+      "titleKr": null,
+      "supportsKr": null,
+      "mature": null,
       "bannerUrl": null,
       "review": {"score": 85, "count": 2795},
       "deal": null
@@ -541,6 +568,7 @@ curl -X POST http://localhost:3000/users/1/refresh
 | `count` | 위시리스트 게임 수 |
 | `onSaleCount` | 그중 지금 할인 중인 게임 수. "위시리스트 6개 할인 중" 같은 알림에 쓴다 |
 | `appId`, `title`, `bannerUrl` | Steam 게임 번호, 이름, 배너 그림 주소(없으면 `null`) |
+| `titleKr`, `supportsKr`, `mature` | 공통 "한국어 상점 정보". 모르면 `null` |
 | `review`, `deal` | 공통 묶음. 없으면 `null` |
 
 위시리스트는 ① 입장이나 ①-1 새로고침 때 Steam에서 불러온 것이다. Steam에서 바뀐 내용은 ①-1 새로고침을 부르거나, Steam에 마지막으로 물은 지 5분이 지나 다시 입장해야 반영된다. DB의 게임 목록(`game` 테이블)에 없던 게임도 입장할 때 이름과 평가를 받아 추가되지만, 태그와 할인 정보는 비어 있을 수 있다.
@@ -556,7 +584,7 @@ curl -X POST http://localhost:3000/users/1/refresh
 
 ## ⑤ 할인 게임 목록: `GET /deals`
 
-지금 한국 Steam에서 할인 중인 게임을 준다. 기본은 검증된 게임만, 할인율 높은 순으로 20개씩이다. 로그인 없이도 부를 수 있다. "할인 중"의 기준은 공통 `deal` 설명과 같아서, 할인율 0%인 할인과 이미 끝난 할인은 목록에도 `total`에도 들어가지 않는다. 할인은 서버가 1시간마다 ITAD에서 받아 덮어쓴다. 성인 게임(ITAD의 `mature`)의 할인도 받는다. ITAD는 따로 청하지 않으면 빼고 주므로 요청에 `mature=true`를 붙인다. 목록에서 성인 게임을 거르지는 않는다. 종료 시각(`expiresAt`)이 지난 할인은 갱신할 때마다 지우고, ITAD 목록에서 빠진 할인은 목록을 끝까지 받았을 때 지운다. 서버에 `ITAD_API_KEY`가 없으면 갱신하지 않아서 DB에 있던 할인을 그대로 쓰고, 서버를 켤 때 서버 창에 경고를 한 줄 남긴다(⑥ 게임 상세의 키 설명과 같은 한 줄).
+지금 한국 Steam에서 할인 중인 게임을 준다. 기본은 검증된 게임만, 할인율 높은 순으로 20개씩이다. 로그인 없이도 부를 수 있다. "할인 중"의 기준은 공통 `deal` 설명과 같아서, 할인율 0%인 할인과 이미 끝난 할인은 목록에도 `total`에도 들어가지 않는다. 할인은 서버가 1시간마다 ITAD에서 받아 덮어쓴다. 성인 게임(ITAD의 `mature`)의 할인도 받는다. ITAD는 따로 청하지 않으면 빼고 주므로 요청에 `mature=true`를 붙인다. 목록은 기본으로 성인 게임을 거르지 않고, `hideMature=true`를 보내면 뺀다. 종료 시각(`expiresAt`)이 지난 할인은 갱신할 때마다 지우고, ITAD 목록에서 빠진 할인은 목록을 끝까지 받았을 때 지운다. 서버에 `ITAD_API_KEY`가 없으면 갱신하지 않아서 DB에 있던 할인을 그대로 쓰고, 서버를 켤 때 서버 창에 경고를 한 줄 남긴다(⑥ 게임 상세의 키 설명과 같은 한 줄).
 
 **보낼 것** (모두 쿼리, 모두 안 보내도 됨)
 
@@ -565,17 +593,21 @@ curl -X POST http://localhost:3000/users/1/refresh
 | `sort` | 순서. `discount` 할인율 높은 순, `price` 할인가 낮은 순, `ending` 마감 임박 순(끝나는 날을 모르면 맨 뒤. 이미 끝난 할인은 목록에 없다), `rating` 평점 높은 순 | `discount` | `price` |
 | `limit` | 한 번에 받을 개수, 1~100 | `20` | `10` |
 | `offset` | 앞에서 건너뛸 개수 | `0` | `20` |
-| `q` | 제목에 이 글자가 들어간 게임만. 대소문자를 가리지 않고, `%`·`_`도 글자 그대로 찾는다. 앞뒤 공백을 뗀 뒤 1~100자 | 없음 | `frost` |
+| `q` | 이름(`title`)이나 한국어 상점 이름(`titleKr`)에 이 글자가 들어간 게임만. 대소문자를 가리지 않고, `%`·`_`도 글자 그대로 찾는다. 앞뒤 공백을 뗀 뒤 1~100자 | 없음 | `frost`, `토탈워` |
 | `tag` | 이 태그가 붙은 게임만. 대소문자는 가리지 않는다. 비었거나 공백뿐이면(`tag=`, `tag=%20`) 안 보낸 것으로 본다. 없는 태그는 0개다 | 없음 | `Strategy` |
 | `maxPrice` | 할인가가 이 값(원) 이하인 게임만 | 없음 | `20000` |
 | `minDiscount` | 할인율이 이 값(%) 이상인 게임만, 0~100 | 없음 | `50` |
 | `excludeOwnedBy` | 이 사용자(`userId`)가 가진 게임은 뺀다 | 없음 | `1` |
 | `userId` | 이 사용자가 가진 게임인지(`owned`), 위시리스트에 담은 게임인지(`wishlisted`) 항목마다 알려 준다. `excludeOwnedBy`와 같이 보내도 된다 | 없음 | `1` |
 | `all` | `true`면 검증 기준을 거치지 않고, DB 게임 목록에 없는 할인 상품(DLC·묶음 등)까지 전부 | `false` | `true` |
+| `koreanOnly` | `true`면 한글을 지원하는 게임(`supportsKr`가 `true`)만. 한글 지원을 모르는 게임(`null`)도 빠진다. `true`가 아니면 끈다(`all`과 같은 규칙) | `false` | `true` |
+| `hideMature` | `true`면 성인 게임(`mature`가 `true`)을 뺀다. 성인 게임인지 모르는 게임(`null`)은 남는다. `true`가 아니면 끈다(`all`과 같은 규칙) | `false` | `true` |
 
 `sort` 값은 표에 적힌 소문자 그대로 보낸다. 순서가 같은 게임끼리는 `discount`는 싼 순, `price`는 할인율 높은 순, `rating`은 리뷰 많은 순으로 놓고, 마지막으로 ITAD 번호 순으로 놓는다. 그래서 페이지를 넘겨도 순서가 흔들리지 않는다.
 
-`q`로 찾는 이름은 응답의 `title`과 같은 값이다(DB 게임 이름, 없으면 할인 정보의 이름). 다른 조건과 같이 쓸 수 있다.
+`q`로 찾는 이름은 응답의 `title`, `titleKr`과 같은 값이다(DB 게임의 값, 없으면 할인 정보의 값). 둘 중 하나에만 들어 있어도 나온다. 예를 들어 `q=토탈워`는 `titleKr`이 "토탈워: 워해머 3"인 Total War: WARHAMMER III를 찾는다. 다른 조건과 같이 쓸 수 있다.
+
+`koreanOnly`와 `hideMature`가 보는 값도 응답의 `supportsKr`, `mature`와 같다. `game`의 값이 있으면 그 값이고, 없으면 할인 표의 값이다. `all=true`에서 DB 게임 목록에 없는 상품은 할인 표의 값만 본다. `total`도 같은 조건으로 센다.
 
 페이지는 `limit`과 `offset`으로 나눈다. 한 쪽에 20개라면 1쪽은 `offset=0`, 2쪽은 `offset=20`, 3쪽은 `offset=40`이다. `offset + limit`이 `total` 이상이면 마지막 쪽이다.
 
@@ -592,6 +624,9 @@ curl -X POST http://localhost:3000/users/1/refresh
       "appId": 9000400,
       "itadId": "0190f59e-cda8-7bc0-a056-0000b8ab03a8",
       "title": "Lucky Hex",
+      "titleKr": null,
+      "supportsKr": null,
+      "mature": null,
       "type": "game",
       "bannerUrl": null,
       "review": {"score": 88, "count": 653},
@@ -611,6 +646,7 @@ curl -X POST http://localhost:3000/users/1/refresh
 | `appId` | Steam 게임 번호. `all=true`일 때는 DB 게임 목록에 없는 상품이면 `null` |
 | `itadId` | 할인 정보를 준 사이트(ITAD)의 게임 번호. 화면에서는 안 써도 된다 |
 | `title`, `bannerUrl` | 이름, 배너 그림 주소(DB에 없으면 할인 정보의 그림, 그것도 없으면 `null`) |
+| `titleKr`, `supportsKr`, `mature` | 공통 "한국어 상점 정보". `title`처럼 DB 게임의 값이 없으면 할인 정보의 값이다. 둘 다 없으면 `null` |
 | `type` | 상품 종류(`game`, `dlc` 등). 모르면 `null` |
 | `review` | 공통 `review`. 없으면 `null` |
 | `tags` | 태그 이름 목록(가나다 순). 없으면 `[]` |
@@ -630,7 +666,7 @@ curl -X POST http://localhost:3000/users/1/refresh
 | 400 | `BAD_MIN_DISCOUNT` | `minDiscount`가 0~100 숫자가 아님 |
 | 400 | `BAD_USER_ID` | `excludeOwnedBy`나 `userId`가 숫자가 아님 |
 
-**화면 팁**: 입장한 사용자라면 `userId`를 같이 보내고, `owned`가 `true`인 게임에 "보유" 배지를, `wishlisted`가 `true`인 게임에 "찜함" 표시를 단다. 가진 게임을 아예 빼고 싶으면 `excludeOwnedBy`를 쓴다.
+**화면 팁**: 입장한 사용자라면 `userId`를 같이 보내고, `owned`가 `true`인 게임에 "보유" 배지를, `wishlisted`가 `true`인 게임에 "찜함" 표시를 단다. 가진 게임을 아예 빼고 싶으면 `excludeOwnedBy`를 쓴다. "한글 지원만", "성인 게임 숨기기" 체크 상자는 켰을 때만 `koreanOnly=true`, `hideMature=true`를 붙인다. `supportsKr`가 `null`인 게임에 "한글 미지원"을 달지 않는다(공통 "한국어 상점 정보").
 
 **직접 해보기**: 브라우저 주소창에 아래를 넣는다. 더미 DB에서는 Strategy 태그, 2만 원 이하, 50% 이상 할인, 1번 사용자가 안 가진 게임이 싼 순으로 나오고 `total`은 6이다.
 
@@ -644,9 +680,17 @@ http://localhost:3000/deals?tag=Strategy&maxPrice=20000&minDiscount=50&excludeOw
 http://localhost:3000/deals?q=dominion&userId=1
 ```
 
+한국어 상점 정보 필터와 한글 이름 검색은 실제 DB에서 본다(더미 DB는 이 칸이 비어 있어서 `koreanOnly=true`면 0개다). 2026-11-23 실제 DB에서 아래 첫 줄은 `total`이 169에서 69로, 둘째 줄은 1,996에서 1,881로 줄었고, 셋째 줄은 For Honor("포 아너")가 나왔다.
+
+```
+http://localhost:3000/deals?koreanOnly=true
+http://localhost:3000/deals?all=true&hideMature=true
+http://localhost:3000/deals?all=true&q=아너
+```
+
 ## ⑥ 게임 상세: `GET /games/{appId}`
 
-게임 하나의 자세한 정보(출시일, 태그, 개발사, 할인)를 준다. 추천·할인·위시리스트·검색에서 게임을 누르면 부른다. `userId`를 같이 보내면 그 사용자가 이 게임을 가졌는지, 위시리스트에 담았는지, 그 사용자의 취향과 얼마나 맞는지(매칭 점수)도 알려준다.
+게임 하나의 자세한 정보(출시일, 태그, 개발사, 할인, 한국어 상점 정보와 짧은 소개)를 준다. 추천·할인·위시리스트·검색에서 게임을 누르면 부른다. `userId`를 같이 보내면 그 사용자가 이 게임을 가졌는지, 위시리스트에 담았는지, 그 사용자의 취향과 얼마나 맞는지(매칭 점수)도 알려준다.
 
 **보낼 것**
 
@@ -661,10 +705,14 @@ http://localhost:3000/deals?q=dominion&userId=1
 {
   "appId": 9000110,
   "title": "Frostline Dominion",
+  "titleKr": null,
+  "supportsKr": null,
+  "mature": null,
   "type": "game",
   "releaseDate": "2025-11-19",
   "bannerUrl": null,
   "storeUrl": "https://store.steampowered.com/app/9000110/",
+  "description": null,
   "review": {"score": 92, "count": 12800},
   "verified": true,
   "tags": ["4X", "Base Building", "Resource Management", "Singleplayer", "Strategy", "Survival", "Turn-Based"],
@@ -691,10 +739,12 @@ http://localhost:3000/deals?q=dominion&userId=1
 
 | 칸 | 뜻 |
 | --- | --- |
+| `titleKr`, `supportsKr`, `mature` | 공통 "한국어 상점 정보". 모르면 `null` |
 | `type` | 상품 종류. 보통 `game`. 모르면 `null` |
 | `releaseDate` | 출시일(날짜). 모르면 `null` |
 | `bannerUrl` | 배너 그림 주소. 없으면 `null` |
 | `storeUrl` | Steam 상점 페이지 주소. 항상 있다 |
+| `description` | 한국 Steam 상점의 짧은 소개(글자). 한국어 소개가 없는 게임은 영어 소개다. 모르면 `null`. 이 API에만 있고 목록 API에는 없다 |
 | `review` | 공통 `review`. 없으면 `null` |
 | `verified` | 검증된 게임(긍정 80% 이상, 리뷰 500개 이상)이면 `true` |
 | `tags` | 태그 이름 목록(가나다 순). 없으면 `[]` |
@@ -728,7 +778,7 @@ http://localhost:3000/deals?q=dominion&userId=1
 | 404 | `GAME_NOT_FOUND` | DB에도 ITAD에도 없는 게임 (서버에 ITAD 키가 없으면 DB에 없는 게임) |
 | 502 | `ITAD_ERROR` | DB에 없는 게임을 ITAD에서 받다가 ITAD가 대답하지 않거나 오류를 줌 |
 
-**화면 팁**: `owned`가 `true`면 "이미 가진 게임" 표시를 하고 사러 가기 버튼을 숨긴다. 할인 중이면 `deal.dealUrl`, 아니면 `storeUrl`로 보낸다.
+**화면 팁**: `owned`가 `true`면 "이미 가진 게임" 표시를 하고 사러 가기 버튼을 숨긴다. 할인 중이면 `deal.dealUrl`, 아니면 `storeUrl`로 보낸다. `description`은 Steam 상점의 글을 그대로 둔 것이라 `&amp;` 같은 HTML 표기가 섞여 있을 수 있다. 글자로 보여 주고 HTML로 넣지 않는다(React는 `{description}`처럼 넣으면 글자로 보여 준다).
 
 **직접 해보기**: 브라우저 주소창에 `http://localhost:3000/games/9000110?userId=1`을 넣는다.
 
@@ -769,6 +819,9 @@ http://localhost:3000/deals?q=dominion&userId=1
       "appId": 9000010,
       "itadId": "019066af-0736-7127-b884-00009e3779b1",
       "title": "Iron Crown: Dominion",
+      "titleKr": null,
+      "supportsKr": null,
+      "mature": null,
       "type": "game",
       "bannerUrl": null,
       "review": {"score": 91, "count": 5802},
@@ -790,7 +843,7 @@ http://localhost:3000/deals?q=dominion&userId=1
 | `sql` | 실제로 실행한 SQL. AI가 `LIMIT`을 안 붙였으면 서버가 줄을 바꿔 `LIMIT 100`을 붙인 모양이다 |
 | `columns` | 결과 표의 칸 이름 목록. SQL에 적힌 이름(`AS` 뒤의 이름)이다 |
 | `rows` | 결과 표의 줄 목록, 최대 100줄. 줄 하나는 `columns` 순서대로 값이 든 목록이다. 값은 글자, 숫자, `null` 중 하나다. 날짜와 시각은 DB에 적힌 그대로 글자로 온다(`"2015-01-01"`, `"2026-11-12 12:23:33"`). 찾은 것이 없으면 `[]` |
-| `games` | 결과 표에서 찾은 게임의 카드 목록. 항목 모양은 ⑧ 게임 검색의 DB 결과 항목과 같다(`appId`, `itadId`, `title`, `type`, `bannerUrl`, `review`, `tags`, `deal`, `verified`, `storeUrl`, `owned`, `wishlisted`). `owned`와 `wishlisted`는 질문한 사용자 기준이라 늘 `true`나 `false`다. 같은 게임은 한 번만, 결과 줄에 처음 나온 순서대로 온다. 찾지 못하면 `[]` |
+| `games` | 결과 표에서 찾은 게임의 카드 목록. 항목 모양은 ⑧ 게임 검색의 DB 결과 항목과 같다(`appId`, `itadId`, `title`, `titleKr`, `supportsKr`, `mature`, `type`, `bannerUrl`, `review`, `tags`, `deal`, `verified`, `storeUrl`, `owned`, `wishlisted`). `titleKr`, `supportsKr`, `mature`는 공통 "한국어 상점 정보"다. `owned`와 `wishlisted`는 질문한 사용자 기준이라 늘 `true`나 `false`다. 같은 게임은 한 번만, 결과 줄에 처음 나온 순서대로 온다. 찾지 못하면 `[]` |
 
 SQL에 같은 칸 이름이 두 번 나오면(예: `g.title`과 `d.title`) `columns`에도 `"title"`이 두 번 오고, 두 칸에는 같은 값(뒤 칸의 값)이 들어간다. 모듈이 결과를 칸 이름으로 받기 때문이다.
 
@@ -886,7 +939,7 @@ curl -X POST http://localhost:3000/users/1/ask -H "Content-Type: application/jso
 
 ## ⑧ 게임 검색: `GET /games?q=검색어`
 
-게임 이름으로 찾는다. ⑤ 할인 목록의 `q`는 지금 할인 중인 게임 안에서만 찾지만, 이 API는 할인 여부와 상관없이 찾는다. 먼저 우리 DB의 게임 목록(`game`)에서 찾고(`source: "db"`), 하나도 없으면 ITAD에서 제목으로 찾는다(`source: "itad"`). `source=itad`를 보내면 DB에서 찾지 않고 바로 ITAD에서 찾는다(화면의 "더 찾기").
+게임 이름으로 찾는다. ⑤ 할인 목록의 `q`는 지금 할인 중인 게임 안에서만 찾지만, 이 API는 할인 여부와 상관없이 찾는다. 먼저 우리 DB의 게임 목록(`game`)에서 영어 이름(`title`)과 한국어 상점 이름(`titleKr`) 둘 다에서 찾고(`source: "db"`), 하나도 없으면 ITAD에서 제목으로 찾는다(`source: "itad"`). `source=itad`를 보내면 DB에서 찾지 않고 바로 ITAD에서 찾는다(화면의 "더 찾기").
 
 리뷰 기준(검증된 게임)은 보지 않는다. 그 기준은 ③ 맞춤 추천 후보를 고르는 기준이다. 리뷰가 적은 게임도 검색에는 나오고, 기준을 넘었는지는 항목의 `verified`로 알려 준다.
 
@@ -896,14 +949,18 @@ curl -X POST http://localhost:3000/users/1/ask -H "Content-Type: application/jso
 
 | 쿼리 | 뜻 | 기본값 | 예 |
 | --- | --- | --- | --- |
-| `q` | 찾을 이름. 대소문자를 가리지 않고, `%`·`_`도 글자 그대로 찾는다. 앞뒤 공백을 뗀 뒤 1~100자 (⑤의 `q`와 같은 규칙) | 없음 (꼭) | `portal` |
+| `q` | 찾을 이름. DB에서는 `title`과 `titleKr` 둘 다에서 찾는다. 대소문자를 가리지 않고, `%`·`_`도 글자 그대로 찾는다. 앞뒤 공백을 뗀 뒤 1~100자 (⑤의 `q`와 같은 규칙) | 없음 (꼭) | `portal`, `레인보우식스` |
 | `limit` | 한 번에 받을 개수, 1~100 (⑤와 같은 규칙) | `20` | `10` |
 | `offset` | 앞에서 건너뛸 개수 (⑤와 같은 규칙) | `0` | `20` |
 | `all` | `true`면 DLC 등까지 `game` 표 전체에서 찾는다. 기본은 종류가 `game`이거나 모르는 게임 전체이고, 리뷰 기준은 보지 않는다. `source=itad`일 때는 쓰지 않는다 | `false` | `true` |
 | `source` | `itad`면 DB에서 찾지 않고 바로 ITAD에서 찾는다. `itad`만 받는다 | 없음 | `itad` |
 | `userId` | 보내면 항목마다 그 사용자가 가진 게임인지(`owned`), 위시리스트에 담은 게임인지(`wishlisted`) 알려 준다 | 없음 | `1` |
+| `koreanOnly` | `true`면 한글을 지원하는 게임(`supportsKr`가 `true`)만. 모르는 게임(`null`)도 빠진다. **DB 결과에만 쓴다.** ITAD 결과에는 한글 지원 정보가 없어서 거르지 않는다(아래). `true`가 아니면 끈다(`all`과 같은 규칙) | `false` | `true` |
+| `hideMature` | `true`면 성인 게임(`mature`가 `true`)을 뺀다. 모르는 게임(`null`)은 남는다. DB 결과와 ITAD 결과 둘 다에 쓴다. `true`가 아니면 끈다(`all`과 같은 규칙) | `false` | `true` |
 
-**순서**: DB에서 찾은 결과는 제목이 검색어로 시작하는 게임이 먼저, 그다음 리뷰가 많은 순, 마지막으로 Steam 게임 번호 순이다. ITAD에서 찾은 결과는 ITAD가 준 순서(이름이 가까운 순) 그대로다.
+**순서**: DB에서 찾은 결과는 이름이 검색어로 시작하는 게임이 먼저, 그다음 리뷰가 많은 순, 마지막으로 Steam 게임 번호 순이다. `title`과 `titleKr` 중 하나라도 검색어로 시작하면 "시작하는 게임"이다. ITAD에서 찾은 결과는 ITAD가 준 순서(이름이 가까운 순) 그대로다.
+
+**필터와 ITAD**: `koreanOnly`, `hideMature`로 DB 결과가 0개가 되어도 지금처럼 ITAD 검색으로 넘어간다. ITAD 결과에는 `hideMature`만 쓰고(ITAD가 `mature: true`라고 한 게임을 뺀다) `koreanOnly`는 쓰지 않는다. 그래서 `koreanOnly=true`를 보내도 ITAD 결과(`source: "itad"`)에는 한글 지원을 모르는 게임(`supportsKr: null`)이 나온다. 화면은 `source`가 `"itad"`이면 "한글 지원만" 필터가 걸리지 않았다고 안내한다.
 
 **받는 것** (200). 모양은 `{ total, source, items }`이고, `source`에 따라 항목 모양이 다르다.
 
@@ -918,6 +975,9 @@ DB에서 찾았을 때(`source: "db"`). 항목은 ⑤ 할인 목록과 같은 �
       "appId": 9000340,
       "itadId": "019085ad-d7b1-7b53-b225-0000035e2982",
       "title": "Gambit Spire",
+      "titleKr": null,
+      "supportsKr": null,
+      "mature": null,
       "type": "game",
       "bannerUrl": null,
       "review": {"score": 85, "count": 3897},
@@ -932,6 +992,9 @@ DB에서 찾았을 때(`source: "db"`). 항목은 ⑤ 할인 목록과 같은 �
       "appId": 9000370,
       "itadId": "0190fe5f-f6a2-743e-811e-0000de049695",
       "title": "Rune Gambit",
+      "titleKr": null,
+      "supportsKr": null,
+      "mature": null,
       "type": "game",
       "bannerUrl": null,
       "review": {"score": 91, "count": 312},
@@ -956,6 +1019,9 @@ DB에 하나도 없거나 `source=itad`를 보냈을 때(`source: "itad"`). 아�
     {
       "appId": 620,
       "title": "Portal 2",
+      "titleKr": null,
+      "supportsKr": null,
+      "mature": false,
       "bannerUrl": "https://assets.isthereanydeal.com/018d937f-21e1-728e-86d7-9acb3c59f2bb/banner400.jpg",
       "inDb": false,
       "storeUrl": "https://store.steampowered.com/app/620/",
@@ -965,6 +1031,9 @@ DB에 하나도 없거나 `source=itad`를 보냈을 때(`source: "itad"`). 아�
     {
       "appId": 400,
       "title": "Portal",
+      "titleKr": null,
+      "supportsKr": null,
+      "mature": false,
       "bannerUrl": "https://assets.isthereanydeal.com/018d937f-1749-73f8-bf5a-8e0aa3cdd9ff/banner400.jpg",
       "inDb": true,
       "storeUrl": "https://store.steampowered.com/app/400/",
@@ -979,8 +1048,8 @@ DB에 하나도 없거나 `source=itad`를 보냈을 때(`source: "itad"`). 아�
 | --- | --- |
 | `total` | 찾은 전체 개수. ITAD에서 찾았을 때는 최대 20 |
 | `source` | `"db"`: 우리 DB에서 찾음. `"itad"`: DB에 없었거나 `source=itad`를 보내서 ITAD에서 찾음 |
-| `items` (db) | ⑤ 할인 목록 항목과 같은 칸(`appId`, `itadId`, `title`, `type`, `bannerUrl`, `review`, `tags`, `deal`)에 `verified`, `storeUrl`, `owned`, `wishlisted` |
-| `items` (itad) | `appId`, `title`, `bannerUrl`(ITAD 검색 결과에 그림이 있으면), `inDb`, `storeUrl`, `owned`, `wishlisted`. 가격·태그·평가는 없다 (상세를 열면 나온다) |
+| `items` (db) | ⑤ 할인 목록 항목과 같은 칸(`appId`, `itadId`, `title`, `titleKr`, `supportsKr`, `mature`, `type`, `bannerUrl`, `review`, `tags`, `deal`)에 `verified`, `storeUrl`, `owned`, `wishlisted`. `titleKr`, `supportsKr`, `mature`는 `game`의 값이고 모르면 `null`이다 |
+| `items` (itad) | `appId`, `title`, `titleKr`, `supportsKr`, `mature`, `bannerUrl`(ITAD 검색 결과에 그림이 있으면), `inDb`, `storeUrl`, `owned`, `wishlisted`. `titleKr`와 `supportsKr`는 ITAD가 주지 않아서 늘 `null`이다(`inDb: true`인 게임도 그렇다). `mature`는 ITAD 검색 결과의 성인 게임 여부이고, ITAD가 `true`나 `false`로 주지 않으면 `null`이다. 가격·태그·평가는 없다 (상세를 열면 나온다) |
 | `verified` | 리뷰 긍정 80% 이상이고 리뷰가 500개 이상이면 `true` (⑥ 게임 상세의 `verified`와 같은 규칙). `false`인 게임은 ③ 맞춤 추천에 나오지 않는다 |
 | `storeUrl` | Steam 상점 페이지 주소. 항상 있다 |
 | `inDb` | 우리 게임 목록(`game`)에 이미 있는 게임이면 `true`. `source=itad`로 찾으면 화면에 이미 나온 DB 결과가 여기서 `inDb: true`로 다시 나올 수 있다 |
@@ -991,9 +1060,9 @@ DB에 하나도 없거나 `source=itad`를 보냈을 때(`source: "itad"`). 아�
 
 1. `q`, `limit`, `offset`은 ⑤와 같은 함수로 검사한다(`shapes.ts`). `source`는 `itad`만 받는다.
 2. `source=itad`면 DB에서 찾지 않고 아래 5로 바로 간다.
-3. `game`에서 제목으로 찾는다. 기본은 `type`이 `game`이거나 `NULL`인 게임 전체이고, 리뷰 기준은 보지 않는다. `all=true`면 `game` 표 전체다. 할인 표는 `LEFT JOIN`으로 붙여서 할인 중이 아닌 게임도 나온다. 태그와 보유 여부와 위시리스트 여부는 한 쪽의 게임을 쿼리 한 번씩으로 읽는다(ITAD 결과도 보유 여부와 위시리스트 여부는 같은 방법으로 읽는다).
+3. `game`에서 `title`이나 `title_kr`로 찾는다(`LIKE ? ESCAPE '!'`, 둘 중 하나에 들어 있으면 됨). 기본은 `type`이 `game`이거나 `NULL`인 게임 전체이고, 리뷰 기준은 보지 않는다. `all=true`면 `game` 표 전체다. `koreanOnly=true`면 `supports_kr = 1`인 게임만, `hideMature=true`면 `mature = 1`인 게임을 뺀다. `total`도 같은 조건으로 센다. 할인 표는 `LEFT JOIN`으로 붙여서 할인 중이 아닌 게임도 나온다. 태그와 보유 여부와 위시리스트 여부는 한 쪽의 게임을 쿼리 한 번씩으로 읽는다(ITAD 결과도 보유 여부와 위시리스트 여부는 같은 방법으로 읽는다).
 4. 1개 이상이면 `source: "db"`로 답한다. 항목마다 리뷰 기준을 넘었는지(`verified`)를 붙인다.
-5. 0개면(또는 `source=itad`면) ITAD 제목 검색(`GET /games/search/v1`, 50개)으로 찾는다. 종류가 `game`인 것만 남긴다(DLC, 묶음 상품, 종류가 비어 있는 사운드트랙 등은 뺀다). 그 게임들의 ITAD 게임 ID로 Steam 앱 번호를 한 번에 찾고(`POST /lookup/shop/61/id/v1`), Steam 앱 번호가 없는 게임(다른 상점에만 있는 게임)은 뺀다. Steam 앱 번호가 여러 개면 우리 DB에 있는 번호를, 없으면 가장 작은 번호를 쓴다. 최대 20개.
+5. 0개면(또는 `source=itad`면) ITAD 제목 검색(`GET /games/search/v1`, 50개)으로 찾는다. 종류가 `game`인 것만 남긴다(DLC, 묶음 상품, 종류가 비어 있는 사운드트랙 등은 뺀다). 그 게임들의 ITAD 게임 ID로 Steam 앱 번호를 한 번에 찾고(`POST /lookup/shop/61/id/v1`), Steam 앱 번호가 없는 게임(다른 상점에만 있는 게임)은 뺀다. Steam 앱 번호가 여러 개면 우리 DB에 있는 번호를, 없으면 가장 작은 번호를 쓴다. 최대 20개. `hideMature=true`면 그중 ITAD의 `mature`가 `true`인 게임을 빼고, `total`도 뺀 뒤의 개수다. `koreanOnly`는 쓰지 않는다.
 6. ITAD 단계는 DB에 아무것도 쓰지 않고, ITAD 게임 정보(태그·회사)도 받지 않는다.
 7. 같은 검색어(앞뒤 공백을 떼고 대소문자를 무시)의 ITAD 결과는 결과가 있든 없든 서버 메모리에 10분 동안 기억하고 다시 묻지 않는다. DB 결과가 0개여서 간 검색과 `source=itad` 검색이 이 기억을 함께 쓴다. 같은 검색어가 동시에 두 번 오면 ITAD에는 한 번만 묻는다. ITAD 요청은 다른 ITAD 요청과 같은 간격(0.32초)을 지킨다.
 8. 서버에 `ITAD_API_KEY`가 없거나 ITAD가 실패하면 오류로 막지 않고 빈 결과(`{"total": 0, "source": "db", "items": []}`)를 준다. `source=itad`일 때도 같다. 실패는 서버 창에 남기고, 실패한 결과는 기억하지 않는다.
@@ -1014,6 +1083,8 @@ DB에 하나도 없거나 `source=itad`를 보냈을 때(`source: "itad"`). 아�
 - `deal`이 있으면 할인 표시를 하고, 할인 중이 아니면(`deal: null`, 또는 ITAD 결과) "Steam에서 보기" 버튼으로 `storeUrl`을 연다.
 - `owned`가 `true`면 "보유" 배지를, `wishlisted`가 `true`면 "찜함" 표시를 단다.
 - `verified`가 `false`면 "평가 적음"을 표시한다. 이런 게임은 맞춤 추천에는 나오지 않는다.
+- 이름은 `titleKr ?? title`처럼 한국어 이름이 있으면 그것을, 없으면 영어 이름을 보여 줄 수 있다. 한글로 검색해 찾은 게임은 `title`에 검색어가 없을 수 있다.
+- `koreanOnly=true`로 찾았는데 `source`가 `"itad"`이면, 그 결과는 한글 지원으로 거르지 않은 것이다(위 "필터와 ITAD").
 - "더 찾기": `source`가 `"db"`인 결과 맨 아래에 "더 찾기" 버튼을 두고, 누르면 같은 `q`에 `source=itad`를 붙여 부른다. 이미 화면에 있는 `appId`는 빼고 이어 붙인다. DB 결과가 0개면 서버가 알아서 ITAD 결과(`source: "itad"`)를 주므로 버튼이 필요 없다.
 - `source`가 `"itad"`인 항목을 눌러 ⑥ 상세를 열면 서버가 ITAD에서 정보를 받느라 1~2초 걸릴 수 있다. "불러오는 중"을 보여준다. 한 번 열면 그 게임은 DB에 들어가서, 다음 검색부터는 `source: "db"`로 나온다.
 - `total`이 0이면 "찾는 게임이 없어요"를 보여준다.
@@ -1028,6 +1099,13 @@ http://localhost:3000/games?q=lantern&userId=1
 
 ```
 http://localhost:3000/games?q=lantern&source=itad
+```
+
+한글 이름 검색과 필터는 실제 DB에서 본다(더미 DB는 `titleKr`이 비어 있다). 2026-11-23 실제 DB에서 첫 줄은 Tom Clancy's Rainbow Six® Siege(`titleKr` "톰 클랜시의 레인보우식스 시즈")가 나왔고, 둘째 줄은 `total`이 6에서 5로 줄었다(성인 게임 1개가 빠짐).
+
+```
+http://localhost:3000/games?q=레인보우식스
+http://localhost:3000/games?q=passion&hideMature=true
 ```
 
 ## ⑨ 내 게임: `GET /users/{userId}/library`
@@ -1064,7 +1142,7 @@ http://localhost:3000/games?q=lantern&source=itad
   "count": 17,
   "tasteTags": ["Strategy", "Resource Management", "4X", "Turn-Based", "Survival"],
   "items": [
-    {"appId": 9000010, "title": "Iron Crown: Dominion", "bannerUrl": null, "playtimeForever": 8880, "playtime2Weeks": 0, "lastPlayedAt": "2026-10-18T03:01:25.000Z", "matchPoint": 86}
+    {"appId": 9000010, "title": "Iron Crown: Dominion", "titleKr": null, "supportsKr": null, "mature": null, "bannerUrl": null, "playtimeForever": 8880, "playtime2Weeks": 0, "lastPlayedAt": "2026-10-18T03:01:25.000Z", "matchPoint": 86}
   ]
 }
 ```
@@ -1077,6 +1155,7 @@ http://localhost:3000/games?q=lantern&source=itad
 | `count` | 이번 쪽의 게임 수. 0이면 `items`는 `[]` |
 | `tasteTags` | 내 취향 태그 이름 1~5위(목록, 1위부터). ③ 맞춤 추천의 `reasons.matchedTags`에 붙는 "N위"와 같은 순위다. 플레이 기록(플레이 시간 1분 이상)이 있는 보유 게임이 없으면 `[]` |
 | `appId`, `title`, `bannerUrl` | Steam 게임 번호, 이름, 배너 그림 주소(없으면 `null`) |
+| `titleKr`, `supportsKr`, `mature` | 공통 "한국어 상점 정보". 모르면 `null` |
 | `playtimeForever` | 지금까지 플레이한 시간 (분). 화면은 60으로 나눠 시간으로 보여준다 |
 | `playtime2Weeks` | 최근 2주 동안의 플레이 시간 (분). 안 했으면 `0`. Steam에서 마지막으로 불러온 때의 값이다 |
 | `lastPlayedAt` | 마지막으로 플레이한 시각 (UTC). 백엔드에 넣은 Steam API 키(`STEAM_API_KEY`)를 발급받은 계정만 값이 있고, 다른 사용자는 늘 `null`이다. Steam이 키 주인이 아닌 계정에는 프로필이 공개여도 이 값을 주지 않기 때문이다(플레이 시간은 준다). 키 주인 계정도 한 번도 안 한 게임은 `null` |
@@ -1219,6 +1298,7 @@ const res2 = await fetch(`${API_BASE}/enter`, {
 - [x] ⑦ 질문하기 `/ask`: `llm` 폴더의 `askQuestion`에 연결한다. AI가 만든 SQL은 nl2sql 계정 연결로만 실행하고, 서버에 AI 설정이 없으면 501. 결과의 줄은 칸 순서대로 값이 든 목록으로 바꾼다
 - [x] 주기 작업 · 게임 정보 대기열: 게임 정보를 아직 받지 않은 게임(`itad_checked_at`이 빔)을 보유 플레이시간이 긴 순으로 ITAD에서 받고, 그다음 받은 지 7일이 넘은 보유 게임(플레이시간이 긴 순)과 위시리스트 게임을 다시 받는다. 서버를 켤 때 한 번, 그다음 1분마다, ① 입장과 ①-1 새로고침 뒤 바로
 - [x] 주기 작업 · 할인 갱신: 1시간마다(`DEAL_REFRESH_MINUTES`, 0이면 끔) ITAD에서 한국 Steam 할인을 끝까지 받아 `discounted_game`에 덮어쓴다. 성인 게임 할인도 받는다(`mature=true`). 종료 시각이 지난 할인은 매번 지우고, 이번에 안 온 할인은 끝까지 받았을 때만 지운다. 서버를 켤 때 마지막 갱신이 1시간보다 오래됐거나 할인이 없으면 바로 한 번
+- [x] 한국어 상점 정보: 게임이 나오는 응답(③④⑤⑥⑦⑧⑨)에 `titleKr`, `supportsKr`, `mature`(DB의 0/1/NULL을 false/true/null로), ⑥에만 `description`. ⑤는 `game` 값이 없으면 할인 표 값. ⑤⑧에 `koreanOnly`, `hideMature` 필터(⑧의 ITAD 결과는 `hideMature`만)와 `title_kr` 검색. 값은 DB에 채워진 것을 읽기만 하고, 서버가 새로 채우지는 않는다
 - [x] 주기 작업 · ITAD 키가 없을 때: 게임 정보 대기열과 할인 갱신이 돌지 않는다. 서버를 켤 때 서버 창에 경고를 한 줄 남긴다(⑥ 게임 상세의 키 설명과 같은 한 줄). 키가 있으면 남기지 않고, 키 값은 적지 않는다
 
 **백엔드가 꼭 지킬 것**

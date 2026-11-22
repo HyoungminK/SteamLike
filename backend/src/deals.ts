@@ -10,6 +10,8 @@
  * 4. 게임마다 평가, 태그, 할인 정보를 붙여 돌려준다.
  * 5. userId를 보내면 게임마다 그 사용자가 가진 게임인지(owned)와 위시리스트에 담은 게임인지(wishlisted)도 붙인다.
  *    화면은 "보유" 배지와 "찜함" 표시를 단다.
+ * 6. 게임마다 한국어 상점 정보(titleKr, supportsKr, mature)를 붙인다. game 표에 값이 없으면 할인 표의 값을 쓴다.
+ *    koreanOnly=true면 한글을 지원하는 게임만, hideMature=true면 성인 게임을 뺀 목록을 준다.
  *
  * 할인 정보는 할인 갱신(dealRefresh.ts)이 기본 1시간마다 ITAD에서 받아 둔 것이다.
  * 검색어 검사, 쪽 나누기, 게임 항목 모양은 게임 검색(search.ts)과 같은 것을 shapes.ts에서 가져다 쓴다.
@@ -19,8 +21,8 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
 import { ApiError } from './errors';
 import {
-  DEAL_COLUMNS, MIN_REVIEWS, MIN_SCORE, ON_SALE, likeContains, ownedAmong, ownedFlag, parseLimitOffset, parsePriceParam,
-  parseRateParam, parseSearch, parseUserId, tagsByApp, toGameItem, wishlistedAmong, wishlistedFlag,
+  DEAL_COLUMNS, MIN_REVIEWS, MIN_SCORE, ON_SALE, likeContains, ownedAmong, ownedFlag, parseKrFilters, parseLimitOffset,
+  parsePriceParam, parseRateParam, parseSearch, parseUserId, tagsByApp, toGameItem, wishlistedAmong, wishlistedFlag,
 } from './shapes';
 
 /** 할인 목록 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다. */
@@ -89,14 +91,23 @@ dealsRouter.get('/deals', async (req, res) => {
   }
 
   if (q.q !== undefined) {
-    // 제목 검색이다. 응답의 title과 같은 값에서 찾는다.
-    // game 표의 이름이 있으면 그 이름이고, 없으면 할인 정보에 붙은 이름이다.
-    // COALESCE는 앞의 값이 비어 있으면 뒤의 값을 쓴다.
+    // 제목 검색이다. 응답의 title이나 titleKr(한국어 상점 이름)과 같은 값에서 찾고, 둘 중 하나에만 들어 있어도 나온다.
+    // 둘 다 game 표의 값이 있으면 그 값이고, 없으면 할인 정보에 붙은 값이다.
+    // COALESCE는 앞의 값이 비어 있으면 뒤의 값을 쓴다. 한국어 이름을 모르면 그쪽은 비어 있어서(NULL) 맞지 않는 것으로 본다.
     // 검색어 검사(1~100자)와 %, _ 를 글자 그대로 찾는 방법은 ⑧ 게임 검색과 같은 shapes.ts의 함수를 쓴다
     const search = parseSearch(q.q);
-    where.push(`COALESCE(g.title, d.title) LIKE ? ESCAPE '!'`);
-    params.push(likeContains(search));
+    where.push(`(COALESCE(g.title, d.title) LIKE ? ESCAPE '!' OR COALESCE(g.title_kr, d.title_kr) LIKE ? ESCAPE '!')`);
+    params.push(likeContains(search), likeContains(search));
   }
+
+  // 한국어 상점 정보 필터 두 개다. all처럼 'true'일 때만 켠다(shapes.ts의 parseKrFilters).
+  // 보는 값은 응답의 supportsKr, mature와 같은 값이다. game 표의 값이 있으면 그 값이고, 없으면 할인 표의 값이다.
+  // 두 조건 모두 ? 자리가 없어서 params에 넣을 값이 없다
+  const { koreanOnly, hideMature } = parseKrFilters(q);
+  // 한글을 지원하는 게임만 남긴다. 모름(NULL)은 = 1에 맞지 않아서 빠진다
+  if (koreanOnly) where.push('COALESCE(g.supports_kr, d.supports_kr) = 1');
+  // 성인 게임만 뺀다. 모름(NULL)은 COALESCE의 마지막 값 0으로 바꿔서 남긴다
+  if (hideMature) where.push('COALESCE(g.mature, d.mature, 0) <> 1');
 
   // 최고 가격(원)이다. 할인가가 이 값 이하인 할인만 남긴다. 0 이상의 숫자만 받고, 보내지 않았으면 null이다.
   // 검사는 맞춤 추천의 가격 범위와 같은 shapes.ts의 parsePriceParam이 한다
@@ -132,13 +143,17 @@ dealsRouter.get('/deals', async (req, res) => {
 
   // Promise.all은 여러 일을 동시에 시작하고, 모두 끝날 때까지 기다린다.
   // 전체 개수 세기와 이번 쪽 읽기는 서로 기다릴 필요가 없어서 함께 보낸다.
-  // [[countRows], [rows]]는 두 쿼리 결과에서 각각 첫 칸, 곧 읽은 줄 목록만 꺼내 담는다는 뜻이다
+  // [[countRows], [rows]]는 두 쿼리 결과에서 각각 첫 칸, 곧 읽은 줄 목록만 꺼내 담는다는 뜻이다.
+  // 한국어 상점 정보 세 칸도 이름처럼 game 표의 값을 먼저 쓰고, 비어 있으면 할인 표의 값을 쓴다.
+  // all=true에서 game 표에 없는 상품은 할인 표의 값만 있다
   const [[countRows], [rows]] = await Promise.all([
     db.query<RowDataPacket[]>(`SELECT COUNT(*) AS total ${from}`, params),
     db.query<RowDataPacket[]>(
       `SELECT g.steam_app_id, d.itad_game_id,
               COALESCE(g.title, d.title) AS title, COALESCE(g.type, d.type) AS type,
               COALESCE(g.banner_url, d.image_url) AS banner_url,
+              COALESCE(g.title_kr, d.title_kr) AS title_kr, COALESCE(g.supports_kr, d.supports_kr) AS supports_kr,
+              COALESCE(g.mature, d.mature) AS mature,
               g.steam_review_score, g.steam_review_count,
               ${DEAL_COLUMNS}
          ${from}

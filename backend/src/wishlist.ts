@@ -4,13 +4,13 @@
  * 하는 일
  * 1. GET /users/{userId}/wishlist 요청을 받는다.
  * 2. 그 사용자가 Steam 위시리스트에 담은 게임을 DB에서 읽는다.
- * 3. 게임마다 평가와 지금의 한국 Steam 할인 정보를 붙인다.
+ * 3. 게임마다 평가와 지금의 한국 Steam 할인 정보, 한국어 상점 정보(titleKr, supportsKr, mature)를 붙인다.
  * 4. 할인 중인 게임을 위로 올리고, 몇 개가 할인 중인지(onSaleCount)를 함께 돌려준다.
  */
 import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
 import { db } from './db';
-import { DEAL_COLUMNS, ON_SALE, parseUserId, toDeal, toReview } from './shapes';
+import { DEAL_COLUMNS, KR_COLUMNS, ON_SALE, parseUserId, toDeal, toKrFields, toReview } from './shapes';
 import { requireUser } from './users';
 
 /** 위시리스트 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다. */
@@ -28,7 +28,7 @@ wishlistRouter.get('/users/:userId/wishlist', async (req, res) => {
   // 순서는 할인 중인 게임이 먼저이고 그 안에서는 할인율이 높은 순이다.
   // 그다음 할인하지 않는 게임을 이름 순으로 둔다. 이름까지 같으면 Steam 앱 번호 순이다
   const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT g.steam_app_id, g.title, g.banner_url, g.steam_review_score, g.steam_review_count,
+    `SELECT g.steam_app_id, g.title, g.banner_url, ${KR_COLUMNS}, g.steam_review_score, g.steam_review_count,
             ${DEAL_COLUMNS}
        FROM wishlist w
        JOIN game g ON g.steam_app_id = w.steam_app_id
@@ -42,6 +42,7 @@ wishlistRouter.get('/users/:userId/wishlist', async (req, res) => {
   const items = rows.map((r) => ({
     appId: r.steam_app_id,
     title: r.title,
+    ...toKrFields(r), // titleKr, supportsKr, mature 세 칸이다. 모르면 null이다
     bannerUrl: r.banner_url,
     review: toReview(r),
     deal: toDeal(r),
