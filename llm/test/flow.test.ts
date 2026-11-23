@@ -47,8 +47,8 @@ test('실행 오류 → 고침', async () => {
   assert.equal(log.filter((l) => l === 'release').length, 2); assert.equal(log.filter((l) => l.includes('NULL')).length, 2);
 });
 test('답할 수 없는 질문', async () => {
-  const r = await askQuestion({ question: '한국어 지원해?', uid: 1, country: 'KR', pool: fakePool([]), generator: gen([{ answerable: false, sql: null, reason: '언어 정보 없음' }]) as any });
-  assert.equal(r.status, 'unanswerable'); assert.equal(r.message, '언어 정보 없음');
+  const r = await askQuestion({ question: '내 컴퓨터에서 돌아가?', uid: 1, country: 'KR', pool: fakePool([]), generator: gen([{ answerable: false, sql: null, reason: '사양 정보 없음' }]) as any });
+  assert.equal(r.status, 'unanswerable'); assert.equal(r.message, '사양 정보 없음');
 });
 test('두 번 다 실패', async () => {
   const r = await askQuestion({ question: 'q', uid: 1, country: 'KR', pool: fakePool([]), generator: gen([{ answerable: true, sql: 'DELETE FROM game', reason: '' }, { answerable: true, sql: 'SELECT @app_uid', reason: '' }]) as any });
