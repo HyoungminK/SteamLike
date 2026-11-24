@@ -14,8 +14,8 @@
  * 4. user.ts: 입장, 새로고침, 내 정보, Steam에서 보유 게임 불러오기
  * 5. games.ts: 할인 목록, 게임 상세, 게임 검색
  * 6. my.ts: 위시리스트, 내 게임
- * 7. recommend.ts: 맞춤 추천, 추천 SQL 실행, 매칭 점수 (다음 단계에서 생김 · 지금은 recommendations.ts, recommendSql.ts, matchPoints.ts)
- * 8. ask.ts: 질문하기와 게임 카드 (다음 단계에서 바뀜 · 지금은 ask.ts, gameCards.ts)
+ * 7. recommend.ts: 맞춤 추천, 추천 SQL 실행, 매칭 점수, 내 취향 태그
+ * 8. ask.ts: 질문하기와 게임 카드
  * 9. steam.ts: Steam에 묻기 (다음 단계에서 바뀜 · 지금은 steam.ts, throttle.ts)
  * 10. itad.ts: ITAD에 묻기와 게임 정보 저장
  * 11. jobs.ts: 뒤에서 도는 할인 갱신과 게임 정보 대기열 (다음 단계에서 생김 · 지금은 dealRefresh.ts, infoQueue.ts)
@@ -33,7 +33,7 @@ import { startInfoQueue } from './infoQueue';
 import { hasItadKey } from './itad';
 import { loginRouter } from './login';
 import { myRouter } from './my';
-import { recommendationsRouter } from './recommendations';
+import { recommendRouter } from './recommend';
 import { userRouter } from './user';
 
 // const는 한 번 정하면 바꾸지 않는 이름이다. app이 서버 자체이고, 아래에서 규칙을 차례로 붙인다
@@ -53,7 +53,7 @@ app.get('/health', (_req, res) => {
 // 주소마다 담당 파일을 붙인다. 주석의 번호는 docs/api.md의 절 번호다
 app.use(userRouter); // ① 입장하기, ①-1 새로고침, ② 내 정보
 app.use(loginRouter); // ①-2 Steam으로 로그인
-app.use(recommendationsRouter); // ③ 맞춤 추천
+app.use(recommendRouter); // ③ 맞춤 추천
 app.use(myRouter); // ④ 위시리스트, ⑨ 내 게임
 app.use(gamesRouter); // ⑤ 할인 게임 목록, ⑥ 게임 상세(GET /games/{appId}), ⑧ 게임 검색(GET /games)
 app.use(askRouter); // ⑦ 질문하기

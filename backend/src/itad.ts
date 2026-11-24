@@ -17,7 +17,6 @@
 import 'dotenv/config';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { COUNTRY, db, MAX_UINT } from './common';
-import { forgetAllMatchPoints } from './matchPoints';
 import { getKoreanStoreInfo, type KrStoreInfo } from './steam';
 import { spacer } from './throttle';
 
@@ -534,7 +533,6 @@ function fetchShared(appId: number): Promise<InfoDone> {
  */
 export async function fetchGameInfo(appId: number): Promise<InfoResult> {
   const done = await fetchShared(appId);
-  if (done.scoresChanged) forgetAllMatchPoints();
   return done.result;
 }
 

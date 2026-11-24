@@ -21,7 +21,6 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { db, describeError } from './common';
 import { fetchGameInfoForQueue, hasItadKey, INFO_DAYS, type InfoResult } from './itad';
-import { forgetAllMatchPoints } from './matchPoints';
 
 const EVERY_MS = 60_000; // 1분(60,000밀리초)마다 확인한다
 // 연달아 이만큼 실패하면 ITAD가 안 되는 것으로 보고 이번 차례를 멈춘다.
@@ -102,7 +101,7 @@ async function runOnce(): Promise<void> {
       }
     }
   } finally {
-    if (scoresChanged > 0) forgetAllMatchPoints();
+    // 점수 기억을 없애서 여기서 할 일이 없다. 이 try와 scoresChanged는 5단계(jobs.ts)에서 정리한다
   }
   if (tried.length > 0) {
     console.log(`게임 정보 대기열: ${tried.length}개 (받음 ${count.saved} · ITAD에 없음 ${count.missing} · 실패 ${count.failed}`

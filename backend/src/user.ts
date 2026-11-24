@@ -13,7 +13,6 @@ import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/prom
 import { ApiError, db, findGamesInDb, parseUserId } from './common';
 import { wakeInfoQueue } from './infoQueue';
 import { lookupItadIds } from './itad';
-import { forgetMatchPoints } from './matchPoints';
 import {
   getOwnedGames, getPlayerSummary, getStoreItems, getWishlist, hasSteamKey, isSteamError, parseSteamInput, resolveVanity,
   type OwnedGame,
@@ -262,8 +261,7 @@ async function syncLibrary(userId: number, steamId: string): Promise<SyncResult>
   // 처음 보는 게임의 이름과 ITAD ID는 트랜잭션 밖에서 미리 받는다. 느린 Steam과 ITAD를 기다리는 동안 DB를 붙잡지 않으려는 것이다
   const newGames = await prepareNewGames(owned, wishlist);
   await replaceLibrary(userId, owned, wishlist, newGames);
-  // 보유 게임이 바뀌었을 수 있어서 이 사용자의 기억한 매칭 점수를 지우고, 새 게임의 태그를 채우게 게임 정보 대기열을 깨운다
-  forgetMatchPoints(userId);
+  // 새 게임의 태그를 채우게 게임 정보 대기열을 깨운다
   wakeInfoQueue();
   return { synced: true, isPrivate: false };
 }

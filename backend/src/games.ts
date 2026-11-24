@@ -16,7 +16,7 @@ import {
   toDeal, toGameCard, toGameItem, toKoreanFields, toReview,
 } from './common';
 import { fetchGameInfo, hasItadKey, INFO_DAYS, lookupSteamApps, pickAsset, searchTitles } from './itad';
-import { isDbError, runMatchQuery, toReasons } from './recommendSql';
+import { isDbError, runMatchQuery, toReasons } from './recommend';
 import { userExists } from './user';
 
 /** 할인 목록, 게임 상세, 게임 검색 주소를 맡는 묶음이다. index.ts가 서버에 붙인다. */
