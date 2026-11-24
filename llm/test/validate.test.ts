@@ -124,6 +124,9 @@ test('프롬프트: full 은 나라·용어·태그를 담고 basic 은 DDL 만'
   assert.match(full, /country_code = 'KR'/);
   assert.match(full, /Co-op\(협동\)/);
   assert.match(full, /steam_review_count >= 500/);
+  assert.match(full, /supports_kr = 1/);                 // 한글 지원은 이제 답할 수 있음
+  assert.match(full, /title_kr LIKE/);                   // 한국어 이름 검색
+  assert.doesNotMatch(full, /한국어 지원, 사양/);         // 답할 수 없는 질문 목록에서 빠짐
   for (const q of questions) assert.ok(!full.includes(q.question), `예시에 평가 질문이 들어 있음: ${q.question}`);
   const basic = buildSystemPrompt('basic', { country: 'KR' });
   assert.match(basic, /CREATE VIEW my_owned_game/);
