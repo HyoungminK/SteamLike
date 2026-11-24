@@ -7,7 +7,7 @@
  * 3. 포트를 연 직후 DB에 접속되는지 한 줄로 알린다.
  * 4. 뒤에서 도는 두 작업(게임 정보 대기열, 할인 갱신)을 시작한다.
  *
- * 읽는 순서 (아직 없는 파일은 다음 단계에서 생기고, 그때까지는 괄호 안의 옛 파일이 그 일을 한다)
+ * 읽는 순서
  * 1. index.ts: 지금 이 파일이다
  * 2. common.ts: DB 연결, 오류 처리, 여러 파일이 함께 쓰는 기준·검사·응답 묶음
  * 3. login.ts: Steam으로 로그인
@@ -16,9 +16,9 @@
  * 6. my.ts: 위시리스트, 내 게임
  * 7. recommend.ts: 맞춤 추천, 추천 SQL 실행, 매칭 점수, 내 취향 태그
  * 8. ask.ts: 질문하기와 게임 카드
- * 9. steam.ts: Steam에 묻기 (다음 단계에서 바뀜 · 지금은 steam.ts, throttle.ts)
+ * 9. steam.ts: Steam에 묻기와 요청 간격 지키기
  * 10. itad.ts: ITAD에 묻기와 게임 정보 저장
- * 11. jobs.ts: 뒤에서 도는 할인 갱신과 게임 정보 대기열 (다음 단계에서 생김 · 지금은 dealRefresh.ts, infoQueue.ts)
+ * 11. jobs.ts: 뒤에서 도는 게임 정보 대기열과 할인 갱신
  */
 // import는 다른 파일이나 패키지에서 값을 가져온다. 'dotenv/config'는 .env 파일의 설정을 process.env에 읽어 둔다.
 // 아래에서 HOST를 읽기 전에 먼저 해야 해서 맨 위에 둔다
@@ -27,10 +27,9 @@ import cors from 'cors';
 import express from 'express';
 import { askRouter } from './ask';
 import { checkDb, handleError, handleNotFound } from './common';
-import { startDealRefresh } from './dealRefresh';
 import { gamesRouter } from './games';
-import { startInfoQueue } from './infoQueue';
 import { hasItadKey } from './itad';
+import { startDealRefresh, startInfoQueue } from './jobs';
 import { loginRouter } from './login';
 import { myRouter } from './my';
 import { recommendRouter } from './recommend';

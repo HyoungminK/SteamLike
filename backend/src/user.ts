@@ -10,9 +10,9 @@
  */
 import { Router } from 'express';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
-import { ApiError, db, findGamesInDb, parseUserId } from './common';
-import { wakeInfoQueue } from './infoQueue';
+import { ApiError, cutText, db, findGamesInDb, parseUserId } from './common';
 import { lookupItadIds } from './itad';
+import { wakeInfoQueue } from './jobs';
 import {
   getOwnedGames, getPlayerSummary, getStoreItems, getWishlist, hasSteamKey, isSteamError, parseSteamInput, resolveVanity,
   type OwnedGame,
@@ -274,7 +274,7 @@ function makeGameTitle(appid: number, name: unknown): string {
   let title = '';
   if (typeof name === 'string') title = name.trim();
   if (title === '') title = `Steam App ${appid}`;
-  return [...title].slice(0, 255).join('');
+  return cutText(title, 255);
 }
 
 // 우리 game 표에 없는 게임의 이름, 평가, ITAD ID를 미리 받는다. 이미 있는 게임은 묻지도 바꾸지도 않는다.

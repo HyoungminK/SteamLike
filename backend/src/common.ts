@@ -228,6 +228,12 @@ export function makeStartsWithPattern(search: string): string {
   return `${escapeLike(search)}%`;
 }
 
+// 글자를 n자까지 자른다. DB 칸 길이를 넘지 않게 할 때 쓴다.
+// [...text]처럼 글자 하나씩 나눈 뒤 자르므로, 한글이나 이모지가 중간에 깨지지 않는다
+export function cutText(text: string, n: number): string {
+  return [...text].slice(0, n).join('');
+}
+
 // ---- 화면에 보낼 묶음
 
 /** deal 묶음에 필요한 칸들이다. 할인 표를 d로 붙인 쿼리에 끼워 넣는다. is_lowest는 지금 값이 역대 최저가 이하면 1이다. */
