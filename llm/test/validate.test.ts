@@ -124,8 +124,20 @@ test('프롬프트: full 은 나라·용어·태그를 담고 basic 은 DDL 만'
   assert.match(full, /country_code = 'KR'/);
   assert.match(full, /Co-op\(협동\)/);
   assert.match(full, /steam_review_count >= 500/);
+  assert.match(full, /supports_kr = 1/);                 // 한글 지원은 이제 답할 수 있음
+  assert.match(full, /title_kr LIKE/);                   // 한국어 이름 검색
+  assert.doesNotMatch(full, /한국어 지원, 사양/);         // 답할 수 없는 질문 목록에서 빠짐
   for (const q of questions) assert.ok(!full.includes(q.question), `예시에 평가 질문이 들어 있음: ${q.question}`);
   const basic = buildSystemPrompt('basic', { country: 'KR' });
   assert.match(basic, /CREATE VIEW my_owned_game/);
   assert.doesNotMatch(basic, /평가 좋은/);
+});
+
+test('last_played_at 은 값이 대부분 비어 있어 쓰지 않는다', () => {
+  bad('SELECT g.title FROM my_owned_game o JOIN game g ON g.steam_app_id = o.steam_app_id ORDER BY o.last_played_at DESC', /last_played_at.*playtime_2weeks_minutes/);
+  bad('SELECT `last_played_at` FROM my_owned_game', /last_played_at/);
+  ok("SELECT title FROM game WHERE title = 'last_played_at'"); // 문자열 안은 괜찮음
+  for (const v of ['basic', 'full'] as const) {
+    assert.doesNotMatch(buildSystemPrompt(v, { country: 'KR' }), /last_played_at/, `${v} 프롬프트에 last_played_at 이 보임`);
+  }
 });

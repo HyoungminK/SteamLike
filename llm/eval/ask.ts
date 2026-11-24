@@ -36,6 +36,7 @@ try {
   });
   if (res.status === 'ok') {
     console.log(`\n결과 ${res.rows.length}행 (DB ${res.dbMs}ms)`);
+    console.log(`게임 번호(gameIds): ${res.gameIds.length ? res.gameIds.join(', ') : '없음'}`);
     console.table(res.rows);
   }
 } finally {

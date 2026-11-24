@@ -106,12 +106,53 @@ app.post('/api/ask', async (req, res) => {
     country: req.session.country ?? 'KR',
     pool: nl2sqlPool, generator, tagNames,
   });
-  res.json(result); // { status: 'ok' | 'unanswerable' | 'failed', message, sql, columns, rows, attempts }
+  res.json(result); // { status: 'ok' | 'unanswerable' | 'failed', message, sql, columns, rows, gameIds, attempts }
 });
 ```
 
 - `pool`에는 **반드시 nl2sql 계정 풀**을 넘긴다. root 풀을 넘기면 권한 방어가 사라진다.
 - 화면에는 `rows`를 표로, `message`(LLM의 한 줄 설명)와 `sql`을 함께 보여 주면 "어떻게 답을 찾았는지"가 드러난다.
+
+### 게임 번호로 받기 (`gameIds`)
+
+게임 목록을 답한 질문이면 `result.gameIds`에 게임 번호(`steam_app_id`) 목록이 들어 있다. 백엔드는 이 번호로 자기 쪽 게임 카드(제목·그림·가격·매칭 점수)를 그리면 된다.
+
+| 질문 | `gameIds` | `columns` |
+|---|---|---|
+| "70% 넘게 할인하는 RPG" | `[1091500, 292030, …]` (결과 순서 그대로) | `steam_app_id, title, sale_price, discount_rate` |
+| "내 위시리스트 몇 개야?" | `[]` (게임 목록이 아님) | `games` |
+| 답할 수 없음·실패 | `[]` | `[]` |
+
+- 순서는 SQL 결과 순서(할인율 순, 플레이시간 순 등) 그대로이고, 중복은 빠진다.
+- 프롬프트 규칙 6이 게임 목록이면 첫 열에 `steam_app_id`를 넣게 한다. LLM이 빠뜨리면(제목 열은 있는데 번호 열이 없음) 한 번 더 요청한다. 그래도 안 되면 표(`columns`, `rows`)는 그대로 주고 `gameIds`만 빈 목록이 된다.
+- `columns`에도 `steam_app_id`가 들어 있다. 표를 그대로 화면에 보여 준다면 백엔드에서 이 열을 빼고 보내면 된다.
+
+```ts
+// backend/src/ask.ts 의 성공 응답 예시
+const idCol = result.columns.findIndex((c) => c.toLowerCase() === 'steam_app_id');
+res.json({
+  question: result.question,
+  message: result.message,
+  sql: result.sql,
+  gameIds: result.gameIds,                                   // 게임 카드용 번호 목록
+  columns: result.columns.filter((_, i) => i !== idCol),     // 표에서는 번호 열을 숨김
+  rows: toRows(result).map((row) => row.filter((_, i) => i !== idCol)),
+});
+```
+
+### 한글 지원·성인 게임·한국어 이름 (2026-11 스키마 변경)
+
+`game`과 `discounted_game`에 새로 생긴 칸 4개를 LLM이 쓴다.
+
+| 칸 | 질문 예 | LLM이 쓰는 조건 |
+|---|---|---|
+| `supports_kr` | "한글 되는 할인 게임" | `supports_kr = 1` (NULL은 모름이라 빼고 셈) |
+| `mature` | "성인 게임 빼고" | `(mature = 0 OR mature IS NULL)`. 질문에서 말할 때만 건다 |
+| `title_kr` | "엘든 링 할인해?" | `title LIKE … OR title_kr LIKE …` |
+| `description` | "좀비 나오는 게임" | `description LIKE …` (태그·이름으로 안 될 때만, 화면 열로는 안 넣음) |
+
+- 이 칸들을 채우는 코드가 백엔드에 들어오기 전에는 값이 비어 있어서, "한글 지원" 같은 질문의 결과가 0개일 수 있다.
+- DB가 새 `01_schema.sql`로 만들어져 있어야 한다. 예전 DB에서 이 칸을 쓰면 `Unknown column` 오류가 나고, LLM이 한 번 고쳐 보다가 실패한다.
 
 ## 보안: 세 겹 방어
 
@@ -120,6 +161,8 @@ app.post('/api/ask', async (req, res) => {
 | ① 검사기 | `src/validate.ts` | 여러 문장, 조회가 아닌 문장, 8개 밖 테이블, `@` 변수 조작, `/*! */`·`/*+ */`, SLEEP 등, 무제한 결과 |
 | ② DB 계정 | `db/04_nl2sql_setup.sql` | nl2sql 계정은 8개 객체에 SELECT만. 남의 데이터 테이블(owned_game 등)은 권한 없음 |
 | ③ 뷰·실행 제한 | 04 + `src/run.ts` | `my_*` 뷰는 `@app_uid` 사용자 것만 보임. 3초 넘는 쿼리 중단. 연결을 돌려주기 전 `@app_uid = NULL` |
+
+`my_owned_game.last_played_at`(마지막 플레이 시각)은 LLM에게 보여 주지 않고 ①에서 거부한다. Steam API가 이 값을 **API 키 주인 계정에만** 줘서 다른 사용자는 거의 다 비어 있기 때문이다. "최근에 한 게임"은 `playtime_2weeks_minutes`(최근 2주 플레이시간)로 답하고, "마지막으로 언제 했어?"는 답할 수 없는 질문으로 처리한다.
 
 `@`는 ②③으로 막을 수 없는 유일한 구멍이다(`06_nl2sql_account_check.sql`의 10번). 그래서 ①에서 반드시 거부한다. `/*+ MAX_EXECUTION_TIME(…) */` 힌트는 세션의 3초 제한을 덮어쓸 수 있어서 함께 막는다.
 

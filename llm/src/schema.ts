@@ -23,7 +23,9 @@ export const DB_OBJECTS: DbObject[] = [
       { name: 'steam_app_id', type: 'INT UNSIGNED', desc: '게임 번호 → game.steam_app_id' },
       { name: 'playtime_minutes', type: 'INT UNSIGNED', desc: '총 플레이시간(분). 시간 = /60' },
       { name: 'playtime_2weeks_minutes', type: 'INT UNSIGNED', desc: '최근 2주 플레이시간(분). 0이면 요즘 안 함' },
-      { name: 'last_played_at', type: 'DATETIME', desc: '마지막으로 플레이한 시각 (NULL 가능)' },
+      // last_played_at 은 뷰에 있지만 LLM에게 보여 주지 않는다.
+      // Steam API(rtime_last_played)가 API 키 주인 계정에만 값을 줘서, 다른 사용자는 거의 다 NULL 이다.
+      // 이 열로 정렬·조건을 걸면 틀린 답이 나오므로 검사기(validate.ts)에서도 거부한다.
     ],
   },
   {
@@ -40,7 +42,11 @@ export const DB_OBJECTS: DbObject[] = [
       { name: 'steam_app_id', type: 'INT UNSIGNED PK', desc: 'Steam 게임 번호' },
       { name: 'itad_game_id', type: 'CHAR(36) UNIQUE', desc: 'ITAD 게임 번호 → discounted_game.itad_game_id 와 JOIN (NULL 가능)' },
       { name: 'title', type: 'VARCHAR(255)', desc: '게임 제목 (대부분 영어, 일부 한국어)' },
+      { name: 'title_kr', type: 'VARCHAR(255)', desc: '한국어 게임 이름 (NULL 이면 없음). 이름으로 찾을 때 title 과 함께 LIKE 로 본다' },
+      { name: 'description', type: 'TEXT', desc: '게임 소개 글 (NULL 가능). 길어서 SELECT 열로 넣지 않는다. 태그·이름으로 안 찾아지는 내용만 LIKE 로 찾는다' },
       { name: 'type', type: 'VARCHAR(20)', desc: "'game', 'dlc' 등" },
+      { name: 'mature', type: 'TINYINT(1)', desc: '성인 게임 여부: 1 성인, 0 일반, NULL 모름' },
+      { name: 'supports_kr', type: 'TINYINT(1)', desc: '한글 지원 여부: 1 지원, 0 미지원, NULL 모름' },
       { name: 'release_date', type: 'DATE', desc: '출시일 (NULL 가능)' },
       { name: 'banner_url', type: 'VARCHAR(500)', desc: '배너 이미지 주소' },
       { name: 'steam_review_score', type: 'TINYINT UNSIGNED', desc: 'Steam 긍정 평가 비율(%) 0~100 (NULL 가능)' },
@@ -56,7 +62,11 @@ export const DB_OBJECTS: DbObject[] = [
       { name: 'country_code', type: 'CHAR(2) PK', desc: "나라 코드 ('KR', 'US' ...)" },
       { name: 'itad_game_id', type: 'CHAR(36) PK', desc: 'ITAD 게임 번호 → game.itad_game_id' },
       { name: 'title', type: 'VARCHAR(255)', desc: '게임 제목' },
+      { name: 'title_kr', type: 'VARCHAR(255)', desc: '한국어 게임 이름 (NULL 이면 없음)' },
       { name: 'type', type: 'VARCHAR(20)', desc: "'game', 'dlc' 등" },
+      { name: 'description', type: 'TEXT', desc: '게임 소개 글 (NULL 가능). SELECT 열로 넣지 않는다' },
+      { name: 'mature', type: 'TINYINT(1)', desc: '성인 게임 여부: 1 성인, 0 일반, NULL 모름' },
+      { name: 'supports_kr', type: 'TINYINT(1)', desc: '한글 지원 여부: 1 지원, 0 미지원, NULL 모름' },
       { name: 'regular_price', type: 'DECIMAL(12,2)', desc: '정가 (그 나라 통화)' },
       { name: 'sale_price', type: 'DECIMAL(12,2)', desc: '할인가 (그 나라 통화). "얼마 이하"는 이 열' },
       { name: 'discount_rate', type: 'TINYINT UNSIGNED', desc: '할인율(%) 0~100' },

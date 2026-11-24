@@ -1,30 +1,106 @@
 # backend
 
-Node.js + TypeScript API 서버 (담당: 백엔드)
+Node.js + TypeScript API 서버 (담당: 백엔드). 주소마다 무엇을 보내고 받는지는 [docs/api.md](../docs/api.md)에, 처음 켜는 순서는 저장소 맨 위 [README.md](../README.md)에 있다.
 
-- 추천: 같은 DB 연결에서 ① `db/03_recommend.sql`의 `WITH` 앞에 있는 SET 줄(SQL 작성자가 정한 기본값)을 한 문장씩 실행하고 ② `SET @uid = ?, @cc = ?, @min_score = ?, @min_reviews = ?, @min_match = ?, @priority = ?, @app = ?, @page = ?, @only_discount = ?, @min_cut = ?, @max_cut = ?, @min_price = ?, @max_price = ?`(13개, 쓰지 않는 할인 조건도 0이나 NULL로 매번)로 덮어쓴 뒤 ③ `WITH`부터 끝까지를 실행한다. 13개가 아닌 변수(예: `@cluster_threshold`)는 SET 줄의 값이 쓰인다. `WITH` 앞에 `@변수`에 넣는 SET이 아닌 문장이 있거나, 쓰려는 변수가 SQL에 없으면 500으로 알린다. 다만 `onSaleOnly=true`인데 `@only_discount`가 없으면 아직 없는 기능이라 501 `NOT_IMPLEMENTED`로 알린다(지금 저장소 SQL이 그렇다). SQL 파일은 읽어서 나눈 결과를 기억하고, 파일 수정 시각이 바뀌었을 때만 다시 읽는다. 바뀌면 ⑨ 내 게임이 기억해 둔 점수와 취향을 모두 지운다 (`src/recommendSql.ts`). 게임 상세와 내 게임은 이 계산이 DB 오류(MySQL 오류 번호가 있는 오류, 예: 평점 50% 미만 게임의 1690)를 내면 서버 창에 남기고 그 점수만 null로 준다. ③ `onSaleOnly`와 할인율·가격 범위는 `src/recommendations.ts`가 검사한다
-- 동기화(불러오기): ① 입장할 때 Steam GetOwnedGames·GetWishlist로 보유 게임·위시리스트를 바꾼다 (`db/collect.mjs`와 같은 순서와 요청 간격). ①과 ①-1 새로고침이 같은 `syncLibrary`를 쓴다 (`src/steamSync.ts`). ①은 새 사용자이거나 Steam에 마지막으로 물은 지 5분이 넘었을 때만 불러온다. 이 시각은 서버 메모리에 사용자마다 적는다(500명까지, 넘으면 오래 안 쓴 사용자부터 잊음). 불러오기가 성공하거나 비공개로 끝나면 적고, 이미 있는 사용자의 불러오기가 Steam 문제(오류, 10초 시간 초과, 키가 틀림)로 실패해도 적는다. 새 사용자의 첫 불러오기가 실패했을 때와 DB 오류처럼 Steam 문제가 아닌 실패는 적지 않아서, 바로 다시 입장해도 다시 불러온다. 기억이 없으면(서버를 다시 켰을 때) DB의 `last_library_synced_at`으로 판단한다. 이미 있는 사용자는 Steam이 실패해도 DB 값으로 200(`synced: false`, 서버 창에 경고 한 줄)이고, 새 사용자는 502 `STEAM_ERROR`다 (`src/enter.ts`)
-- 사용자 확인: 사용자 번호를 받는 API는 `src/users.ts`의 함수(`requireUser`, `userExists`, `findUserSummary`)로 확인하고, 없으면 모두 같은 404 `USER_NOT_FOUND`로 답한다
-- 닉네임과 프로필 사진: 새 사용자는 Steam GetPlayerSummaries로 닉네임(`personaname`)과 프로필 사진 주소(`avatarfull`)를 먼저 받아 INSERT 한 번에 같이 넣는다. 사진 주소는 `steam_user.profile_url`(Steam 프로필 사진 주소) 칸에 둔다. 꼭 있어야 하는 값은 닉네임 하나다. 사진이 비었거나, https 주소가 아니거나, 500자를 넘으면 그 칸을 빈 글자로 두고 그대로 만든다(서버 창에 `프로필 사진: 사용자 … · profile_url을 빈 글자로 저장 (까닭)`). Steam 프로필 페이지 주소(`profileurl`)는 받지 않는다. Steam이 그 사용자를 안 주면 404 `STEAM_ID_NOT_FOUND`, 닉네임을 받기 전에 Steam이 실패하면 502 `STEAM_ERROR`로 끝나고 사용자를 만들지 않는다. **`STEAM_API_KEY`가 없으면 새 사용자를 만들 수 없다** (404, 서버 창에 이유가 남음). 이미 있는 사용자는 키가 없어도 입장한다. 불러올 때마다(①의 5분 규칙, ①-1 새로고침) 두 값도 갱신하고, 게임 세부 정보가 비공개여도 갱신한다. 닉네임이 빈 사용자는 5분과 상관없이 다시 불러온다. 응답에는 `nickname`(DB 칸과 같은 이름), `avatarUrl`(DB의 `profile_url`에서 읽음. 빈 글자이거나 `https://steamcommunity.com/`으로 시작하는 예전 값이면 `null`), `profileUrl`(DB에서 읽지 않고 `steamId`로 만든 프로필 페이지 주소)로 나간다. 사진은 DB에서 읽으므로 입장할 때 사진 때문에 Steam에 묻지 않는다 (`src/enter.ts`, `src/steamSync.ts`, `src/steam.ts`, `src/users.ts`)
-- 할인 목록 보유·위시리스트 표시: ⑤ `GET /deals?userId=`면 항목마다 `owned`와 `wishlisted`. 한 쪽의 게임을 표마다 쿼리 한 번으로 본다 (`src/shapes.ts`의 `ownedAmong`, `wishlistedAmong`). ⑧ 게임 검색도 같은 규칙이고(DB, ITAD 결과 둘 다), ③ 맞춤 추천은 추천 SQL을 고치지 않고 결과를 받은 뒤 항목마다 `wishlisted`를 붙인다 (`src/recommendations.ts`)
-- 게임 검색: ⑧ `GET /games?q=`는 `game`에서 제목으로 찾고(할인 여부 상관없음, 기본은 종류가 game이거나 모르는 게임 전체, 리뷰 기준은 보지 않고 `verified`로 알림), 0개이거나 `source=itad`("더 찾기")면 ITAD 제목 검색 → Steam 앱 번호 Lookup(종류가 game이고 Steam 앱 번호가 있는 것만, 최대 20개). 검색은 DB에 쓰지 않고, ITAD 결과는 검색어별로 10분 서버 메모리에 기억한다 (`src/search.ts`)
-- Steam으로 로그인: ①-2 `GET /auth/steam`은 브라우저를 Steam OpenID 2.0 로그인 화면으로 302로 보내고, `GET /auth/steam/return`은 돌아온 `openid.*` 값의 모양(mode, op_endpoint, return_to, claimed_id와 identity, signed)을 본 뒤 Steam에 `check_authentication`으로 서명을 물어 `is_valid:true`일 때만 `{FRONTEND_URL}/?steamId=17자리`로 보낸다. 취소는 `?steamLogin=cancel`, 그 밖의 실패는 `?steamLogin=fail`이고 서버 창에 까닭을 한 줄 남긴다(SteamID와 받은 값은 적지 않음). JSON으로 답하지 않고 DB, 토큰, 세션을 쓰지 않는다. 본인 인증이 아니라 SteamID를 찾아 주는 기능이고, 화면이 그 SteamID로 ① 입장하기를 부른다. 주소는 `.env`의 `BACKEND_URL`(기본 `http://localhost:3000`)과 `FRONTEND_URL`(기본 `http://localhost:5173`) (`src/steamLogin.ts`)
-- 새로고침: ①-1 `POST /users/{userId}/refresh`는 ①과 같은 불러오기(`src/steamSync.ts`의 `syncLibrary`)를 5분 규칙 없이 한다. 같은 사용자는 10초에 한 번(서버 메모리), 이미 진행 중인 불러오기(① 포함)는 Steam에 다시 묻지 않고 함께 기다리며, 끝나면 게임 정보 대기열을 깨운다. Steam이 실패하면 ①과 달리 502 `STEAM_ERROR`를 그대로 준다. 새로고침으로 물은 것도 ①의 5분 규칙이 보는 시각에 적힌다 (`src/refresh.ts`)
-- 내 게임 매칭 점수: ⑨ `GET /users/{userId}/library`의 `matchPoint`는 ⑥ 게임 상세와 같은 함수(`src/recommendSql.ts`의 `runMatchQuery`)로 게임마다 구해 같은 값이 나온다. `sort=MATCH`는 보유 게임 전체, 다른 순서는 그 쪽의 게임만 구한다. 넷씩 동시에 구하고, 구한 점수와 내 취향 태그(`tasteTags`)를 사용자마다 서버 메모리에 기억한다(실제 DB 148개: 처음 약 0.6초, 다음부터 수십 ms. 사용자 500명까지). 바뀐 게 없으면 지우지 않는다. 그 사용자의 불러오기가 보유 게임 목록이나 플레이 시간(총, 2주)을 바꾸면 그 사용자 것을, 게임 정보 중 점수에 쓰이는 값(태그, 개발사·배급사, 평점, 종류)이 실제로 바뀌면 모두(⑥ 게임 상세는 바로, 게임 정보 대기열은 한 차례가 끝날 때 한 번), 추천 SQL 파일의 수정 시각이 바뀌면 모두 지운다. 10분이 지나도 다시 구한다 (`src/matchPoints.ts`)
-- 주기 작업 (서버가 켜져 있는 동안. ITAD 요청은 모두 같은 320ms 간격). ITAD 키가 없으면 둘 다 하지 않고, 서버를 켤 때 서버 창에 경고를 한 줄(`ITAD_API_KEY가 없어서 게임 정보 받기(태그·회사)와 할인 갱신을 하지 않음. 새로 들어온 게임은 태그가 없어 내 게임 점수와 추천에 쓰이지 않음`) 남긴다. 키가 있으면 남기지 않는다 (`src/index.ts`)
-  - 게임 정보 대기열 (`src/infoQueue.ts`): `itad_checked_at`이 빈 게임의 태그·회사·리뷰를 보유 플레이시간이 긴 순으로 ITAD에서 받고, 그다음 받은 지 7일(`INFO_DAYS`, ⑥ 상세 화면과 같은 값)이 넘은 보유 게임(플레이시간이 긴 순)과 위시리스트 게임을 다시 받는다. 다시 받을 때는 ITAD 번호도 Lookup으로 다시 확인한다. 서버를 켤 때 한 번, 그다음 1분마다, ① 입장과 ①-1 새로고침 뒤 바로
-  - 할인 갱신 (`src/dealRefresh.ts`): `DEAL_REFRESH_MINUTES`분마다(기본 60, 0이면 끔) ITAD에서 한국 Steam 할인을 끝까지 받아 `discounted_game`에 덮어쓴다. 성인 게임 할인도 받는다(ITAD는 청하지 않으면 빼고 주어서 `src/itad.ts`의 `getDealsPage`가 `mature=true`를 붙임). 종료 시각이 지난 할인은 매번 지우고, 이번에 안 온 할인은 끝까지 받았을 때만 지운다(300쪽 = 6만 개를 넘으면 멈추고 지우지 않음). 서버를 켤 때 마지막 갱신이 그보다 오래됐거나 할인이 없으면 바로 한 번
-- 질문하기: ⑦ `POST /users/{userId}/ask`는 `llm` 폴더의 NL2SQL 모듈(`askQuestion`)에 질문을 넘긴다. 모듈이 AI로 SQL을 만들고, 검사기로 검사하고, nl2sql 계정 연결에서 `SET @app_uid = ?` → SQL 한 문장 → `SET @app_uid = NULL`로 실행한다. AI의 SQL은 nl2sql 계정 연결로만 실행하고 `src/ask.ts`는 `db.ts`를 가져오지 않는다. `llm` 폴더는 서버를 켤 때가 아니라 질문하기를 처음 쓸 때 불러온다(`import type`으로 타입만 가져오고, 함수는 `import()`로 한 번 불러와 기억). AI와 연결은 첫 요청 때 한 번 만들고, 태그 이름은 10분 기억한다. 같은 사용자의 같은 질문(앞뒤 공백을 뗀 글자가 같음)은 처리 중이면 그 결과를 함께 받고, 1분 안에 성공(200)한 것이 있으면 그 결과를 그대로 준다(AI 0번, 질문 200개까지, 실패는 기억하지 않음). `LLM_API_KEY`나 `NL2SQL_DB_PASSWORD`가 비었거나, `NL2SQL_DB_USER`가 `DB_USER`와 같거나, `llm` 폴더를 불러오지 못하면 501로 답한다. nl2sql 계정으로 DB에 붙지 못하거나(MySQL 1045, 1044) 태그 이름을 읽을 권한이나 뷰가 없으면(1142, 1143, 1146) 500이 아니라 501("질문하기는 서버의 DB 설정이 끝나지 않아서 아직 쓸 수 없어요.")로 답하고 서버 창에 까닭과 오류 번호를 남긴다. 성공 응답에는 결과 표에서 찾은 게임의 카드 목록 `games`가 붙는다. Steam 앱 번호 칸(`steam_app_id`, `app_id`, `appid`)이 있을 때만 그 값으로 찾고(없으면 `games: []`, 제목으로는 찾지 않음), ⑧ 게임 검색과 같은 모양에 `wishlisted`를 더한다. 이 조회는 AI의 SQL이 아니라 `src/gameCards.ts`에 정해 둔 SQL(값은 `?` 자리에만)이고, 1분 기억과 상관없이 요청마다 새로 읽으며, DB 오류면 `games`만 `[]`로 준다. 요청마다 서버 창에 한 줄(사용자 번호, 결과, 시도 횟수, LLM·DB 시간, 실패 단계와 오류, 게임 카드 수)을 남기고, 그 줄에 키나 비밀번호 값이 섞이면 이름으로 바꿔 가린다 (`src/ask.ts`)
-- 서버 창 오류 안내 (`src/serverLog.ts`): 예상하지 못한 오류(500), 포트를 못 연 경우, 서버를 켤 때의 DB 확인, 뒤에서 도는 작업(할인 갱신, 게임 정보 대기열)과 매칭 점수의 DB 오류, ITAD·Steam의 키 틀림(401·403)·너무 잦음(429)·대답 없음을 `언제/어디/무엇/원인/해결/자세히` 블록으로 서버 창에 찍는다. MySQL 오류 번호와 오류 코드(ECONNREFUSED, 1045, 1049, 1146, 1054, 1267, 1690, 1064, EADDRINUSE 등)로 원인과 해결을 고르고, 모르는 오류는 오류 이름, 설명, 스택 8줄을 붙인다. 같은 원인은 1분 안에 블록을 다시 찍지 않고 1분마다 더 난 횟수만 한 줄로 찍는다. `.env`의 키와 비밀번호 값, SteamID, MySQL 계정 이름과 DB 이름, SQL 원문(mysql2 오류의 `sql` 칸)은 찍지 않는다. 서버를 켜면 `SELECT 1`과 information_schema로 표 9개를 확인하고, 문제가 없으면 `DB 연결 확인: 표 9개 모두 있음` 한 줄만 찍는다(문제가 있어도 서버는 켜 둠, `src/db.ts`의 `checkDbOnStart`). 화면에 가는 응답(상태 코드, error, message)은 바뀌지 않는다
+## 실행
 
-설정은 `.env.example`을 `.env`로 복사해서 채운다. `.env`는 저장소에 올리지 않는다.
+- 설치: 이 폴더에서 `npm install` 한 번이면 된다. 끝에 `postinstall`이 `llm` 폴더의 패키지도 `npm ci`로 설치한다(`llm/node_modules`). 질문하기가 `llm/src/index.ts`를 가져다 쓰고, 그 파일들이 쓰는 mysql2는 `llm/node_modules`에서 찾기 때문이다.
+- 켜기: `npm run dev`. 파일을 고치면 서버가 저절로 다시 켜진다(`tsx watch src/index.ts`).
+- 타입 검사: `npm run typecheck`(`tsc --noEmit`). `llm` 폴더의 파일도 함께 검사한다.
+- 설정: `.env.example`을 `.env`로 복사해서 채운다. 이름마다 꼭 넣어야 하는지, 비우면 어떻게 되는지가 `.env.example`의 주석에 있다. `.env`는 저장소에 올리지 않는다.
+- 서버는 기본으로 `127.0.0.1:3000`에서만 받는다(이 컴퓨터 안에서만). 다른 컴퓨터에서 붙어야 할 때만 `.env`에 `HOST=0.0.0.0`을 넣는다. 그러면 같은 망의 누구나 붙을 수 있고, 공용 Wi-Fi에서는 Windows 방화벽 허용 창이 뜬다.
 
-설치는 이 폴더에서 `npm install` 한 번이면 된다. 끝에 `postinstall`이 `llm` 폴더의 패키지도 `npm ci`로 설치한다(`llm/node_modules`). 질문하기가 `llm/src/index.ts`를 가져다 쓰고, 그 파일들이 쓰는 mysql2는 `llm/node_modules`에서 찾기 때문이다. `llm` 폴더에서 따로 `npm install`할 필요는 없다. main을 받은 뒤 이 설치를 빼먹어 `llm/node_modules`가 없어도 서버와 다른 기능은 켜지고, 질문하기만 501로 답하며 서버 창에 `llm 폴더 패키지가 설치되지 않음`을 남긴다. 타입 검사는 `npm run typecheck`이고, `llm` 폴더의 파일도 함께 검사한다.
+## 파일 구조
 
-서버는 기본으로 `127.0.0.1:3000`에서만 받는다(이 컴퓨터 안에서만). 브라우저·프론트 개발 서버·curl은 그대로 `http://localhost:3000`으로 붙는다. 다른 컴퓨터에서 붙어야 할 때만 `.env`에 `HOST=0.0.0.0`을 넣는다. 그러면 같은 망의 누구나 붙을 수 있고, 공용 Wi-Fi에서는 Windows 방화벽 허용 창이 뜬다.
+`src` 폴더의 파일 11개다. 처음 읽을 때는 이 표의 순서로 읽는다(`src/index.ts` 맨 위 주석의 읽는 순서와 같다). 파일마다 맨 위 주석에 "하는 일"이 번호로 적혀 있고, 주소를 맡는 함수에는 "꺼내기 · 검사", "찾기", "보내기" 단계 표시가 있다. 바꿀 만한 값 바로 위에는 `// 바꾸려면:` 주석이 있다.
 
-키 없이 더미 DB로 시험할 때는 DB에 이미 있는 사용자(더미 1~5번, `76561198000000001`~`76561198000000005`)로만 입장할 수 있다.
+| 파일 | 맡은 주소나 일 | 옛 파일 |
+| --- | --- | --- |
+| `index.ts` | 서버를 켜고, 주소마다 담당 파일을 붙이고, 뒤에서 도는 두 작업을 시작한다. `GET /health` | `index.ts` |
+| `common.ts` | DB 연결, 오류 응답 모양, 여러 파일이 함께 쓰는 기준(할인 중, 검증된 게임)·검사·응답 묶음 | `db.ts`, `errors.ts`, `serverLog.ts`, `shapes.ts` |
+| `login.ts` | `GET /auth/steam`, `GET /auth/steam/return` (Steam으로 로그인) | `steamLogin.ts` |
+| `user.ts` | `POST /enter`, `POST /users/{userId}/refresh`, `GET /users/{userId}`, Steam에서 보유 게임과 위시리스트 불러오기 | `enter.ts`, `refresh.ts`, `users.ts`, `steamSync.ts` |
+| `games.ts` | `GET /deals`, `GET /games/{appId}`, `GET /games?q=` | `deals.ts`, `games.ts`, `search.ts` |
+| `my.ts` | `GET /users/{userId}/wishlist`, `GET /users/{userId}/library` | `wishlist.ts`, `library.ts` |
+| `recommend.ts` | `GET /users/{userId}/recommendations`, 추천 SQL 실행, 매칭 점수, 내 취향 태그 | `recommendations.ts`, `recommendSql.ts`, `matchPoints.ts` |
+| `ask.ts` | `POST /users/{userId}/ask`, 질문하기의 게임 카드 | `ask.ts`, `gameCards.ts` |
+| `steam.ts` | Steam Web API와 Steam 상점에 묻기, 요청 간격 지키기(`spacer`) | `steam.ts`, `throttle.ts` |
+| `itad.ts` | ITAD에 묻기, 게임 정보(태그·회사·한국 상점 정보) 받아 저장하기 | `itad.ts` |
+| `jobs.ts` | 뒤에서 도는 두 작업: 게임 정보 대기열(1분마다), 할인 갱신(기본 60분마다) | `dealRefresh.ts`, `infoQueue.ts` |
 
-실제 데이터 파일(`02_real_data.sql`)에는 게임 데이터만 있고 사용자는 없다. 사용자는 입장할 때 Steam에서 받으므로, 실제 데이터로 시험할 때는 `STEAM_API_KEY`가 있어야 입장할 수 있다.
+## 요청 하나가 흐르는 길: 입장하기(`POST /enter`)
 
-더미 DB로 시험할 때는 `DEAL_REFRESH_MINUTES=0`으로 둔다. 진짜 ITAD 키로 켜면 더미 할인이 진짜 할인으로 바뀌고, 게임 정보 대기열이 받은 지 7일이 넘은 더미 보유·위시리스트 게임도 ITAD에 다시 묻는다.
+1. **`index.ts`**: `express.json()`이 본문 JSON을 읽어 `req.body`에 넣고, `userRouter`가 `POST /enter`를 받는다.
+2. **`user.ts` 꺼내기 · 검사**: `steamId`가 글자인지 본다(아니면 400 `BAD_REQUEST`). `steam.ts`의 `parseSteamInput`이 17자리·`/profiles/`·`/id/`·프로필 이름을 가리고, 프로필 이름이면 `resolveVanity`가 Steam에 물어 17자리로 바꾼다.
+3. **`user.ts` 찾기**: `findUser`가 `steam_user`에서 찾으면서 5분 규칙(`needs_sync`)도 SQL로 계산한다. 없으면 `steam.ts`의 `getPlayerSummary`로 닉네임과 사진을 받아 INSERT 한다(키가 없거나 Steam에 없는 계정이면 404).
+4. **`user.ts` 불러오기**(키가 있고 5분 규칙에 걸릴 때): `syncLibrary`가 닉네임·사진을 고치고, `getOwnedGames`·`getWishlist`(`steam.ts`)로 받는다. 처음 보는 게임은 `prepareNewGames`가 이름과 평가(`steam.ts`의 `getStoreItems`)와 ITAD 번호(`itad.ts`의 `lookupItadIds`)를 트랜잭션 밖에서 미리 받는다. 그다음 `replaceLibrary`가 **한 트랜잭션**으로 새 게임 넣기 → 보유 게임 지우고 넣기 → 위시리스트 지우고 넣기 → `last_library_synced_at` 적기를 하고, `jobs.ts`의 `wakeInfoQueue`가 새 게임의 태그를 채우러 간다. 이미 있는 사용자가 Steam 실패(502)를 만나면 서버 창에 경고 한 줄을 남기고 DB 값으로 계속 간다.
+5. **`user.ts` 보내기**: `findUserSummary`로 다시 읽어 새 사용자면 201, 아니면 200으로 답한다.
+6. **오류**: 어느 단계에서든 `ApiError`를 던지면 `common.ts`의 `handleError`가 `{error, message}`로 바꿔 답한다. 그 밖의 오류는 500이고 서버 창에 `서버 오류 · …` 한 줄이 남는다.
+
+다른 주소도 같은 모양이다: `index.ts` → 담당 파일의 주소 함수(꺼내기 · 검사 → 찾기 → 보내기) → 오류는 `common.ts`의 `handleError`.
+
+## 꼭 알아 둘 규칙
+
+- **추천 SQL 실행** (`recommend.ts`): 요청마다 `db/03_recommend.sql`을 읽어, 줄 맨 앞의 `WITH`부터 끝까지를 실행한다. 파일 앞부분의 SET 줄(기본값)은 실행하지 않는다. 같은 DB 연결에서 먼저 `SET @uid = ?, @cc = ?, @min_score = ?, @min_reviews = ?, @min_match = ?, @priority = ?, @app = ?, @page = ?, @only_discount = ?, @min_cut = ?, @max_cut = ?, @min_price = ?, @max_price = ?`(13개, 쓰지 않는 할인 조건도 0이나 NULL로 매번)를 넣는다. @변수는 연결마다 따로 남기 때문이다. SQL을 고치면 서버를 다시 켜지 않아도 다음 요청부터 바뀐다. 13개 말고 다른 `@변수`를 SQL에 쓰려면 `recommend.ts`도 같이 고친다. `WITH`로 시작하는 줄이 없으면 500이다.
+- **매칭 점수** (`recommend.ts`): 게임 상세, 내 게임, 질문하기의 게임 카드는 같은 함수로 추천 SQL을 게임 하나씩(`@app`) 실행해 구한다. 기억해 두지 않고 요청마다 넷씩 동시에 구한다(실제 DB에서 보유 게임 119개의 `sort=MATCH`가 약 0.5초, 2026-11-24). 추천 SQL이 그 게임에서 DB 오류를 내면 그 게임 점수만 `null`이다. 내 취향 태그 SQL(`TASTE_SQL`)은 `db/03_recommend.sql`의 취향 계산과 같아야 한다.
+- **5분 규칙과 10초 규칙** (`user.ts`): 입장은 마지막으로 불러온 시각(`last_library_synced_at`, 불러오기가 성공했을 때만 적힘)이 5분이 지났거나 비었을 때만 Steam에 다시 묻는다. 새로고침은 같은 사용자가 10초 안에 다시 부르면 묻지 않는다(시각은 서버 메모리, 서버를 다시 켜면 비워짐).
+- **닉네임과 프로필 사진** (`user.ts`, `steam.ts`): 새 사용자는 GetPlayerSummaries로 닉네임(`personaname`)과 사진 주소(`avatarfull`)를 먼저 받아 INSERT 한 번에 넣는다. 꼭 있어야 하는 값은 닉네임이다. 사진은 `https://`로 시작하고 500자 이하일 때만 `steam_user.profile_url`에 넣고, 아니면 빈 글자다. 응답의 `avatarUrl`은 이 칸에서 읽고(빈 글자이거나 `https://steamcommunity.com/`으로 시작하는 예전 값이면 `null`), `profileUrl`은 `steamId`로 만든다.
+- **게임 정보 받기** (`itad.ts`의 `fetchGameInfo`): DB의 ITAD 번호를 읽고, 비었으면 Lookup으로 찾는다(다른 게임이 쓰는 번호면 ITAD에 없는 게임으로 다룸). ITAD 게임 정보를 받고, Steam 한국 상점 정보를 받은 뒤(실패해도 계속), **한 트랜잭션**으로 새 게임 넣기 → 빈 ITAD 번호 붙이기(`UPDATE IGNORE`, 바뀐 줄이 0이면 되돌림) → 게임 줄 고치기 → 태그 지우고 넣기 → 회사 지우고 넣기를 한다. 결과는 `saved`, `missing`(game 표에 있으면 확인한 시각만 적고 7일 뒤 다시), `failed`(아무것도 바꾸지 않음)다. 게임 상세와 게임 정보 대기열이 함께 쓴다.
+- **Steam으로 로그인** (`login.ts`): 돌아온 값을 여섯 가지로 확인한다. `openid.mode`가 `id_res`, `op_endpoint`가 Steam 로그인 주소, `return_to`가 이 서버의 돌아올 주소, `claimed_id`가 Steam 계정 주소 모양이고 `identity`와 같음, `signed`에 필요한 이름이 모두 있음, 마지막으로 Steam에 `check_authentication`으로 물어 `is_valid:true`. 같은 이름의 값이 두 번 오면 실패다. 1~5번은 누구나 주소로 꾸밀 수 있어서 6번이 꼭 있어야 한다.
+- **질문하기** (`ask.ts`): `llm` 폴더는 서버를 켤 때가 아니라 질문하기를 처음 쓸 때 `import()`로 불러오고, AI와 nl2sql 연결은 첫 질문 때 만들어 다시 쓴다. AI의 SQL은 `askQuestion`에 nl2sql 연결만 넘기므로 그 계정으로만 실행된다. `ask.ts`의 백엔드 계정 연결(`db`)은 게임 카드를 읽는 정해 둔 SQL에만 쓴다.
+- **AI가 만든 SQL을 막는 세 겹**: ① 검사기(`llm/src/validate.ts`)가 문장 하나의 SELECT만, 허락한 8개 표·뷰만 통과시키고 `@`를 거부한다. ② nl2sql 계정(`db/04_nl2sql_setup.sql`)은 그 8개를 읽기만 할 수 있다. ③ `my_owned_game`, `my_wishlist` 뷰는 서버가 넣은 `@app_uid`의 줄만 보여 주고, 3초가 넘는 SELECT는 MySQL이 끊는다.
+- **뒤에서 도는 작업** (`jobs.ts`): ITAD 키가 없으면 둘 다 하지 않는다.
+  - 게임 정보 대기열: 정보를 받지 않은 게임을 보유 플레이시간이 긴 순으로, 그다음 받은 지 7일이 넘은 보유 게임과 위시리스트 게임을 다시 받는다. 서버를 켤 때, 1분마다, 불러오기 뒤에 돈다. 연달아 세 번 실패하면 그 차례를 멈춘다.
+  - 할인 갱신: `DEAL_REFRESH_MINUTES`분마다(비었거나 숫자가 아니면 60, 0이면 끔) ITAD에서 한국 Steam 할인을 끝까지 받아 쪽마다 INSERT 문 하나로 덮어쓴다. 끝난 할인은 매번, 이번에 안 온 할인은 끝까지 받았을 때만 지운다(300쪽을 넘으면 멈춤). 그다음 빈 칸(성인 게임 여부, 한국어 이름·소개·한글 지원)을 game 줄, ITAD Lookup, Steam 한국 상점으로 채운다. 서버를 켤 때 마지막 갱신이 주기보다 오래됐으면 바로 한 번 돈다.
+- **트랜잭션**: 두 곳뿐이다. 불러오기의 `replaceLibrary`(`user.ts`)와 게임 정보 저장의 `saveInfo`(`itad.ts`).
+- **요청 간격과 시간 제한** (`steam.ts`의 `spacer`): Steam 요청 사이 0.4초, ITAD 요청 사이 0.32초. 둘 다 10초 안에 답이 없으면 실패로 본다.
+- **지킬 것**: 키와 비밀번호는 `.env`에만 둔다. AI가 만든 SQL을 백엔드 계정으로 실행하는 길을 만들지 않는다. 사용자가 보낸 값과 밖에서 받은 값은 늘 SQL의 `?` 자리로 넣는다. "할인 중" 조건은 `common.ts`의 `ON_SALE` 한 곳에 두고 할인 표를 읽는 주소가 모두 쓴다. mysql2 연결에는 `charset: 'UTF8MB4_0900_AI_CI'`(없으면 @변수 비교에서 `Illegal mix of collations`), `decimalNumbers: true`, `dateStrings: ['DATE']`를 넣는다.
+
+## 서버 창에 찍히는 줄
+
+무슨 일이 있을 때마다 한 줄이 찍힌다. 비밀번호와 API 키는 찍지 않고, 사용자는 번호로만 찍는다.
+
+| 언제 | 나오는 줄 |
+| --- | --- |
+| 켤 때 | `백엔드 실행 중: http://127.0.0.1:3000/health`, `DB 연결됨` (DB에 붙지 못하면 `DB 연결 안 됨: 오류 코드 번호 · 설명`. 서버는 꺼지지 않는다) |
+| ITAD 키가 없을 때 켜면 | `ITAD_API_KEY가 없어서 게임 정보 대기열과 할인 갱신을 하지 않음` |
+| 포트 3000을 못 열 때 | `백엔드를 켜지 못함 (포트 3000): EADDRINUSE …` |
+| 예상하지 못한 오류(화면에는 500) | `서버 오류 · GET /users/3/recommendations · ER_NO_SUCH_TABLE 1146 · Table 'steamjoa.game_tag' doesn't exist` 같은 줄. 주소의 `?` 뒤는 적지 않는다 |
+| 입장 중 Steam 실패(이미 있는 사용자) | `입장 불러오기 실패: 사용자 N · DB에 있는 값으로 200 (synced false) · 까닭` |
+| 질문하기 | 요청마다 `질문하기 · 사용자 1 · 200 · 시도 1번 · 전체 1950ms`. 실패면 `실패 단계 …`, 501이면 `까닭 …`이 붙는다 |
+| 게임 정보 대기열 | 한 차례 끝에 `게임 정보 대기열: N개 (받음 N · ITAD에 없음 N · 실패 N)` |
+| 할인 갱신 | 한 차례 끝에 `할인 갱신: N개 덮어씀 · N개 지움 (종료 시각 지남 N · 이번에 안 옴 N)`, 중간에 멈추면 `할인 갱신 실패 (까닭): …` |
+| ITAD·Steam 실패 | `ITAD 게임 정보 받기 실패 (게임 정보 응답 429): 게임 N는 다음에 다시` 같은 경고. 저절로 다음에 다시 한다 |
+| Steam으로 로그인 실패 | `Steam 로그인 확인 실패: 까닭` |
+
+## 자주 나는 문제
+
+서버 창에 찍힌 줄로 찾는다. 모르겠으면 `서버 오류 ·`나 `DB 연결 안 됨:`으로 시작하는 줄을 통째로 복사해 백엔드 담당에게 보낸다(명령 프롬프트에서는 마우스로 고른 뒤 오른쪽 클릭. 아무것도 고르지 않고 Ctrl+C를 누르면 서버가 꺼진다).
+
+| 이런 글자가 보이면 | 이유 | 이렇게 한다 |
+| --- | --- | --- |
+| `ECONNREFUSED` | MySQL이 꺼져 있음 | Windows 검색 → "서비스" → `MySQL80` → 시작. 켜져 있는데도 나면 `.env`의 `DB_HOST`(보통 `localhost`)와 `DB_PORT`(보통 `3306`) 확인 |
+| `Access denied for user ''@'localhost'` | `.env`를 못 읽음 | `backend\.env`가 있는지 확인. `.env.txt`면 이름 바꾸기(`ren backend\.env.txt .env`) |
+| `… (using password: NO)` | 비밀번호 칸이 비어 있음 | `.env`의 `DB_PASSWORD` 채우고 서버 다시 켜기 |
+| `1045` (`ER_ACCESS_DENIED_ERROR`) | `.env`의 DB 계정이나 비밀번호가 MySQL과 다름 | `DB_USER`(보통 `root`)와 `DB_PASSWORD`를 고치고 서버 다시 켜기 |
+| `1049` (`ER_BAD_DB_ERROR`) | DB를 아직 안 만듦 | [README.md](../README.md)의 1단계 ①부터. 이미 만들었으면 `DB_NAME`이 `steamjoa`인지 확인 |
+| `1146`, `1054`, `1267` | 표나 칸이 없음, 글자 비교 설정이 다름 | [README.md의 DB 다시 만들기](../README.md#db-다시-만들기) |
+| `1064` | 최근에 고친 SQL 파일에 문법 오류 | 그 파일 확인. 모르겠으면 GitHub Desktop에서 Discard changes |
+| `PROTOCOL_CONNECTION_LOST`, `ECONNRESET` | MySQL이 중간에 꺼짐 | MySQL을 켜면 다음 요청부터 저절로 다시 붙는다 |
+| `EADDRINUSE` | 백엔드가 이미 다른 창에서 켜져 있음 | 먼저 켠 백엔드 창에서 Ctrl+C. 창을 못 찾으면 컴퓨터 다시 시작 |
+| `응답 401`, `응답 403`(ITAD 경고), 입장 경고의 `Steam API 키 확인 필요` | `.env`의 `ITAD_API_KEY`나 `STEAM_API_KEY`가 틀림 | 키를 다시 복사해 넣고 서버 다시 켜기 |
+| `응답 429` | 짧은 시간에 요청이 많았음 | 저절로 다시 한다. ITAD면 계정 이메일 인증을 했는지 확인 |
+| `응답 없음` | 인터넷이 끊겼거나 그쪽 서버 문제(10초 안에 답이 없음) | 인터넷 확인. 저절로 다시 한다 |
+| 질문하기가 계속 "준비 중", 서버 창에 `501 NOT_IMPLEMENTED · 시도 0번 · 까닭 …` | 질문하기 설정이 비었거나 잘못됨 | 까닭에 적힌 설정을 `.env`에 채우고 서버 다시 켜기([README.md](../README.md)의 3단계 ④) |
+| 서버 창에 `까닭 llm 폴더를 불러오지 못함` | main을 받은 뒤 설치를 다시 안 함 | 이 폴더에서 `npm.cmd install --include=dev` → 서버 다시 켜기 |
+| 질문하면 "서버에서 오류가 났습니다"이고 `서버 오류 · POST /users/…/ask` 줄에 `1045` | `NL2SQL_DB_PASSWORD`가 지금 비밀번호와 다름 | `.env`에 `NL2SQL_DB_PASSWORD` 줄이 **둘이면 아래 줄이 쓰인다**. 하나만 남기고, 따옴표나 값 뒤 메모를 뺀다. 그래도 안 되면 `db/04_nl2sql_setup.sql`을 다시 하고 새 비밀번호를 넣는다 |
+| 같은 줄에 `1142`나 `1146` | `04_nl2sql_setup.sql`을 아직 안 했거나 DB를 새로 만든 뒤 다시 안 함 | `db/04_nl2sql_setup.sql`을 다시 하고 새 비밀번호를 넣는다 |
+| 질문하면 "AI가 제대로 답하지 않았어요" | AI 키가 틀렸거나 무료 사용 한도를 넘음 | 키 확인. 한도면 잠시 뒤 다시 |
+| VS Code에 빨간 줄(`implicitly has an 'any' type`) | 개발용 부품이 없음 | 이 폴더에서 `npm.cmd install --include=dev` → VS Code에서 Ctrl+Shift+P → `Developer: Reload Window` |
+
+## 시험할 때
+
+- 키 없이 더미 DB로 시험할 때는 DB에 이미 있는 사용자(더미 1~5번, `76561198000000001`~`76561198000000005`)로만 입장할 수 있다.
+- 실제 데이터 파일(`02_real_data.sql`)에는 게임 데이터만 있고 사용자는 없다. 사용자는 입장할 때 Steam에서 받으므로, 실제 데이터로 시험할 때는 `STEAM_API_KEY`가 있어야 입장할 수 있다.
+- 더미 DB로 시험할 때는 `DEAL_REFRESH_MINUTES=0`으로 둔다. 진짜 ITAD 키로 켜면 더미 할인이 진짜 할인으로 바뀌고, 게임 정보 대기열이 받은 지 7일이 넘은 더미 보유·위시리스트 게임도 ITAD에 다시 묻는다.
+- 키 없이 Steam 흐름을 보려면 `node db/mock-api.mjs`(가짜 Steam, 8787번)를 켜고 `.env`에 `STEAM_API_BASE=http://localhost:8787`, `STEAM_API_KEY=mock-steam-key`를 넣는다.
