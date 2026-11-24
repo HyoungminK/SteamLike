@@ -327,7 +327,7 @@ export async function runRecommendQuery({ userId, priority, app, page, filter = 
  * 할인 조건은 넘기지 않는다. 그래서 맞춤 추천에서 "할인하는 게임만 보기"를 켰는지와 상관없이 같은 점수가 나온다.
  * 취향 태그가 0개, 곧 아직 취향을 알 수 없는 사용자면 null이다. 보유 게임이 없거나 보유 게임의 태그를 아직 받지 못했을 때다.
  * 보유 게임을 하나도 해 보지 않은 사용자는 null이 아니다. 추천 SQL이 플레이 시간을 따지지 않고 점수 0인 태그를 취향으로 잡기 때문이다.
- * 이 차이는 library.ts의 TASTE_SQL 설명에 있다.
+ * 이 차이는 my.ts의 TASTE_SQL 설명에 있다.
  * 사용자가 있는지는 부르는 쪽이 먼저 본다.
  */
 export async function runMatchQuery(userId: number, appId: number): Promise<RowDataPacket | null> {

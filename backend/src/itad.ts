@@ -7,7 +7,7 @@
  * 2. 게임 정보 받기: 이름, 종류, 출시일, 배너, 평가, 성인 게임 여부, 태그, 개발사와 배급사를 받아 DB에 저장한다.
  *    같은 때 Steam 한국 상점에서 한국어 이름, 짧은 소개, 한글 지원 여부도 받아 함께 저장한다(steam.ts).
  * 3. 할인 목록을 한 쪽씩 받는다. 할인 갱신(dealRefresh.ts)이 쓴다.
- * 4. 게임 검색(search.ts)을 위해 제목으로 게임을 찾고, ITAD 게임 ID로 Steam 앱 번호를 찾는다.
+ * 4. 게임 검색(games.ts)을 위해 제목으로 게임을 찾고, ITAD 게임 ID로 Steam 앱 번호를 찾는다.
  * 5. 모든 ITAD 요청 사이에 0.32초 간격을 둔다.
  *
  * 게임 정보 받기는 게임 정보 대기열(infoQueue.ts)과 docs/api.md ⑥ 게임 상세가 함께 쓴다.
@@ -135,13 +135,13 @@ async function lookupOne(appId: number): Promise<Got<string>> {
   return itadId === null ? MISSING : { kind: 'found', value: itadId };
 }
 
-// ---- docs/api.md ⑧ 게임 검색. 찾는 게임이 우리 DB에 없거나 화면에서 "더 찾기"를 누르면 search.ts가 쓴다
+// ---- docs/api.md ⑧ 게임 검색. 찾는 게임이 우리 DB에 없거나 화면에서 "더 찾기"를 누르면 games.ts가 쓴다
 
 /**
  * ITAD에서 제목으로 게임을 찾는다. results는 받을 개수(1~100)다.
  * ITAD는 [{ id, slug, title, type, mature, assets }, ...] 모양의 목록으로 답한다.
  * type은 "game", "dlc", "package" 또는 null이다. assets에는 배너 그림 주소들이 있다.
- * 받은 것을 그대로 돌려주고, 고르는 일은 부르는 쪽(search.ts)이 한다. 여기서는 DB에 아무것도 쓰지 않는다
+ * 받은 것을 그대로 돌려주고, 고르는 일은 부르는 쪽(games.ts)이 한다. 여기서는 DB에 아무것도 쓰지 않는다
  */
 export async function searchTitles(title: string, results: number): Promise<Got<any[]>> {
   const res = await itadFetch(`/games/search/v1?${new URLSearchParams({ title, results: String(results) })}`);

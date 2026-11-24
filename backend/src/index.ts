@@ -12,8 +12,8 @@
  * 2. common.ts: DB 연결, 오류 처리, 여러 파일이 함께 쓰는 기준·검사·응답 묶음
  * 3. login.ts: Steam으로 로그인
  * 4. user.ts: 입장, 새로고침, 내 정보, Steam에서 보유 게임 불러오기
- * 5. games.ts: 할인 목록, 게임 상세, 게임 검색 (다음 단계에서 바뀜 · 지금은 deals.ts, games.ts, search.ts)
- * 6. my.ts: 위시리스트, 내 게임 (다음 단계에서 생김 · 지금은 wishlist.ts, library.ts)
+ * 5. games.ts: 할인 목록, 게임 상세, 게임 검색
+ * 6. my.ts: 위시리스트, 내 게임
  * 7. recommend.ts: 맞춤 추천, 추천 SQL 실행, 매칭 점수 (다음 단계에서 생김 · 지금은 recommendations.ts, recommendSql.ts, matchPoints.ts)
  * 8. ask.ts: 질문하기와 게임 카드 (다음 단계에서 바뀜 · 지금은 ask.ts, gameCards.ts)
  * 9. steam.ts: Steam에 묻기 (다음 단계에서 바뀜 · 지금은 steam.ts, throttle.ts)
@@ -28,16 +28,13 @@ import express from 'express';
 import { askRouter } from './ask';
 import { checkDb, handleError, handleNotFound } from './common';
 import { startDealRefresh } from './dealRefresh';
-import { dealsRouter } from './deals';
 import { gamesRouter } from './games';
 import { startInfoQueue } from './infoQueue';
 import { hasItadKey } from './itad';
-import { libraryRouter } from './library';
 import { loginRouter } from './login';
+import { myRouter } from './my';
 import { recommendationsRouter } from './recommendations';
-import { searchRouter } from './search';
 import { userRouter } from './user';
-import { wishlistRouter } from './wishlist';
 
 // const는 한 번 정하면 바꾸지 않는 이름이다. app이 서버 자체이고, 아래에서 규칙을 차례로 붙인다
 const app = express();
@@ -57,12 +54,9 @@ app.get('/health', (_req, res) => {
 app.use(userRouter); // ① 입장하기, ①-1 새로고침, ② 내 정보
 app.use(loginRouter); // ①-2 Steam으로 로그인
 app.use(recommendationsRouter); // ③ 맞춤 추천
-app.use(wishlistRouter); // ④ 위시리스트
-app.use(dealsRouter); // ⑤ 할인 게임 목록
-app.use(gamesRouter); // ⑥ 게임 상세 (GET /games/{appId})
-app.use(searchRouter); // ⑧ 게임 검색 (GET /games). 주소가 /games 하나라서 ⑥과 겹치지 않는다
+app.use(myRouter); // ④ 위시리스트, ⑨ 내 게임
+app.use(gamesRouter); // ⑤ 할인 게임 목록, ⑥ 게임 상세(GET /games/{appId}), ⑧ 게임 검색(GET /games)
 app.use(askRouter); // ⑦ 질문하기
-app.use(libraryRouter); // ⑨ 내 게임
 
 // 위의 어느 주소에도 맞지 않으면 여기까지 내려온다. 그래서 반드시 맨 끝에 둔다.
 // handleNotFound는 404로 답하고, handleError는 모든 오류를 {error, message} 모양으로 바꾼다(common.ts)
