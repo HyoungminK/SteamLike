@@ -382,7 +382,7 @@ async function saveInfo(
       );
     }
     if (linkFrom !== undefined) {
-      // 불러오기(steamSync.ts)와 같은 규칙이다. 다른 게임이 이미 쓰는 ID면 IGNORE가 이 줄을 건너뛰어 ID가 그대로 남는다.
+      // 불러오기(user.ts)와 같은 규칙이다. 다른 게임이 이미 쓰는 ID면 IGNORE가 이 줄을 건너뛰어 ID가 그대로 남는다.
       // itad_game_id <=> ? 조건: 우리가 확인했던 값 그대로일 때만 바꾼다.
       // <=>는 비어 있는 값(NULL)끼리도 같다고 보는 비교다. 보통의 =는 NULL끼리 같다고 보지 않는다
       await conn.query('UPDATE IGNORE game SET itad_game_id = ? WHERE steam_app_id = ? AND itad_game_id <=> ?', [

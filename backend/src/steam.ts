@@ -1,5 +1,5 @@
 /**
- * 화면에서 입장 버튼을 누르거나 새로고침을 부르면 enter.ts와 steamSync.ts가 이 파일을 통해 Steam에 묻는다.
+ * 화면에서 입장 버튼을 누르거나 새로고침을 부르면 user.ts가 이 파일을 통해 Steam에 묻는다.
  *
  * 하는 일
  * 1. 입력한 글자가 17자리 SteamID인지, 프로필 주소인지, 프로필 이름인지 알아본다.
@@ -132,7 +132,7 @@ export async function resolveVanity(name: string): Promise<string | null> {
  *   사진은 없어도 되는 값이라, 쓸 수 없는 값이면 오류를 내지 않고 빈 글자('')로 둔다.
  *   profile_url 칸은 비울 수 없어서(NOT NULL) null 대신 빈 글자를 쓴다
  * - avatarProblem: 사진을 쓸 수 없을 때 그 까닭이다. 쓸 수 있으면 null이다. 서버 창의 경고 한 줄에만 쓴다
- * Steam 프로필 페이지 주소(profileurl)는 받지 않는다. 화면에 주는 profileUrl은 users.ts가 SteamID로 만든다.
+ * Steam 프로필 페이지 주소(profileurl)는 받지 않는다. 화면에 주는 profileUrl은 user.ts가 SteamID로 만든다.
  */
 export type SteamProfile = { nickname: string; avatarUrl: string; avatarProblem: string | null };
 

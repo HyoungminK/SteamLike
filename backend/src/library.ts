@@ -18,7 +18,7 @@ import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
 import { ApiError, db, KR_COLUMNS, parsePage, parseUserId, toKoreanFields } from './common';
 import { matchPointsOf, tasteTagsRemembered } from './matchPoints';
-import { requireUser } from './users';
+import { requireUser } from './user';
 
 /** 내 게임 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다. */
 export const libraryRouter = Router();

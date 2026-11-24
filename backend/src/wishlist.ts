@@ -10,7 +10,7 @@
 import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
 import { db, DEAL_COLUMNS, KR_COLUMNS, ON_SALE, parseUserId, toDeal, toKoreanFields, toReview } from './common';
-import { requireUser } from './users';
+import { requireUser } from './user';
 
 /** 위시리스트 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다. */
 export const wishlistRouter = Router();

@@ -18,7 +18,7 @@ import {
   toDeal, toKoreanFields,
 } from './common';
 import { isPriority, runRecommendQuery, toReasons, type RecommendFilter } from './recommendSql';
-import { requireUser } from './users';
+import { requireUser } from './user';
 
 /** 맞춤 추천 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다. */
 export const recommendationsRouter = Router();

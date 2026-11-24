@@ -25,7 +25,7 @@
  * 모든 표를 읽고 쓸 수 있는 백엔드 계정으로 AI의 SQL이 실행될 길은 없다.
  * 그래서 이 파일은 일부러 common.ts의 db(백엔드 계정의 DB 연결)를 가져오지 않는다.
  * 백엔드 계정으로 DB를 읽는 일은 다른 파일에 정해 둔 세 가지뿐이다. 값은 ? 자리에만 넣는다.
- * - 사용자가 있는지: users.ts의 findUserSummary다. 사용자 번호를 넣는다
+ * - 사용자가 있는지: user.ts의 findUserSummary다. 사용자 번호를 넣는다
  * - 게임 카드: gameCards.ts의 gameCardsFromResult다. 결과 표에서 꺼낸 Steam 앱 번호를 넣는다
  * - 매칭 점수: matchPoints.ts의 matchPointsOf다. 추천 SQL(db/03_recommend.sql)을 실행하고,
  *   사용자 번호와 카드의 Steam 앱 번호는 SQL 변수(@uid, @app)에 ? 자리로 넣는다(recommendSql.ts)
@@ -38,7 +38,7 @@ import type { AskOptions, AskResult, SqlGenerator } from '../../llm/src/index.ts
 import { ApiError, COUNTRY, parseUserId } from './common';
 import { gameCardsFromResult, type GameCard } from './gameCards';
 import { matchPointsOf } from './matchPoints';
-import { findUserSummary, userNotFound } from './users';
+import { findUserSummary, userNotFound } from './user';
 
 // 질문은 300자까지다. llm 모듈의 한도와 같다. 모듈과 같은 방법(자바스크립트 글자 길이)으로 센다.
 // 한글 한 자는 한 글자로 세고, 이모지 하나는 두 글자로 센다. 모듈이 그렇게 세기 때문이다

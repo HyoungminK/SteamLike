@@ -17,7 +17,7 @@ import {
 } from './common';
 import { fetchGameInfo, hasItadKey, INFO_DAYS } from './itad';
 import { isDbError, runMatchQuery, toReasons } from './recommendSql';
-import { userExists } from './users';
+import { userExists } from './user';
 
 /** 게임 상세 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다. */
 export const gamesRouter = Router();

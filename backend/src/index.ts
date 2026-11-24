@@ -10,8 +10,8 @@
  * 읽는 순서 (아직 없는 파일은 다음 단계에서 생기고, 그때까지는 괄호 안의 옛 파일이 그 일을 한다)
  * 1. index.ts: 지금 이 파일이다
  * 2. common.ts: DB 연결, 오류 처리, 여러 파일이 함께 쓰는 기준·검사·응답 묶음
- * 3. login.ts: Steam으로 로그인 (다음 단계에서 생김 · 지금은 steamLogin.ts)
- * 4. user.ts: 입장, 새로고침, 내 정보, Steam에서 보유 게임 불러오기 (다음 단계에서 생김 · 지금은 enter.ts, refresh.ts, users.ts, steamSync.ts)
+ * 3. login.ts: Steam으로 로그인
+ * 4. user.ts: 입장, 새로고침, 내 정보, Steam에서 보유 게임 불러오기
  * 5. games.ts: 할인 목록, 게임 상세, 게임 검색 (다음 단계에서 바뀜 · 지금은 deals.ts, games.ts, search.ts)
  * 6. my.ts: 위시리스트, 내 게임 (다음 단계에서 생김 · 지금은 wishlist.ts, library.ts)
  * 7. recommend.ts: 맞춤 추천, 추천 SQL 실행, 매칭 점수 (다음 단계에서 생김 · 지금은 recommendations.ts, recommendSql.ts, matchPoints.ts)
@@ -29,16 +29,14 @@ import { askRouter } from './ask';
 import { checkDb, handleError, handleNotFound } from './common';
 import { startDealRefresh } from './dealRefresh';
 import { dealsRouter } from './deals';
-import { enterRouter } from './enter';
 import { gamesRouter } from './games';
 import { startInfoQueue } from './infoQueue';
 import { hasItadKey } from './itad';
 import { libraryRouter } from './library';
+import { loginRouter } from './login';
 import { recommendationsRouter } from './recommendations';
-import { refreshRouter } from './refresh';
 import { searchRouter } from './search';
-import { steamLoginRouter } from './steamLogin';
-import { usersRouter } from './users';
+import { userRouter } from './user';
 import { wishlistRouter } from './wishlist';
 
 // const는 한 번 정하면 바꾸지 않는 이름이다. app이 서버 자체이고, 아래에서 규칙을 차례로 붙인다
@@ -56,10 +54,8 @@ app.get('/health', (_req, res) => {
 });
 
 // 주소마다 담당 파일을 붙인다. 주석의 번호는 docs/api.md의 절 번호다
-app.use(enterRouter); // ① 입장하기
-app.use(refreshRouter); // ①-1 새로고침
-app.use(steamLoginRouter); // ①-2 Steam으로 로그인
-app.use(usersRouter); // ② 내 정보
+app.use(userRouter); // ① 입장하기, ①-1 새로고침, ② 내 정보
+app.use(loginRouter); // ①-2 Steam으로 로그인
 app.use(recommendationsRouter); // ③ 맞춤 추천
 app.use(wishlistRouter); // ④ 위시리스트
 app.use(dealsRouter); // ⑤ 할인 게임 목록
@@ -82,7 +78,8 @@ const HOST = (process.env.HOST || '').trim() || '127.0.0.1';
 // err?: Error는 "err가 없을 수도 있다"는 뜻이다
 app.listen(PORT, HOST, (err?: Error) => {
   if (err) {
-    // 포트를 못 열면 서버가 일을 할 수 없으므로 끝낸다. 가장 흔한 까닭은 백엔드가 다른 창에서 이미 켜져 있는 것(EADDRINUSE)이다
+    // 포트를 못 열면 서버가 일을 할 수 없으므로 끝낸다. 가장 흔한 까닭은 백엔드가 다른 창에서 이미 켜져 있는 것(EADDRINUSE)이다.
+    // as는 "이 값을 이 타입으로 본다"고 TypeScript에 알려 주는 말이다. 여기서는 오류 코드(code) 칸이 있는 오류로 본다
     console.error(`백엔드를 켜지 못함 (포트 ${PORT}): ${(err as NodeJS.ErrnoException).code ?? ''} ${err.message}`);
     process.exitCode = 1;
     return;
