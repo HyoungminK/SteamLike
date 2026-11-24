@@ -26,7 +26,7 @@ import 'dotenv/config';
 import cors from 'cors';
 import express from 'express';
 import { askRouter } from './ask';
-import { checkDb, handleError, handleNotFound } from './common';
+import { checkDb, handleError, handleNotFound, hintFor, withHint } from './common';
 import { gamesRouter } from './games';
 import { hasItadKey } from './itad';
 import { startDealRefresh, startInfoQueue } from './jobs';
@@ -76,7 +76,7 @@ app.listen(PORT, HOST, (err?: Error) => {
   if (err) {
     // 포트를 못 열면 서버가 일을 할 수 없으므로 끝낸다. 가장 흔한 까닭은 백엔드가 다른 창에서 이미 켜져 있는 것(EADDRINUSE)이다.
     // as는 "이 값을 이 타입으로 본다"고 TypeScript에 알려 주는 말이다. 여기서는 오류 코드(code) 칸이 있는 오류로 본다
-    console.error(`백엔드를 켜지 못함 (포트 ${PORT}): ${(err as NodeJS.ErrnoException).code ?? ''} ${err.message}`);
+    console.error(`백엔드를 켜지 못함 (포트 ${PORT}): ${(err as NodeJS.ErrnoException).code ?? ''} ${err.message}${withHint(hintFor(err))}`);
     process.exitCode = 1;
     return;
   }

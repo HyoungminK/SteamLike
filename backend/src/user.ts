@@ -10,7 +10,7 @@
  */
 import { Router } from 'express';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
-import { ApiError, cutText, db, findGamesInDb, parseUserId } from './common';
+import { ApiError, cutText, db, findGamesInDb, hintForReason, parseUserId, withHint } from './common';
 import { lookupItadIds } from './itad';
 import { wakeInfoQueue } from './jobs';
 import {
@@ -111,7 +111,7 @@ userRouter.post('/enter', async (req, res) => {
       // 이미 있는 사용자는 Steam이 실패해도 DB 값으로 200을 준다. 화면이 자동 입장 실패로 사용자를 지우지 않게 하려는 것이다.
       // 처음 온 사람이거나 Steam 문제가 아닌 오류(DB 오류 등)는 그대로 올린다
       if (found.isNew || !isSteamError(e)) throw e;
-      console.warn(`입장 불러오기 실패: 사용자 ${found.userId} · DB에 있는 값으로 200 (synced false) · ${e.message}`);
+      console.warn(`입장 불러오기 실패: 사용자 ${found.userId} · DB에 있는 값으로 200 (synced false) · ${e.message}${withHint(hintForReason(e.message, 'STEAM_API_KEY'))}`);
     }
   }
 

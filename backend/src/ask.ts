@@ -16,8 +16,8 @@ import type { AskOptions, AskResult, SqlGenerator } from '../../llm/src/index.ts
 // db(백엔드 계정)는 게임 카드를 읽는 정해 둔 SQL에만 쓴다.
 // AI가 만든 SQL은 askQuestion에 nl2sql 연결(p.pool)만 넘기므로 그 계정으로만 실행된다
 import {
-  ApiError, COUNTRY, db, DEAL_COLUMNS, findOwned, findTags, findWishlisted, KR_COLUMNS, MAX_UINT, ON_SALE, parseUserId,
-  toGameCard,
+  ApiError, COUNTRY, db, DEAL_COLUMNS, findOwned, findTags, findWishlisted, hintFor, KR_COLUMNS, MAX_UINT, ON_SALE,
+  parseUserId, toGameCard, withHint,
 } from './common';
 import { matchPointsOf } from './recommend';
 import { requireUser } from './user';
@@ -87,13 +87,14 @@ async function partsFromEnv(): Promise<AskParts | NotReady> {
 /** 질문하기 주소를 맡는 묶음이다. index.ts가 서버에 붙인다. */
 export const askRouter = Router();
 
-// 서버 창 한 줄에 적을 값이다. attempts는 AI에게 시도한 횟수, stage는 실패한 단계, why는 501의 까닭이다
-type AskLog = { attempts: number; stage: string; why: string };
+// 서버 창 한 줄에 적을 값이다. attempts는 AI에게 시도한 횟수, stage는 실패한 단계, why는 501의 까닭,
+// ai는 AI 서비스 오류의 상태 코드(예: "503")나 "시간 초과", hint는 줄 끝에 붙일 해결 한 마디다
+type AskLog = { attempts: number; stage: string; why: string; ai: string; hint: string };
 
 // 질문하기. 결과가 무엇이든 서버 창에 한 줄을 남기고, 오류는 그대로 올려 common.ts의 handleError가 답하게 한다
 askRouter.post('/users/:userId/ask', async (req, res) => {
   const startedAt = Date.now();
-  const log: AskLog = { attempts: 0, stage: '', why: '' };
+  const log: AskLog = { attempts: 0, stage: '', why: '', ai: '', hint: '' };
   try {
     // 꺼내기 · 검사, 찾기: answerQuestion이 한다(아래 같은 이름의 표시)
     const body = await answerQuestion(req.params.userId, req.body?.question, log);
@@ -102,6 +103,8 @@ askRouter.post('/users/:userId/ask', async (req, res) => {
     writeAskLog(req.params.userId, '200', log, startedAt);
   } catch (e) {
     const status = e instanceof ApiError ? `${e.status} ${e.code}` : '500 SERVER_ERROR';
+    // 500이면 오류 코드로 해결 한 마디를 고른다. nl2sql 계정의 1045면 NL2SQL_DB_PASSWORD 안내가 나온다(common.ts의 hintFor)
+    if (!(e instanceof ApiError)) log.hint = hintFor(e);
     writeAskLog(req.params.userId, status, log, startedAt);
     throw e;
   }
@@ -147,21 +150,49 @@ function checkAskResult(result: AskResult, log: AskLog): void {
   }
   if (result.status !== 'failed') return;
   const last = result.attempts.at(-1); // at(-1)은 목록의 마지막 항목이다. 시도 기록이 없으면 undefined다
-  if (last !== undefined) log.stage = last.stage;
+  if (last !== undefined) {
+    log.stage = last.stage;
+    const ai = readAiError(last.error ?? '');
+    log.ai = ai.code;
+    log.hint = ai.hint;
+  }
   if (last !== undefined && last.stage === 'generate') {
     throw new ApiError(502, 'LLM_ERROR', '질문을 SQL로 바꾸는 AI가 제대로 답하지 않았어요. 잠시 후 다시 시도해 주세요.');
   }
   throw new ApiError(422, 'UNANSWERABLE', 'AI가 만든 SQL로 답을 찾지 못했어요. 질문을 조금 바꾸거나 조건을 좁혀 다시 해 보세요.');
 }
 
-// 서버 창에 요청마다 한 줄을 남긴다. 사용자 번호, 상태 코드, 시도 횟수, 실패 단계, 전체 시간이다.
+// 바꾸려면: 이 글들을 고친다. (함께 볼 곳: backend/README.md의 "자주 나는 문제")
+const AI_HINTS: Record<string, string> = {
+  '503': 'Google 쪽 과부하예요. 잠시 후 다시 하세요',
+  '429': 'AI 호출 한도 초과예요. 잠시 기다리거나 다른 키를 쓰세요',
+  '400': '.env의 LLM_API_KEY와 LLM_MODEL을 확인하세요',
+  '403': '.env의 LLM_API_KEY와 LLM_MODEL을 확인하세요',
+  '시간 초과': 'AI가 시간 안에 답하지 않았어요. 잠시 후 다시 하세요',
+};
+
+/**
+ * AI 시도의 오류 글에서 상태 코드만 꺼내고 해결 한 마디를 고른다. "LLM API 오류 503: {…}"이면 code는 "503"이고,
+ * "LLM 응답이 …ms 안에 오지 않았습니다"면 "시간 초과"다. 그 밖에는 둘 다 빈 글자다.
+ * 오류 원문은 키가 섞일 수 있어서 돌려주지 않는다
+ */
+export function readAiError(text: string): { code: string; hint: string } {
+  const found = /LLM API 오류 (\d{3})/.exec(text);
+  let code = '';
+  if (found !== null) code = found[1];
+  else if (text.includes('안에 오지 않았습니다')) code = '시간 초과';
+  return { code, hint: AI_HINTS[code] ?? '' };
+}
+
+// 서버 창에 요청마다 한 줄을 남긴다. 사용자 번호, 상태 코드, 시도 횟수, 실패 단계, AI 오류 코드, 전체 시간과 해결 한 마디다.
 // AI 서비스의 오류 원문은 키가 섞일 수 있어서 적지 않는다. 501이면 까닭(설정 이름)을 붙인다
 function writeAskLog(userIdText: string, status: string, log: AskLog, startedAt: number): void {
   const pieces = [`질문하기 · 사용자 ${userIdText.slice(0, 20)}`, status, `시도 ${log.attempts}번`];
   if (log.stage !== '') pieces.push(`실패 단계 ${log.stage}`);
+  if (log.ai !== '') pieces.push(`AI ${log.ai}`);
   if (log.why !== '') pieces.push(`까닭 ${log.why}`);
   pieces.push(`전체 ${Date.now() - startedAt}ms`);
-  console.log(pieces.join(' · '));
+  console.log(pieces.join(' · ') + withHint(log.hint));
 }
 
 // ---- 결과 표 바꾸기

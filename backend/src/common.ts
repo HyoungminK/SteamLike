@@ -43,6 +43,51 @@ export function describeError(e: unknown): string {
   return head === '' ? firstLine : `${head} · ${firstLine}`;
 }
 
+// ---- 서버 창 오류 줄에 붙이는 해결 한 마디
+// 자주 나는 오류에만 줄 끝에 " → 해결: …"을 붙여, 서버 창만 보고도 무엇을 할지 알게 한다. 줄은 한 줄 그대로다
+
+// 바꾸려면: 이 글들을 고친다. (함께 볼 곳: backend/README.md의 "서버 창에 찍히는 줄", "자주 나는 문제")
+const NL2SQL_HINT = '.env의 NL2SQL_DB_PASSWORD를 확인하세요. 04를 다시 실행하면 비밀번호가 바뀝니다';
+const TEMPORARY_HINT = '그 서비스 쪽 일시 문제입니다. 잠시 후 다시 합니다';
+
+// 오류 코드(ECONNREFUSED, EADDRINUSE)나 MySQL 오류 번호를 보고 해결 한 마디를 돌려준다. 모르는 오류면 빈 글자다.
+// 1045(계정이나 비밀번호가 틀림)는 질문하기의 nl2sql 계정에서도 나서, 오류 글에 그 계정 이름이 있으면 nl2sql 안내를 준다
+export function hintFor(e: unknown): string {
+  const err = e as { code?: unknown; errno?: unknown; message?: unknown };
+  const code = typeof err?.code === 'string' ? err.code : '';
+  const errno = typeof err?.errno === 'number' ? err.errno : 0;
+  if (code === 'ECONNREFUSED') return 'MySQL이 켜져 있는지 확인하세요';
+  if (code === 'EADDRINUSE') return '다른 창에서 백엔드가 이미 켜져 있습니다. 그 창을 끄세요';
+  if (errno === 1045) {
+    const nl2sqlUser = (process.env.NL2SQL_DB_USER || '').trim();
+    const message = typeof err?.message === 'string' ? err.message : '';
+    if (nl2sqlUser !== '' && message.includes(`'${nl2sqlUser}'@`)) return NL2SQL_HINT;
+    return '.env의 DB_USER, DB_PASSWORD를 확인하세요';
+  }
+  if (errno === 1049) return 'DB가 없습니다. db/01 → 02 → 04를 실행하세요';
+  if (errno === 1146) return '표가 없습니다. db/01부터 다시 실행하세요';
+  return '';
+}
+
+// Steam이나 ITAD에 묻다가 실패한 까닭(예: "응답 429", "응답 없음")을 보고 해결 한 마디를 돌려준다. 모르는 까닭이면 빈 글자다.
+// keyName은 그 서비스의 키 이름이다. Steam은 401·403을 숫자 대신 "Steam API 키 확인 필요"라는 글로 바꿔 두어서 글로도 가린다
+export function hintForReason(why: string, keyName: 'STEAM_API_KEY' | 'ITAD_API_KEY'): string {
+  if (why.includes('API 키 확인 필요')) return `.env의 ${keyName}를 확인하세요`;
+  if (why.includes('응답 없음')) return TEMPORARY_HINT;
+  const found = /응답 (\d{3})/.exec(why); // exec는 정규식에 맞는 곳을 찾는다. [1]이 괄호로 묶은 세 자리 숫자다
+  if (found === null) return '';
+  const status = Number(found[1]);
+  if (status === 401 || status === 403) return `.env의 ${keyName}를 확인하세요`;
+  if (status === 429) return '요청이 너무 많습니다. 잠시 후 저절로 다시 합니다';
+  if (status >= 500) return TEMPORARY_HINT;
+  return '';
+}
+
+// 해결 한 마디를 줄 끝에 붙일 모양(" → 해결: …")으로 만든다. 한 마디가 없으면 빈 글자다
+export function withHint(hint: string): string {
+  return hint === '' ? '' : ` → 해결: ${hint}`;
+}
+
 // 서버를 켤 때 DB에 접속되는지 한 번 본다. 결과를 "DB 연결됨"이나 "DB 연결 안 됨" 한 줄로 남긴다.
 // 접속되지 않아도 서버는 끄지 않는다. MySQL을 켜고 나면 다음 요청부터 저절로 붙기 때문이다.
 // async 함수는 시간이 걸리는 일을 await로 기다렸다가 다음 줄로 넘어간다. try 안에서 오류가 나면 catch로 간다
@@ -51,7 +96,7 @@ export async function checkDb(): Promise<void> {
     await db.query('SELECT 1');
     console.log('DB 연결됨');
   } catch (e) {
-    console.error(`DB 연결 안 됨: ${describeError(e)}`);
+    console.error(`DB 연결 안 됨: ${describeError(e)}${withHint(hintFor(e))}`);
   }
 }
 
@@ -93,7 +138,7 @@ export const handleError: ErrorRequestHandler = (err, req, res, _next) => {
     return;
   }
   // 주소의 ? 뒤(검색어 같은 값)는 개인 정보가 섞일 수 있어서 서버 창에 적지 않는다
-  console.error(`서버 오류 · ${req.method} ${req.originalUrl.split('?')[0]} · ${describeError(err)}`);
+  console.error(`서버 오류 · ${req.method} ${req.originalUrl.split('?')[0]} · ${describeError(err)}${withHint(hintFor(err))}`);
   res.status(500).json({ error: 'SERVER_ERROR', message: '서버에서 오류가 났습니다. 잠시 후 다시 시도해 주세요.' });
 };
 
