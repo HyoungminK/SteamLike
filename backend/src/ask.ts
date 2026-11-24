@@ -9,11 +9,14 @@
  *    결과 표에서 게임을 찾아 게임 카드 목록(games)도 붙인다. 화면이 결과를 게임 카드로 그릴 때 쓴다.
  *    결과 표에 Steam 앱 번호 칸(g.steam_app_id 등)이 있을 때만 카드가 나온다. 없으면 games는 []이고 화면은 표로 보여 준다.
  *    그래서 게임을 고르는 질문이면 AI의 SQL이 SELECT에 g.steam_app_id를 넣어야 한다(LLM 팀과 정한 규칙, gameCards.ts 참고).
+ *    카드마다 그 사용자의 매칭 점수(matchPoint)도 붙인다. ⑨ 내 게임과 같은 함수(matchPoints.ts의 matchPointsOf)로 구한다.
+ *    화면이 카드마다 게임 상세를 따로 불러 점수를 채우지 않아도 되게 하려는 것이다.
  * 5. 서버에 AI 설정이 없거나, llm 폴더를 불러오지 못하거나, nl2sql 계정의 DB 설정이 끝나지 않았으면 501로 답한다.
  *    DB 설정이 끝나지 않았다는 것은 nl2sql 계정으로 접속하지 못하거나 권한이나 뷰가 없는 경우다.
  *    요청마다 서버 창에 한 줄을 남긴다.
  * 6. 같은 사용자의 같은 질문은 AI를 다시 부르지 않는다. 처리하는 동안 또 오면 진행 중인 결과를 함께 주고,
- *    성공한 결과는 1분 동안 기억해 그대로 준다. 오류는 기억하지 않는다. 게임 카드는 기억하지 않고 요청마다 새로 읽는다.
+ *    성공한 결과는 1분 동안 기억해 그대로 준다. 오류는 기억하지 않는다.
+ *    게임 카드와 매칭 점수는 이 기억에 넣지 않고 요청마다 새로 붙인다. 점수 자체는 matchPoints.ts가 10분 동안 기억한 것을 쓴다.
  *
  * llm 폴더는 LLM 팀이 맡는다. 이 파일은 llm/src/index.ts가 내보내는 것만 가져다 쓴다.
  * llm 폴더는 서버를 켤 때가 아니라 질문하기를 처음 쓸 때 불러온다(아래 loadLlm).
@@ -21,9 +24,11 @@
  *
  * 모든 표를 읽고 쓸 수 있는 백엔드 계정으로 AI의 SQL이 실행될 길은 없다.
  * 그래서 이 파일은 일부러 db.ts(백엔드 계정의 DB 연결)를 가져오지 않는다.
- * 백엔드 계정으로 DB를 읽는 일은 다른 파일에 정해 둔 두 가지뿐이다. 값은 ? 자리에만 넣는다.
+ * 백엔드 계정으로 DB를 읽는 일은 다른 파일에 정해 둔 세 가지뿐이다. 값은 ? 자리에만 넣는다.
  * - 사용자가 있는지: users.ts의 findUserSummary다. 사용자 번호를 넣는다
  * - 게임 카드: gameCards.ts의 gameCardsFromResult다. 결과 표에서 꺼낸 Steam 앱 번호를 넣는다
+ * - 매칭 점수: matchPoints.ts의 matchPointsOf다. 추천 SQL(db/03_recommend.sql)을 실행하고,
+ *   사용자 번호와 카드의 Steam 앱 번호는 SQL 변수(@uid, @app)에 ? 자리로 넣는다(recommendSql.ts)
  */
 import { Router } from 'express';
 // llm 폴더에서는 여기서 타입(값의 모양)만 가져온다. import type 줄은 타입 검사에만 쓰이고 실행할 때는 지워져서,
@@ -32,6 +37,7 @@ import { Router } from 'express';
 import type { AskOptions, AskResult, SqlGenerator } from '../../llm/src/index.ts';
 import { ApiError } from './errors';
 import { gameCardsFromResult, type GameCard } from './gameCards';
+import { matchPointsOf } from './matchPoints';
 import { COUNTRY, parseUserId } from './shapes';
 import { findUserSummary, userNotFound } from './users';
 
@@ -291,6 +297,16 @@ function logLine(pieces: (string | null | undefined)[]): void {
   console.log(line.length > 300 ? `${line.slice(0, 300)}…` : line);
 }
 
+// 게임 카드나 매칭 점수를 읽다가 난 오류를 서버 창에 남길 짧은 까닭으로 바꾼다.
+// DB 오류면 MySQL 오류 번호를, 아니면 오류의 이름을 적는다. 오류 글 전체는 길어서 한 줄에 넣지 않는다
+function failReason(e: unknown): string {
+  const errno = (e as { errno?: unknown } | null)?.errno;
+  return errno === undefined ? (e as Error)?.name ?? '알 수 없음' : `DB 오류 ${errno}`;
+}
+
+/** 질문하기 응답의 게임 카드 하나다. 게임 카드(gameCards.ts)에 이 사용자의 매칭 점수(0~100, 모르면 null)를 더한 것이다. */
+type AskGameCard = GameCard & { matchPoint: number | null };
+
 // 결과 하나를 서버 창의 한 줄로 바꾼다. 상태, 시도 횟수, AI 시간, DB 시간, 실패한 단계와 오류를 담는다
 function resultLog(r: AskResult): string[] {
   const last = r.attempts.at(-1);
@@ -389,18 +405,41 @@ export function createAskRouter(
 
       // 결과 표에서 게임을 찾아 게임 카드를 만든다(gameCards.ts). 기억한 결과를 쓸 때도 요청마다 새로 읽어서,
       // 할인과 위시리스트 상태가 늘 지금 것이다. 게임 카드를 읽다가 DB 오류가 나도 질문의 답은 그대로 주고 games만 빈 목록으로 준다
-      let games: GameCard[] = [];
+      let cards: GameCard[] = [];
       try {
-        const cards = await gameCardsFromResult(userId, result.columns, result.rows);
-        games = cards.games;
-        detail.push(`게임 카드 ${games.length}개 (${cards.how})`);
+        const found = await gameCardsFromResult(userId, result.columns, result.rows);
+        cards = found.games;
+        detail.push(`게임 카드 ${cards.length}개 (${found.how})`);
       } catch (e) {
-        const errno = (e as { errno?: unknown } | null)?.errno;
-        detail.push(`게임 카드 읽기 실패(${errno === undefined ? (e as Error)?.name ?? '알 수 없음' : `DB 오류 ${errno}`}) · games는 빈 목록으로 줌`);
+        detail.push(`게임 카드 읽기 실패(${failReason(e)}) · games는 빈 목록으로 줌`);
       }
 
+      // 카드마다 이 사용자의 매칭 점수를 붙인다. ⑨ 내 게임과 같은 함수(matchPoints.ts의 matchPointsOf)라서
+      // 같은 게임이면 ⑥ 게임 상세의 match.matchPoint, ⑨ 내 게임의 matchPoint와 같은 값이다.
+      // 카드처럼 요청마다 새로 붙이고, 점수는 matchPoints.ts가 사용자마다 10분 동안 기억한 것을 쓴다. 처음 보는 게임만 새로 구한다.
+      // 취향을 아직 모르거나 그 게임에서 추천 SQL이 DB 오류를 내면 그 카드만 null이다(matchPoints.ts가 정함).
+      // 점수 구하기가 아예 실패해도 질문의 답과 카드는 그대로 주고 모든 카드의 matchPoint만 null로 준다. 카드 읽기 실패와 같은 방식이다
+      let points = new Map<number, number | null>();
+      if (cards.length > 0) {
+        const t = Date.now();
+        try {
+          // 카드는 game 표의 게임이라 Steam 앱 번호가 늘 있다. 그래도 비어 있는 것은 빼고 묻는다
+          points = await matchPointsOf(userId, cards.map((c) => c.appId).filter((a): a is number => a !== null));
+          const scored = cards.filter((c) => c.appId !== null && (points.get(c.appId) ?? null) !== null).length;
+          detail.push(`매칭 점수 붙인 카드 ${scored}/${cards.length}개 ${Date.now() - t}ms`);
+        } catch (e) {
+          points = new Map();
+          detail.push(`매칭 점수 구하기 실패(${failReason(e)}) · matchPoint는 모두 null로 줌 · ${Date.now() - t}ms`);
+        }
+      }
+      const games: AskGameCard[] = cards.map((c) => ({
+        ...c,
+        matchPoint: c.appId === null ? null : (points.get(c.appId) ?? null),
+      }));
+
       // 성공이다. message는 AI가 SQL을 어떻게 짰는지 적은 한 줄이고, sql은 실제로 실행한 SQL이다.
-      // games는 결과 표에서 찾은 게임의 카드다. 앞의 다섯 칸은 그대로 두고 뒤에 더했다
+      // games는 결과 표에서 찾은 게임의 카드다. 앞의 다섯 칸은 그대로 두고 뒤에 더했다.
+      // 카드의 칸은 ⑧ 게임 검색의 DB 결과 항목과 같고, 맨 뒤에 matchPoint 하나가 더 있다
       res.json({
         question: result.question,
         message: result.message,

@@ -847,7 +847,8 @@ http://localhost:3000/deals?all=true&q=아너
       "verified": true,
       "storeUrl": "https://store.steampowered.com/app/9000010/",
       "owned": true,
-      "wishlisted": false
+      "wishlisted": false,
+      "matchPoint": 86
     }
   ]
 }
@@ -860,7 +861,8 @@ http://localhost:3000/deals?all=true&q=아너
 | `sql` | 실제로 실행한 SQL. AI가 `LIMIT`을 안 붙였으면 서버가 줄을 바꿔 `LIMIT 100`을 붙인 모양이다 |
 | `columns` | 결과 표의 칸 이름 목록. SQL에 적힌 이름(`AS` 뒤의 이름)이다 |
 | `rows` | 결과 표의 줄 목록, 최대 100줄. 줄 하나는 `columns` 순서대로 값이 든 목록이다. 값은 글자, 숫자, `null` 중 하나다. 날짜와 시각은 DB에 적힌 그대로 글자로 온다(`"2015-01-01"`, `"2026-11-12 12:23:33"`). 찾은 것이 없으면 `[]` |
-| `games` | 결과 표에서 찾은 게임의 카드 목록. 항목 모양은 ⑧ 게임 검색의 DB 결과 항목과 같다(`appId`, `itadId`, `title`, `titleKr`, `supportsKr`, `mature`, `type`, `bannerUrl`, `review`, `tags`, `deal`, `verified`, `storeUrl`, `owned`, `wishlisted`). `titleKr`, `supportsKr`, `mature`는 공통 "한국어 상점 정보"다. `owned`와 `wishlisted`는 질문한 사용자 기준이라 늘 `true`나 `false`다. 같은 게임은 한 번만, 결과 줄에 처음 나온 순서대로 온다. 찾지 못하면 `[]` |
+| `games` | 결과 표에서 찾은 게임의 카드 목록. 항목 모양은 ⑧ 게임 검색의 DB 결과 항목(`appId`, `itadId`, `title`, `titleKr`, `supportsKr`, `mature`, `type`, `bannerUrl`, `review`, `tags`, `deal`, `verified`, `storeUrl`, `owned`, `wishlisted`)에 `matchPoint`가 맨 뒤에 하나 더 붙은 것이다. `titleKr`, `supportsKr`, `mature`는 공통 "한국어 상점 정보"다. `owned`와 `wishlisted`는 질문한 사용자 기준이라 늘 `true`나 `false`다. 같은 게임은 한 번만, 결과 줄에 처음 나온 순서대로 온다. 찾지 못하면 `[]` |
+| `games[].matchPoint` | 질문한 사용자의 매칭 점수(0~100 정수). ⑥ 게임 상세의 `match.matchPoint`와 같은 계산이라 같은 게임이면 같은 값이다(⑨ 내 게임의 `matchPoint`와도 같다). 아직 취향을 알 수 없으면(취향 태그 0개) `null`. 추천 SQL이 그 게임에서 DB 오류를 내면(예: Steam 평점 50% 미만 게임) 그 게임만 `null`이고 목록은 그대로 온다. 점수 구하기 자체가 실패하면 모든 카드의 `matchPoint`가 `null`이고 질문의 답과 카드는 그대로 온다. 카드마다 ⑥을 따로 불러 점수를 채우지 않아도 된다 |
 
 SQL에 같은 칸 이름이 두 번 나오면(예: `g.title`과 `d.title`) `columns`에도 `"title"`이 두 번 오고, 두 칸에는 같은 값(뒤 칸의 값)이 들어간다. 모듈이 결과를 칸 이름으로 받기 때문이다.
 
@@ -891,7 +893,8 @@ SQL에 같은 칸 이름이 두 번 나오면(예: `g.title`과 `d.title`) `colu
    - 검사나 실행에서 실패하면 그 오류를 AI에게 알려 주고 한 번 더 만든다. 그래서 많아야 2번 시도한다. AI 서비스 자체의 오류는 다시 묻지 않는다.
 6. 결과를 위 모양으로 바꿔 준다. 실패했으면 마지막 시도가 어느 단계에서 실패했는지로 오류 코드를 고른다(아래 "안 될 때").
 7. 성공했으면 결과 표에서 게임을 찾아 `games`를 만든다(위 "게임 카드를 찾는 규칙"). 이 조회는 AI의 SQL이 아니라 백엔드가 정해 둔 SQL(`backend/src/gameCards.ts`)이고, Steam 앱 번호만 `?` 자리에 값으로 넣어 백엔드 계정으로 읽는다. Steam 앱 번호 칸이 없으면 DB에 묻지 않고 `games`를 `[]`로 준다. 3번의 기억은 모듈의 결과만 기억하고, `games`는 기억한 결과를 쓸 때도 요청마다 새로 읽어서 할인과 위시리스트 상태가 늘 지금 것이다. 이 조회가 DB 오류로 실패하면 질문의 답은 그대로 주고 `games`만 `[]`로 주며, 서버 창의 한 줄에 `게임 카드 읽기 실패(DB 오류 번호)`를 붙인다.
-8. 요청마다 서버 창에 한 줄을 남긴다. 사용자 번호, 결과, 시도 횟수, AI 시간, DB 시간, 실패한 단계와 오류, 게임 카드 수다. 예: `질문하기 · 사용자 1 · 200 · 결과 ok · 시도 1번 · LLM 1911ms · DB 4ms · 게임 카드 5개 (steam_app_id 칸) · 전체 1920ms`. Steam 앱 번호 칸이 없으면 `게임 카드 0개 (Steam 앱 번호 칸이 없음)`이 붙는다. AI 서비스의 오류 원문은 서버 창에만 남기고 화면에는 보내지 않는다. 그 줄에 키나 비밀번호 값이 섞이면 `(LLM_API_KEY 값)`처럼 이름으로 바꿔 가린다.
+   카드가 1개 이상이면 카드마다 `matchPoint`를 붙인다. ⑨ 내 게임과 같은 함수(`backend/src/matchPoints.ts`의 `matchPointsOf`)로 `03_recommend.sql`을 게임 하나씩(`@app`) 실행해 구하고, 사용자 번호와 Steam 앱 번호는 SQL 변수에 `?` 자리로 넣는다. 점수는 ⑨와 같은 사용자별 기억(10분, 지우는 때도 ⑨와 같음)을 함께 써서 처음 보는 게임만 새로 구한다. 카드처럼 3번의 기억에는 넣지 않고 요청마다 새로 붙인다. 점수 구하기가 실패하면 답과 카드는 그대로 주고 모든 `matchPoint`를 `null`로 주며, 서버 창의 한 줄에 `매칭 점수 구하기 실패(까닭)`를 붙인다.
+8. 요청마다 서버 창에 한 줄을 남긴다. 사용자 번호, 결과, 시도 횟수, AI 시간, DB 시간, 실패한 단계와 오류, 게임 카드 수다. 예: `질문하기 · 사용자 1 · 200 · 결과 ok · 시도 1번 · LLM 1911ms · DB 4ms · 게임 카드 5개 (steam_app_id 칸) · 매칭 점수 붙인 카드 5/5개 31ms · 전체 1950ms`. 매칭 점수는 점수가 `null`이 아닌 카드 수/전체 카드 수와 점수 구하는 데 걸린 시간이다. 처음 보는 게임의 점수를 새로 구했으면 그 앞에 `내 게임 매칭 점수: 사용자 1 · 게임 N개 계산 · Nms` 줄이 따로 찍힌다(⑨와 같은 줄). Steam 앱 번호 칸이 없으면 `게임 카드 0개 (Steam 앱 번호 칸이 없음)`이 붙고 매칭 점수 부분은 없다. AI 서비스의 오류 원문은 서버 창에만 남기고 화면에는 보내지 않는다. 그 줄에 키나 비밀번호 값이 섞이면 `(LLM_API_KEY 값)`처럼 이름으로 바꿔 가린다.
 
 **nl2sql 계정 설정 문제** (백엔드용). 태그 이름 읽기(4번)와 `askQuestion`(5번)이 던진 오류 중 아래 MySQL 오류 번호는 501 `NOT_IMPLEMENTED`로 답한다. 화면 message는 "질문하기는 서버의 DB 설정이 끝나지 않아서 아직 쓸 수 없어요."이고, 서버 창에는 까닭과 오류 번호만 남긴다(계정 이름이나 비밀번호 같은 값은 적지 않는다).
 
@@ -910,7 +913,7 @@ SQL에 같은 칸 이름이 두 번 나오면(예: `g.title`과 `d.title`) `colu
 | 2. nl2sql 계정의 권한 | `db/04_nl2sql_setup.sql` | 이 계정은 위 8개를 읽기(SELECT)만 할 수 있다. 검사기를 빠져나간 SQL이 있어도 지우기·고치기와 `steam_user`, `owned_game`, `wishlist` 읽기는 DB가 거부한다 |
 | 3. `my_*` 뷰와 시간 제한 | `db/04_nl2sql_setup.sql` | `my_owned_game`과 `my_wishlist`는 서버가 넣은 `@app_uid`(요청한 사용자 번호)의 줄만 보여 준다. AI의 SQL에는 `@`를 쓸 수 없어서 이 번호를 바꿀 수 없다. 3초가 넘는 SELECT는 MySQL이 끊는다 |
 
-백엔드에는 AI의 SQL을 백엔드 계정(모든 표를 읽고 쓰는 계정)으로 실행하는 길이 없다. `backend/src/ask.ts`는 백엔드 계정의 연결(`db.ts`)을 가져오지 않고, `NL2SQL_DB_USER`가 `DB_USER`와 같으면 실행하지 않고 501로 답한다. 질문하기가 백엔드 계정으로 읽는 것은 다른 파일에 정해 둔 SQL 두 가지뿐이다. 사용자가 있는지(`users.ts`의 `findUserSummary`, 사용자 번호를 넣음)와 게임 카드(`gameCards.ts`, 결과 표에서 꺼낸 Steam 앱 번호나 제목을 넣음)이고, 값은 모두 `?` 자리에만 들어간다.
+백엔드에는 AI의 SQL을 백엔드 계정(모든 표를 읽고 쓰는 계정)으로 실행하는 길이 없다. `backend/src/ask.ts`는 백엔드 계정의 연결(`db.ts`)을 가져오지 않고, `NL2SQL_DB_USER`가 `DB_USER`와 같으면 실행하지 않고 501로 답한다. 질문하기가 백엔드 계정으로 읽는 것은 다른 파일에 정해 둔 SQL 세 가지뿐이다. 사용자가 있는지(`users.ts`의 `findUserSummary`, 사용자 번호를 넣음), 게임 카드(`gameCards.ts`, 결과 표에서 꺼낸 Steam 앱 번호를 넣음), 매칭 점수(`matchPoints.ts`가 `recommendSql.ts`로 `03_recommend.sql`을 실행, 사용자 번호와 카드의 Steam 앱 번호를 넣음)이고, 값은 모두 `?` 자리에만 들어간다.
 
 **서버에서 켜는 법** (백엔드용)
 
@@ -944,7 +947,7 @@ SQL에 같은 칸 이름이 두 번 나오면(예: `g.title`과 `d.title`) `colu
 - AI가 답하는 데 1~3초쯤 걸린다. 그동안 "답을 찾는 중" 표시를 하고 보내기 버튼을 막아 두 번 보내지 않게 한다.
 - `message`와 `sql`을 표 위에 보여 주면 무엇을 찾았는지 알 수 있다. 발표에서도 쓸 수 있다.
 - `rows`가 `[]`이면 "찾은 결과가 없어요" 같은 안내를 보여 준다.
-- `games`가 있으면 표와 함께(또는 표 대신) 게임 카드로 그린다. 카드 모양은 ⑧ 게임 검색 결과와 같아서 같은 카드 부품을 쓸 수 있고, 누르면 ⑥ 상세로 간다. `owned`면 "보유" 배지, `wishlisted`면 "찜함" 표시를 단다. `games`가 `[]`이면 표만 그린다.
+- `games`가 있으면 표와 함께(또는 표 대신) 게임 카드로 그린다. 카드 모양은 ⑧ 게임 검색 결과와 같아서 같은 카드 부품을 쓸 수 있고, 누르면 ⑥ 상세로 간다. `owned`면 "보유" 배지, `wishlisted`면 "찜함" 표시를 단다. 점수는 카드의 `matchPoint`를 바로 쓰고, `null`이면 점수 자리에 "-"를 보여 준다(⑨와 같음). `games`가 `[]`이면 표만 그린다.
 - 오류면 `message`를 그대로 보여 준다. 모두 화면에 보여도 되는 우리말 문장이다.
 - 같은 칸 이름이 두 번 올 수 있으니, 표 머리의 React `key`는 칸 이름만 쓰지 말고 순서 번호를 같이 쓴다.
 
@@ -1308,7 +1311,7 @@ const res2 = await fetch(`${API_BASE}/enter`, {
 - [x] ⑥ `/games/{appId}`와 ④ `/users/{userId}/wishlist`
 - [x] ⑤ 할인 목록에 `userId` → 항목마다 `owned`. 한 쪽의 게임을 쿼리 한 번으로 본다
 - [x] 목록의 `wishlisted`: ⑤ 할인 목록과 ⑧ 게임 검색(DB, ITAD 결과)은 `userId`를 보내면 `owned`와 같은 규칙으로, ③ 맞춤 추천은 늘 붙인다. `wishlist` 표를 한 쪽마다 쿼리 한 번으로 본다(`shapes.ts`의 `wishlistedAmong`). 추천 SQL은 고치지 않는다
-- [x] ⑦ 질문하기 `games`: 결과 표의 Steam 앱 번호 칸으로만 게임을 찾아(칸이 없으면 `[]`, 제목으로는 찾지 않음) ⑧ 게임 검색과 같은 카드 모양으로 준다(`gameCards.ts`의 정해 둔 SQL). nl2sql 계정 접속·권한 문제(MySQL 1045, 1044, 태그 읽기의 1142, 1143, 1146)는 500 대신 501
+- [x] ⑦ 질문하기 `games`: 결과 표의 Steam 앱 번호 칸으로만 게임을 찾아(칸이 없으면 `[]`, 제목으로는 찾지 않음) ⑧ 게임 검색과 같은 카드 모양으로 준다(`gameCards.ts`의 정해 둔 SQL). 카드마다 ⑨ 내 게임과 같은 `matchPoint`(`matchPoints.ts`의 `matchPointsOf`)를 붙이고, 점수 구하기가 실패하면 `matchPoint`만 `null`. nl2sql 계정 접속·권한 문제(MySQL 1045, 1044, 태그 읽기의 1142, 1143, 1146)는 500 대신 501
 - [x] ⑨ 내 게임 `/users/{userId}/library`: 보유 게임을 많이 한 순, 최근 순으로 20개씩(마지막 쪽 다음은 1쪽), 내 취향 태그 1~5위(`tasteTags`), 게임마다 `matchPoint`(⑥ 게임 상세와 같은 계산, 사용자마다 기억)와 매칭 높은 순(`sort=MATCH`)
 - [x] ⑧ 게임 검색 `/games?q=`: DB에서 찾고(기본은 종류가 game이거나 모르는 게임 전체, 리뷰 기준은 보지 않고 `verified`로 알림), 0개이거나 `source=itad`면 ITAD 제목 검색(게임만, Steam 앱 번호가 있는 것만, 최대 20개). DB에 쓰지 않는다. ITAD 결과는 검색어별로 10분 기억
 - [x] ③ 추천
