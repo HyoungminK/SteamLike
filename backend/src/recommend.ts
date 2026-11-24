@@ -83,7 +83,7 @@ export async function runMatchQuery(userId: number, appId: number): Promise<RowD
 }
 
 /**
- * DB가 낸 오류인지 본다. mysql2는 MySQL 오류에 오류 번호(errno)를 붙인다. 예를 들어 1690은 값이 범위를 넘었다는 뜻이다.
+ * DB가 낸 오류인지 본다. mysql2는 MySQL 오류에 오류 번호(errno)를 붙인다.
  * 추천 SQL 파일을 찾지 못한 오류에도 Node.js가 음수 번호를 붙여서 여기에 든다. WITH 줄이 없다는 오류에는 번호가 없다.
  * 게임 상세와 매칭 점수는 DB 오류면 그 게임의 점수만 비우고, 그 밖의 오류는 500으로 답한다.
  * e is ...는 true를 돌려주면 그 뒤로 e를 errno 칸이 있는 오류로 믿고 써도 된다는 표시다
@@ -125,7 +125,7 @@ export async function matchPointsOf(userId: number, appIds: number[]): Promise<M
 }
 
 // 게임 하나의 매칭 점수다. 취향을 모르면 null이다.
-// 추천 SQL이 이 게임에서 DB 오류(예: 1690)를 내면 그 게임만 null로 둔다. 게임 하나 때문에 목록 전체가 500이 되지 않게 하려는 것이다
+// 추천 SQL이 실행 중 DB 오류를 내면 그 게임만 점수를 null로 한다. 게임 하나 때문에 목록 전체가 500이 되지 않게 하려는 것이다
 async function pointOf(userId: number, appId: number): Promise<number | null> {
   try {
     const r = await runMatchQuery(userId, appId);

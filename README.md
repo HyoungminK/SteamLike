@@ -21,13 +21,6 @@ DB 설계 텀프로젝트 (MySQL 8.0 · 확장형 A 웹 서비스 + 확장형 B 
 2. DB를 만들고 테스트한다: `db/README.md` 순서대로 (더미 데이터에서 테스트 65개 PASS)
 3. 키가 필요한 폴더는 `.env.example`을 `.env`로 복사해서 채운다
 
-## 바뀐 점 (2026-11-13): 사용자 닉네임
-
-- `steam_user`에 `nickname`(Steam 닉네임)과 `profile_url`(Steam 프로필 사진 주소, `GetPlayerSummaries`의 `avatarfull`)이 생겼다. 둘 다 NOT NULL 칸이다. 사진을 쓸 수 없으면 `profile_url`은 빈 글자로 둔다.
-- 새 사용자는 백엔드가 Steam에서 닉네임을 받아야 만들 수 있다. 사진은 없어도 만든다. **백엔드 `.env`에 `STEAM_API_KEY`가 없으면 DB에 없는 SteamID로는 입장할 수 없다** (404). 이미 DB에 있는 사용자는 키가 없어도 입장한다.
-- 입장·내 정보·새로고침 응답에 `nickname`, `profileUrl`이 더해졌다 (`docs/api.md`). 닉네임 칸 이름은 DB 칸과 같은 `nickname`이다.
-- 표 구조가 바뀌면 DB를 01 → 02 → 04로 새로 만든다. 이 칸이 생기기 전에 만든 `02_real_data.sql`은 새 `01_schema.sql` 다음에 넣으면 ERROR 1364가 나므로 수집기로 다시 만든다.
-
 ## 작업 규칙
 
 - `main`에 바로 push하지 않는다. 작업마다 가지를 만들고 Pull Request로 합친다.
