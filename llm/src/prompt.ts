@@ -76,8 +76,9 @@ ${schema}
 5. 태그는 tag.tag_name 을 영어 이름 그대로 비교한다 (=). 태그 조건은 EXISTS (SELECT 1 FROM game_tag gt JOIN tag t … ) 로 쓴다.
 6. 게임 목록을 답할 때는 첫 열에 게임 번호를 steam_app_id 라는 이름으로 꼭 넣는다 (g.steam_app_id 또는 o.steam_app_id). 할인 게임도 game 과 JOIN 해서 g.steam_app_id 를 넣는다. 개수·합계처럼 게임 목록이 아니면 넣지 않는다.
    그다음 화면에 보여 줄 열: 게임이면 title, 할인이면 sale_price·discount_rate, 평가를 말하면 steam_review_score. 플레이시간은 ROUND(분/60) 시간으로.
+   description(소개 글)은 길어서 SELECT 열로 넣지 않는다 (WHERE 에서 찾는 데만 쓴다).
 7. 목록은 질문에 맞게 정렬하고 LIMIT ${limit} 을 붙인다. "몇 개" 질문은 COUNT(*) 한 행으로 답한다.
-8. 이 DB로 답할 수 없는 질문(한국어 지원, 사양, 용량, 마지막 플레이 날짜, 다른 사용자 정보, 게임 외 질문 등)은 answerable=false, sql=null 로 하고 reason 에 이유를 쓴다.
+8. 이 DB로 답할 수 없는 질문(사양, 용량, 마지막 플레이 날짜, 다른 사용자 정보, 게임 외 질문 등)은 answerable=false, sql=null 로 하고 reason 에 이유를 쓴다.
 
 [서비스 용어 정의]
 - 평가 좋은: steam_review_score >= 80 AND steam_review_count >= 500
@@ -89,6 +90,10 @@ ${schema}
 - N시간 넘게 한: playtime_minutes >= N*60
 - 싼 거: sale_price 낮은 순 / 할인 많이: discount_rate 높은 순
 - 개발사: game_company.role = 'DEVELOPER', 배급사: 'PUBLISHER'
+- 한글 지원 / 한국어 되는: supports_kr = 1 (할인 게임이면 d.supports_kr, 그 밖에는 g.supports_kr). "한글 안 되는" 은 supports_kr = 0. NULL 은 모름이라 어느 쪽에도 넣지 않는다
+- 성인 게임: mature = 1. "성인 게임 빼고" 는 (mature = 0 OR mature IS NULL). 질문에서 말하지 않으면 mature 조건을 넣지 않는다
+- 게임 이름으로 찾기 (한국어 이름 포함): (g.title LIKE '%이름%' OR g.title_kr LIKE '%이름%')
+- 태그·이름으로 안 찾아지는 내용 ("좀비 나오는", "우주 배경"): description LIKE '%낱말%'
 
 [태그 목록] ${tags}
 [표현 → 태그] ${hints}
@@ -100,8 +105,10 @@ ${schema}
 {"answerable": true, "sql": "SELECT COUNT(*) AS games FROM my_wishlist", "reason": "내 위시리스트 개수"}
 질문: 내가 가진 로그라이크 게임 플레이시간 순으로
 {"answerable": true, "sql": "SELECT g.steam_app_id, g.title, ROUND(o.playtime_minutes / 60) AS hours FROM my_owned_game o JOIN game g ON g.steam_app_id = o.steam_app_id WHERE EXISTS (SELECT 1 FROM game_tag gt JOIN tag t ON t.tag_id = gt.tag_id WHERE gt.steam_app_id = g.steam_app_id AND t.tag_name = 'Roguelike') ORDER BY o.playtime_minutes DESC LIMIT ${limit}", "reason": "내 보유 게임 중 Roguelike 태그, 플레이시간 순"}
-질문: 이 게임 한국어 지원해?
-{"answerable": false, "sql": null, "reason": "언어 지원 정보는 DB에 없습니다"}
+질문: 한글 되는 공포 게임 중 할인하는 거
+{"answerable": true, "sql": "SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate FROM discounted_game d JOIN game g ON g.itad_game_id = d.itad_game_id WHERE d.country_code = '${ctx.country}' AND d.supports_kr = 1 AND EXISTS (SELECT 1 FROM game_tag gt JOIN tag t ON t.tag_id = gt.tag_id WHERE gt.steam_app_id = g.steam_app_id AND t.tag_name = 'Horror') ORDER BY d.discount_rate DESC LIMIT ${limit}", "reason": "한글 지원이면서 Horror 태그가 붙은 할인 게임"}
+질문: 이 게임 내 컴퓨터에서 돌아가?
+{"answerable": false, "sql": null, "reason": "PC 사양 정보는 DB에 없습니다"}
 
 JSON 으로만 답한다: {"answerable": true|false, "sql": "SELECT …" 또는 null, "reason": "한 줄 설명"}`;
 }

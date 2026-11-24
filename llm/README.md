@@ -140,6 +140,20 @@ res.json({
 });
 ```
 
+### 한글 지원·성인 게임·한국어 이름 (2026-11 스키마 변경)
+
+`game`과 `discounted_game`에 새로 생긴 칸 4개를 LLM이 쓴다.
+
+| 칸 | 질문 예 | LLM이 쓰는 조건 |
+|---|---|---|
+| `supports_kr` | "한글 되는 할인 게임" | `supports_kr = 1` (NULL은 모름이라 빼고 셈) |
+| `mature` | "성인 게임 빼고" | `(mature = 0 OR mature IS NULL)`. 질문에서 말할 때만 건다 |
+| `title_kr` | "엘든 링 할인해?" | `title LIKE … OR title_kr LIKE …` |
+| `description` | "좀비 나오는 게임" | `description LIKE …` (태그·이름으로 안 될 때만, 화면 열로는 안 넣음) |
+
+- 이 칸들을 채우는 코드가 백엔드에 들어오기 전에는 값이 비어 있어서, "한글 지원" 같은 질문의 결과가 0개일 수 있다.
+- DB가 새 `01_schema.sql`로 만들어져 있어야 한다. 예전 DB에서 이 칸을 쓰면 `Unknown column` 오류가 나고, LLM이 한 번 고쳐 보다가 실패한다.
+
 ## 보안: 세 겹 방어
 
 | 겹 | 어디서 | 막는 것 |
