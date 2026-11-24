@@ -22,6 +22,7 @@ import { requireUser } from './user';
 // 추천 SQL 파일의 위치다. __dirname은 이 파일이 있는 폴더(backend/src)이고, 두 단계 위의 db 폴더에 있다
 const RECOMMEND_SQL = join(__dirname, '..', '..', 'db', '03_recommend.sql');
 // 추천으로 보여 줄 최소 매칭 점수다. 50점 미만인 게임은 추천 목록에서 뺀다
+// 바꾸려면: 이 값을 고친다. SQL에는 @min_match로 넘어간다. (함께 볼 곳: docs/api.md의 맞춤 추천 total과 emptyReason 설명)
 const MIN_MATCH = 50;
 
 // 맞춤 추천의 할인 조건이다. onSaleOnly가 켜져 있으면 할인 중인 게임만 추천하고, 그때만 SQL이 네 범위를 본다.
@@ -144,6 +145,7 @@ async function pointOf(userId: number, appId: number): Promise<number | null> {
  * 03_recommend.sql의 취향 계산(mine, rarity, user_tags, tag_rank, taste)과 같다. 그쪽을 바꾸면 여기도 같이 바꾼다.
  * 맞춤 추천 결과에는 취향 태그 이름이 따로 나오지 않아서, 내 게임과 "내 취향" 사이드바가 쓸 수 있게 여기 둔다
  */
+// 바꾸려면: 이 SQL을 고친다. (함께 볼 곳: db/03_recommend.sql의 mine~taste를 똑같이 고침. 다르면 추천 이유의 "N위"와 tasteTags가 어긋남)
 const TASTE_SQL = `
 WITH
 mine AS (
@@ -190,6 +192,7 @@ export async function tasteTagsOf(userId: number): Promise<string[]> {
 export const recommendRouter = Router();
 
 // 정렬 기준 다섯 가지다. MATCH 추천 점수, RATING 보정 평점, DISCOUNT 할인율, PRICE 할인가, ENDING 마감 순이다
+// 바꾸려면: 이 목록과 db/03_recommend.sql의 keyed(정렬 기준을 고르는 CASE)를 같이 고친다. (함께 볼 곳: 아래 priority 검사의 오류 문장, 프론트의 정렬 버튼, docs/api.md)
 const PRIORITIES = ['MATCH', 'RATING', 'DISCOUNT', 'PRICE', 'ENDING'];
 
 // 맞춤 추천. 추천 SQL이 정한 순서 그대로 한 쪽(최대 20개)을 주고, 추천이 0개면 왜 0개인지(emptyReason)도 알려 준다
@@ -219,7 +222,7 @@ recommendRouter.get('/users/:userId/recommendations', async (req, res) => {
   const [extras, wished] = await Promise.all([findExtras(appIds), findWishlisted(userId, appIds)]);
   const emptyReason = await findEmptyReason(userId, rows.length);
 
-  // 보내기: page는 실제로 준 쪽, total은 50점을 넘고 할인 조건에 맞는 후보 수다. 추천이 0개면 1쪽, 0개로 답한다
+  // 보내기: page는 실제로 준 쪽, total은 50점 이상이고 할인 조건에 맞는 후보 수다. 추천이 0개면 1쪽, 0개로 답한다
   let shownPage = 1;
   let total = 0;
   if (rows.length > 0) {

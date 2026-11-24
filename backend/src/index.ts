@@ -46,16 +46,19 @@ app.use(express.json()); // 화면이 보낸 JSON 본문을 읽어 req.body에 �
 // (_req, res) => { ... }는 요청이 올 때마다 실행할 함수다. =>의 왼쪽이 받는 값, 오른쪽이 할 일이다.
 // req는 들어온 요청, res는 돌려줄 응답이다. 여기서는 요청 내용이 필요 없어서 이름 앞에 _를 붙였다
 app.get('/health', (_req, res) => {
+  // 꺼내기 · 검사: 받을 것이 없다
+  // 찾기: DB도 보지 않는다. 서버 프로그램이 돌고 있는지만 알린다
+  // 보내기
   res.json({ ok: true });
 });
 
-// 주소마다 담당 파일을 붙인다. 주석의 번호는 docs/api.md의 절 번호다
-app.use(userRouter); // ① 입장하기, ①-1 새로고침, ② 내 정보
-app.use(loginRouter); // ①-2 Steam으로 로그인
-app.use(recommendRouter); // ③ 맞춤 추천
-app.use(myRouter); // ④ 위시리스트, ⑨ 내 게임
-app.use(gamesRouter); // ⑤ 할인 게임 목록, ⑥ 게임 상세(GET /games/{appId}), ⑧ 게임 검색(GET /games)
-app.use(askRouter); // ⑦ 질문하기
+// 주소마다 담당 파일을 붙인다
+app.use(userRouter); // POST /enter, POST /users/{userId}/refresh, GET /users/{userId}
+app.use(loginRouter); // GET /auth/steam, GET /auth/steam/return
+app.use(recommendRouter); // GET /users/{userId}/recommendations
+app.use(myRouter); // GET /users/{userId}/wishlist, GET /users/{userId}/library
+app.use(gamesRouter); // GET /deals, GET /games/{appId}, GET /games?q=
+app.use(askRouter); // POST /users/{userId}/ask
 
 // 위의 어느 주소에도 맞지 않으면 여기까지 내려온다. 그래서 반드시 맨 끝에 둔다.
 // handleNotFound는 404로 답하고, handleError는 모든 오류를 {error, message} 모양으로 바꾼다(common.ts)

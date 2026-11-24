@@ -59,6 +59,7 @@ myRouter.get('/users/:userId/wishlist', async (req, res) => {
 // ---- 내 게임 GET /users/{userId}/library
 
 // 한 쪽에 보여 줄 게임 수다. 맞춤 추천과 같다
+// 바꾸려면: 이 값을 고친다. (함께 볼 곳: 맞춤 추천의 한 쪽 20개는 db/03_recommend.sql의 rec에 있음, 프론트의 "다른 게임 보기", docs/api.md)
 const PAGE_SIZE = 20;
 
 // 정렬 이름마다 DB에 줄 정렬 순서다. 어느 정렬이든 마지막 기준은 앱 번호 순이라, 같은 요청에 늘 같은 순서가 나온다.
@@ -67,6 +68,7 @@ const PAGE_SIZE = 20;
 //   Steam은 이 시각을 API 키 주인 계정에만 줘서, 다른 사용자는 모든 게임의 시각이 NULL이라 플레이 시간 순이 된다
 // - RECENT_PLAYTIME: 최근 2주 플레이 시간이 많은 순. 사이드바의 "요즘 하는 게임"이 쓴다
 // - MATCH: 매칭 점수가 높은 순. 점수는 DB 칸이 아니라서 DB에서는 PLAYTIME 순서로 읽고, 아래 sortByMatch가 다시 줄 세운다
+// 바꾸려면: 이 표에 이름과 순서를 더하거나 고친다. (함께 볼 곳: 아래 sort 검사의 오류 문장, 프론트의 내 게임 정렬 버튼, docs/api.md)
 const LIBRARY_ORDER_BY: Record<string, string> = {
   PLAYTIME: 'o.playtime_minutes DESC, o.steam_app_id ASC',
   RECENT: 'o.last_played_at IS NULL ASC, o.last_played_at DESC, o.playtime_2weeks_minutes DESC, o.playtime_minutes DESC, o.steam_app_id ASC',

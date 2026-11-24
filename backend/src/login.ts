@@ -51,7 +51,8 @@ export const loginRouter = Router();
 // 브라우저를 Steam 로그인 화면으로 보낸다. 화면은 fetch가 아니라 브라우저 자체를 이 주소로 보낸다.
 // 302는 "이 주소로 가 보라"는 상태 코드다. 브라우저는 응답에 적힌 주소로 바로 옮겨 간다
 loginRouter.get('/auth/steam', (_req, res) => {
-  // 만들기: 로그인을 마치면 돌아올 주소를 붙인다.
+  // 꺼내기 · 검사: 받을 것이 없다
+  // 찾기: 로그인을 마치면 돌아올 주소를 붙여 Steam 로그인 주소를 만든다.
   // URLSearchParams는 주소 뒤의 "?이름=값&이름=값" 부분을 만들고 읽는 도구다. : 나 / 같은 글자도 알맞게 바꿔 준다
   const backend = readUrl('BACKEND_URL', DEFAULT_BACKEND_URL);
   const query = new URLSearchParams({
@@ -69,7 +70,8 @@ loginRouter.get('/auth/steam', (_req, res) => {
 // Steam에서 로그인을 마친(또는 취소한) 브라우저가 돌아오는 주소다. 결과가 무엇이든 화면으로 302를 보낸다.
 // 사람이 보는 브라우저가 직접 여는 주소라서, 오류를 JSON 글자로 보여 주지 않으려는 것이다
 loginRouter.get('/auth/steam/return', async (req, res) => {
-  // 확인하기: 확인 중 예상하지 못한 오류가 나도 실패로 돌려보낸다.
+  // 꺼내기 · 검사: 돌아온 주소의 openid 값을 꺼내 여섯 가지로 확인한다. 예상하지 못한 오류가 나도 실패로 돌려보낸다.
+  // 찾기: 여섯째 확인에서 Steam에 서명이 진짜인지 묻는다(checkSteamReturn). 이 주소는 DB를 보지 않는다.
   // ?.는 왼쪽이 비어 있으면(null, undefined) 오류를 내지 않고 undefined를 준다는 뜻이다
   let result: CheckResult;
   try {

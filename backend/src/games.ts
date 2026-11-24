@@ -27,6 +27,7 @@ export const gamesRouter = Router();
 // 할인 목록의 정렬 이름마다 DB에 줄 정렬 순서다. 값이 같으면 다음 기준으로 가르고, 마지막에는 ITAD 게임 ID 순으로 둔다.
 // 같은 요청에 늘 같은 순서가 나와야 쪽을 넘겨도 겹치거나 빠지지 않는다.
 // 끝나는 시각을 모르는 할인(NULL)은 맨 뒤로 보내고, 평가가 없는 상품은 높은 순(DESC)에서 맨 뒤로 간다
+// 바꾸려면: 이 표에 이름과 순서를 더하거나 고친다. (함께 볼 곳: 아래 sort 검사의 오류 문장, 프론트의 할인 목록 정렬 버튼, docs/api.md)
 const DEAL_ORDER_BY: Record<string, string> = {
   discount: 'd.discount_rate DESC, d.sale_price ASC, d.itad_game_id ASC',
   price: 'd.sale_price ASC, d.discount_rate DESC, d.itad_game_id ASC',

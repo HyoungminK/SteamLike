@@ -48,7 +48,8 @@ const steamKey = () => (process.env.STEAM_API_KEY ?? '').trim();
  */
 export const hasSteamKey = () => steamKey() !== '';
 
-// Steam 요청 사이에 0.4초(400밀리초)를 둔다. db/collect.mjs는 따로 1초를 둔다(STEAM_GAP_MS)
+// Steam 요청 사이에 0.4초(400밀리초)를 둔다. DB 수집기(db/collect_kr_itad_mature.mjs)는 따로 1초를 둔다(STEAM_GAP_MS)
+// 바꾸려면: 이 값을 고친다. 너무 줄이면 Steam이 429로 막는다. (함께 볼 곳: itad.ts의 GAP_MS는 ITAD 간격)
 const GAP_MS = 400;
 // 한 번만 시도하고 10초 안에 답이 없으면 실패로 본다. 입장이나 새로고침이 너무 오래 멈춰 있지 않게 하려는 것이다
 const TIMEOUT_MS = 10000;
@@ -62,7 +63,7 @@ const steamError = (why: string) =>
 
 /**
  * Steam 쪽 문제로 난 502 STEAM_ERROR인지 본다. 오류, 10초 시간 초과, 키가 틀림(401, 403), 이상한 응답이 모두 여기에 든다.
- * ① 입장하기는 이미 있는 사용자의 불러오기가 이 오류로 실패하면 DB에 있는 값으로 입장시킨다.
+ * 입장하기(POST /enter)는 이미 있는 사용자의 불러오기가 이 오류로 실패하면 DB에 있는 값으로 입장시킨다.
  */
 export const isSteamError = (e: unknown): e is ApiError => e instanceof ApiError && e.code === 'STEAM_ERROR';
 
@@ -88,7 +89,7 @@ async function steamGet(path: string, params: Record<string, string>): Promise<a
   }
 }
 
-// ---- 입력 알아보기 (docs/api.md ① 입장하기의 "보낼 것")
+// ---- 입력 알아보기 (POST /enter의 steamId)
 /**
  * 입력을 알아본 결과 세 가지다.
  * - id: 17자리 SteamID를 알아냈다
@@ -157,14 +158,10 @@ export async function getPlayerSummary(steamId: string): Promise<SteamProfile | 
 }
 
 /**
- * Steam이 주는 보유 게임 하나다. Steam이 빼고 주는 칸도 있다.
- * - appid: Steam 앱 번호다
- * - name: 게임 이름이다
- * - playtime_forever: 지금까지 플레이한 시간(분)이다
- * - playtime_2weeks: 최근 2주 동안의 플레이 시간(분)이다
- * - rtime_last_played: 마지막으로 한 시각. 1970년 1월 1일부터 센 초다.
- *   Steam은 이 칸을 .env의 STEAM_API_KEY를 발급받은 계정에만 준다. 프로필이 공개여도
- *   키 주인이 아닌 계정은 이 값이 오지 않아서 NULL로 저장된다. playtime_forever와 playtime_2weeks는 그대로 온다
+ * Steam이 주는 보유 게임 하나다. Steam이 빼고 주는 칸도 있다. appid는 Steam 앱 번호, name은 이름,
+ * playtime_forever는 지금까지, playtime_2weeks는 최근 2주 동안의 플레이 시간(분)이다.
+ * rtime_last_played는 마지막으로 한 시각(1970년 1월 1일부터 센 초)이다. Steam은 이 칸을 .env의 STEAM_API_KEY를
+ * 발급받은 계정에만 줘서, 키 주인이 아닌 계정은 프로필이 공개여도 NULL로 저장된다. 플레이 시간은 그대로 온다
  */
 export type OwnedGame = { appid: number; name?: string; playtime_forever?: number; playtime_2weeks?: number; rtime_last_played?: number };
 
@@ -188,7 +185,7 @@ export async function getOwnedGames(steamId: string): Promise<OwnedGame[] | null
   });
 }
 
-// 위시리스트에 담긴 게임의 Steam 앱 번호 목록을 받는다. Steam이 목록을 주지 않으면 빈 목록으로 본다. db/collect.mjs와 같다.
+// 위시리스트에 담긴 게임의 Steam 앱 번호 목록을 받는다. Steam이 목록을 주지 않으면 빈 목록으로 본다. db/collect_kr_itad_mature.mjs와 같다.
 // 같은 게임이 두 번 오거나 Steam 앱 번호가 이상한 줄은 뺀다
 export async function getWishlist(steamId: string): Promise<number[]> {
   const items = (await steamGet('IWishlistService/GetWishlist/v1/', { steamid: steamId }))?.response?.items;

@@ -21,6 +21,7 @@ import { getKoreanStoreInfo, type KrStoreInfo } from './steam';
 
 // ==== 1. 게임 정보 대기열
 
+// 바꾸려면: 이 값을 고친다. 다시 받는 7일은 itad.ts의 INFO_DAYS다. (함께 볼 곳: docs/api.md의 게임 정보 대기열 설명)
 const EVERY_MS = 60_000; // 1분(60,000밀리초)마다 확인한다
 // 연달아 이만큼 실패하면 ITAD가 안 되는 것으로 보고 이번 차례를 멈춘다.
 // ITAD가 멈춘 동안 게임 수백 개를 하나씩 실패하며 붙잡고 있지 않게 하려는 것이다
@@ -113,12 +114,13 @@ export function startInfoQueue(): void {
 
 // ==== 2. 할인 갱신
 // 성인 게임의 할인도 받는다. ITAD는 따로 청하지 않으면 빼고 주어서, itad.ts의 getDealsPage가 mature=true를 붙인다.
-// 형식 검사와 그림 고르기는 db/collect.mjs의 할인 받기와 같은 규칙이다
+// 형식 검사와 그림 고르기는 db/collect_kr_itad_mature.mjs의 할인 받기와 같은 규칙이다
 
 // 안전장치다. 300쪽(한 쪽 200개, 모두 6만 개)을 넘으면 끝까지 못 받은 것으로 보고 멈춘다.
 // ITAD가 잘못해서 "다음 쪽 있음"을 끝없이 주거나 다음 위치를 제대로 주지 않아도 갱신이 영원히 돌지 않게 하려는 것이다.
 // 이때는 이번에 안 온 할인을 지우지 않는다
 const MAX_PAGES = 300;
+// 바꾸려면: 서버마다 바꿀 때는 .env의 DEAL_REFRESH_MINUTES를, 기본값을 바꿀 때는 이 값을 고친다. (함께 볼 곳: backend/.env.example)
 const DEFAULT_MINUTES = 60; // DEAL_REFRESH_MINUTES를 비워 두면 60분마다 돈다
 
 let dealRunning = false; // 할인 갱신이 지금 도는 중인지다. 한 번에 한 차례만 돌게 한다
@@ -139,7 +141,7 @@ type DealRow = {
 };
 
 // ITAD 할인 하나를 discounted_game 한 줄로 바꾼다. 형식이 이상하면 null이고, 그 할인은 넣지 않는다.
-// db/collect.mjs와 같은 검사에 DB 칸 검사를 더했다.
+// db/collect_kr_itad_mature.mjs와 같은 검사에 DB 칸 검사를 더했다.
 // - 할인가와 정가가 숫자이고, 할인가가 0 이상이며 정가 이하여야 한다
 // - 통화가 KRW처럼 대문자 세 글자여야 한다
 // - 할인율이 0에서 100 사이의 정수여야 한다
@@ -250,15 +252,13 @@ const DEAL_SAVE = `UPDATE discounted_game SET ${KR_STORE_SET}
 const GAME_SAVE = `UPDATE game SET ${KR_STORE_SET} WHERE steam_app_id = ? AND supports_kr IS NULL`;
 
 // 한국 할인 줄과 game 줄의 빈 칸을 아래 순서로 채운다. 상점에 없거나 실패한 줄은 비운 채(NULL) 두고 다음 차례에 다시 본다.
-// 1. 성인 게임 여부 맞추기: ITAD 게임 ID로 이어진 game 줄과 한국 할인 줄에서 한쪽이 NULL이면 다른 쪽 값으로 채운다.
-//    둘 다 ITAD가 준 값이다. game 쪽은 게임 정보 받기가, 할인 쪽은 할인 갱신이 받았다
+// 1. 성인 게임 여부 맞추기: ITAD 게임 ID로 이어진 game 줄과 한국 할인 줄에서 한쪽이 NULL이면 다른 쪽 값(둘 다 ITAD가 준 값)으로 채운다
 // 2. 한국 할인 줄 중 한글 지원(supports_kr)이 비었고 이어진 game 줄에 값이 있으면
 //    한국어 이름, 소개, 한글 지원을 game 줄에서 복사한다. game 쪽 이름이나 소개가 비어 있으면 할인 쪽 값을 둔다
 // 3. 남은 한국 할인 줄은 ITAD에 Steam 앱 번호를 200개씩 묻고(lookupSteamApps), Steam 한국 상점에서 받아 저장한다.
 //    앱 번호가 여러 개인 상품은 첫 번호를 쓴다. 앱 번호가 없는 상품(묶음 상품 등)은 채우지 못한다
 // 4. game 줄 중 한글 지원이 빈 줄도 Steam 한국 상점에서 받아 저장한다.
-//    게임 정보 대기열이 다시 받지 않는 오래된 게임(아무도 안 가졌고 위시리스트에도 없는 게임)을 채우려는 것이다.
-//    이 일은 itad_checked_at을 바꾸지 않는다. 그 시각은 게임 정보 받기만 적는다
+//    대기열이 다시 받지 않는 오래된 게임을 채우려는 것이다. itad_checked_at은 바꾸지 않는다(그 시각은 게임 정보 받기만 적는다)
 async function fillStoreBlanks(): Promise<void> {
   // 1. 성인 게임 여부 맞추기
   await db.query(
@@ -320,12 +320,8 @@ async function fillStoreBlanks(): Promise<void> {
   await saveStoreRows(GAME_SAVE, rows);
 }
 
-// 할인 갱신 한 차례를 돈다.
-// 1. 끝까지 받아 덮어쓴다
-// 2. 끝까지 받았든 중간에 멈췄든 종료 시각이 지난 한국 할인을 지운다
-// 3. 끝까지 받았을 때만 이번에 안 온 할인을 지운다. 중간에 멈췄으면 아직 못 받은 쪽에 있을 수 있어서다
-// 4. 삭제 다음에 빈 칸을 채운다
-// 5. 결과(덮어쓴 수, 지운 수)를 서버 창에 한 줄로 남긴다
+// 할인 갱신 한 차례를 돈다. 끝까지 받아 덮어쓰고, 끝난 할인을 지우고, 빈 칸을 채운 뒤, 결과(덮어쓴 수, 지운 수)를 서버 창에 한 줄로 남긴다.
+// 이번에 안 온 할인은 끝까지 받았을 때만 지운다. 중간에 멈췄으면 아직 못 받은 쪽에 있을 수 있어서다
 async function refreshOnce(): Promise<void> {
   // 갱신 시작 시각은 DB의 NOW()로 정한다. 받은 시각(fetched_at)도 DB 시계로 적으므로 같은 시계로 비교해야 어긋나지 않는다
   const [[{ startedAt }]] = await db.query<RowDataPacket[]>("SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s') AS startedAt");

@@ -23,6 +23,7 @@ import { matchPointsOf } from './recommend';
 import { requireUser } from './user';
 
 // 질문은 300자까지다. llm 모듈의 한도와 같고, 모듈과 같은 방법(자바스크립트 글자 길이)으로 센다
+// 바꾸려면: 이 값을 고친다. (함께 볼 곳: llm/src/nl2sql.ts의 300자 검사를 같이 바꿈, 화면의 질문 입력 칸)
 const MAX_QUESTION = 300;
 // AI 설정이 없을 때 화면에 보낼 501 문장이다
 const NOT_READY_MESSAGE = '질문하기는 서버에 AI 설정이 없어서 아직 쓸 수 없어요.';
@@ -94,7 +95,9 @@ askRouter.post('/users/:userId/ask', async (req, res) => {
   const startedAt = Date.now();
   const log: AskLog = { attempts: 0, stage: '', why: '' };
   try {
+    // 꺼내기 · 검사, 찾기: answerQuestion이 한다(아래 같은 이름의 표시)
     const body = await answerQuestion(req.params.userId, req.body?.question, log);
+    // 보내기: 서버 창에도 한 줄 남긴다
     res.json(body);
     writeAskLog(req.params.userId, '200', log, startedAt);
   } catch (e) {

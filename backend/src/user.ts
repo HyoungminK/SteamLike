@@ -79,6 +79,7 @@ export const userRouter = Router();
 
 // 5분 규칙: 마지막으로 불러온 지 이만큼 지나지 않았으면 입장할 때 Steam에 다시 묻지 않는다.
 // 다시 입장하거나 화면을 새로 열 때마다 Steam에 물으면 입장이 느려지고 Steam 요청도 쌓이기 때문이다
+// 바꾸려면: 이 값을 고친다. (함께 볼 곳: docs/api.md의 POST /enter "5분 규칙")
 const SYNC_AFTER_MINUTES = 5;
 
 // Steam 계정을 찾지 못했을 때 낼 404 오류를 만든다
@@ -190,6 +191,7 @@ async function findOrCreateUser(steamId: string): Promise<{ userId: number; isNe
 }
 
 // 10초 규칙: 같은 사용자가 이 시간 안에 다시 새로고침하면 Steam에 묻지 않는다. 버튼을 연달아 눌러도 요청이 쌓이지 않게 하려는 것이다
+// 바꾸려면: 이 값을 고친다. (함께 볼 곳: docs/api.md의 POST /users/{userId}/refresh, retryAfterSeconds를 보는 프론트)
 const REFRESH_GAP_MS = 10_000;
 // 사용자 번호마다 마지막으로 받아들인 새로고침 시각(밀리초)이다. 서버 메모리에 두어서 서버를 다시 켜면 비워진다.
 // 입장의 불러오기는 여기 적지 않는다. 입장하자마자 Steam에서 찜하고 돌아와도 바로 새로고침되게 하려는 것이다
@@ -219,7 +221,7 @@ userRouter.post('/users/:userId/refresh', async (req, res) => {
   // 받아들인 새로고침은 Steam이 실패해도 시각을 적는다. Steam이 잠깐 안 될 때 요청이 몰리지 않게 하려는 것이다
   lastRefreshAt.set(userId, now);
 
-  // 불러오기: Steam이 실패하면 502 STEAM_ERROR가 그대로 올라간다
+  // 찾기: Steam에서 다시 불러온다. Steam이 실패하면 502 STEAM_ERROR가 그대로 올라간다
   const result = await syncLibrary(userId, before.steamId);
 
   // 보내기: 바뀐 개수와 불러온 시각을 다시 읽어 준다

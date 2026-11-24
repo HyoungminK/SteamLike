@@ -6,7 +6,7 @@
  * 1. Lookup: Steam 앱 번호로 그 게임의 ITAD 게임 ID를 찾는다.
  * 2. 게임 정보 받기: 이름, 종류, 출시일, 배너, 평가, 성인 게임 여부, 태그, 개발사와 배급사를 받아 DB에 저장한다.
  *    같은 때 Steam 한국 상점에서 한국어 이름, 짧은 소개, 한글 지원 여부도 받아 함께 저장한다(steam.ts).
- *    게임 정보 대기열(jobs.ts)과 docs/api.md ⑥ 게임 상세(games.ts)가 쓴다.
+ *    게임 정보 대기열(jobs.ts)과 게임 상세 GET /games/{appId}(games.ts)가 쓴다.
  * 3. 할인 목록을 한 쪽씩 받는다. 할인 갱신(jobs.ts)이 쓴다.
  * 4. 게임 검색(games.ts)을 위해 제목으로 게임을 찾고, ITAD 게임 ID로 Steam 앱 번호를 찾는다.
  * 5. 모든 ITAD 요청 사이에 0.32초 간격을 둔다.
@@ -28,8 +28,9 @@ export const hasItadKey = () => itadKey() !== '';
 /** ITAD가 Steam 상점에 붙인 상점 ID다. 할인 갱신(jobs.ts)도 Steam 할인만 남길 때 쓴다. */
 export const STEAM_SHOP_ID = 61;
 const LOOKUP_BATCH = 200; // Lookup 한 번에 묶어 묻는 게임 수다
-// ITAD 요청 사이 간격 0.32초(320밀리초)다. db/collect.mjs와 같은 값이다.
+// ITAD 요청 사이 간격 0.32초(320밀리초)다. DB 수집기(db/collect_kr_itad_mature.mjs)와 같은 값이다.
 // 요청을 몰아 보내면 ITAD가 429(요청이 너무 많음)로 막아서, 간격을 두고 하나씩 보낸다
+// 바꾸려면: 이 값을 고친다. 할인 갱신 한 차례(약 200쪽) 시간도 같이 바뀐다. (함께 볼 곳: steam.ts의 GAP_MS는 Steam 간격)
 const GAP_MS = 320;
 const TIMEOUT_MS = 10000; // 10초 안에 답이 없으면 실패로 본다
 /**
@@ -130,7 +131,7 @@ async function lookupOne(appId: number): Promise<Got<string>> {
   return itadId === null ? MISSING : { kind: 'found', value: itadId };
 }
 
-// ---- docs/api.md ⑧ 게임 검색. 찾는 게임이 우리 DB에 없거나 화면에서 "더 찾기"를 누르면 games.ts가 쓴다
+// ---- 게임 검색 GET /games?q=. 찾는 게임이 우리 DB에 없거나 화면에서 "더 찾기"를 누르면 games.ts가 쓴다
 
 /**
  * ITAD에서 제목으로 게임을 찾는다. results는 받을 개수(1~100)다.
@@ -226,7 +227,7 @@ async function getGameInfo(itadId: string): Promise<Got<any>> {
   return failed('알 수 없는 응답');
 }
 
-// ITAD 게임 정보 중 DB에 넣을 값만 골라 담는다. db/collect.mjs의 buildRows와 같은 규칙이다
+// ITAD 게임 정보 중 DB에 넣을 값만 골라 담는다. db/collect_kr_itad_mature.mjs의 buildRows와 같은 규칙이다
 type GameInfo = {
   // 이름이 없으면 null이다. 그때는 DB에 있던 이름을 그대로 둔다. DB의 이름 칸은 비울 수 없기 때문이다
   title: string | null;
@@ -248,9 +249,9 @@ const isDate = (s: unknown): s is string => {
   return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(s);
 };
 /**
- * 게임 그림 주소를 하나 고른다. db/collect.mjs의 pickAsset과 같은 순서다.
+ * 게임 그림 주소를 하나 고른다. db/collect_kr_itad_mature.mjs의 pickAsset과 같은 순서다.
  * 가로 400픽셀 배너를 먼저 쓰고, 없으면 300, 600, 145픽셀 배너, 그다음 상자 그림 순서로 고른다.
- * 게임 배너, 할인 그림, ⑧ 게임 검색의 ITAD 결과 그림이 함께 쓴다. DB 칸이 500자까지라서 그보다 긴 주소는 쓰지 않는다.
+ * 게임 배너, 할인 그림, 게임 검색(GET /games)의 ITAD 결과 그림이 함께 쓴다. DB 칸이 500자까지라서 그보다 긴 주소는 쓰지 않는다.
  */
 export const pickAsset = (a: any): string | null => {
   const url = a?.banner400 || a?.banner300 || a?.banner600 || a?.banner145 || a?.boxart || null;
@@ -321,13 +322,8 @@ async function tagIdOf(conn: PoolConnection, name: string): Promise<number> {
   return r.insertId;
 }
 
-// 받은 게임 정보를 DB에 저장한다. 아래 일을 한 트랜잭션 안에서 차례로 한다.
-// 1. game 표에 없던 게임이면 먼저 넣는다
-// 2. attachId가 true면 비어 있던 ITAD 게임 ID를 붙인다
-// 3. 이름, 종류, 출시일, 배너, 평가, 성인 게임 여부를 고친다. steam이 found면 한국 상점 정보 세 칸도 같이 고친다
-// 4. 태그를 모두 지우고 새로 넣는다
-// 5. 회사를 모두 지우고 새로 넣는다
-// 모두 성공하면 확정하고 true다. 중간에 실패하면 모두 되돌린다. 태그는 지워졌는데 새 태그는 없는 상태 같은 것이 남지 않는다.
+// 받은 게임 정보를 한 트랜잭션 안에서 저장한다. 순서는 아래 1~5 표시대로다(새 게임 넣기, ID 붙이기, 게임 줄 고치기, 태그, 회사).
+// 모두 성공하면 확정하고 true다. 중간에 실패하면 모두 되돌려서, 태그는 지워졌는데 새 태그는 없는 상태 같은 것이 남지 않는다.
 // ITAD 게임 ID를 붙이지 못하면 모두 되돌리고 false다
 async function saveInfo(
   appId: number, itadId: string, exists: boolean, attachId: boolean, f: GameInfo, steam: KrStoreInfo,
@@ -419,14 +415,12 @@ async function saveInfo(
   }
 }
 
-// ---- 게임 정보 받기 (db/collect.mjs와 같은 규칙). 게임 정보 대기열(jobs.ts)과 ⑥ 게임 상세(games.ts)가 함께 쓴다
+// ---- 게임 정보 받기 (db/collect_kr_itad_mature.mjs와 같은 규칙). 게임 정보 대기열(jobs.ts)과 게임 상세 GET /games/{appId}(games.ts)가 함께 쓴다
 /**
  * 게임 정보 받기의 결과 세 가지다.
- * - saved: 정보를 받아 game 표와 태그, 회사를 고쳤다. game 표에 없던 게임이면 새로 넣었다.
- *   Steam 한국 상점 정보도 받았으면 같은 때 고쳤다.
- * - missing: ITAD에 없는 게임이다. game 표에 있으면 확인한 시각(itad_checked_at)을 지금으로 바꾸고,
- *   Steam 한국 상점 정보를 받았으면 그것도 같은 때 고친다. 7일 뒤에 다시 본다.
- *   Lookup이 null을 줬거나, 게임 정보가 404였거나, 찾은 ITAD 게임 ID를 다른 게임이 이미 쓰는 경우다.
+ * - saved: 정보를 받아 game 표와 태그, 회사를 고쳤다(없던 게임이면 새로 넣음). Steam 한국 상점 정보도 받았으면 같이 고쳤다.
+ * - missing: ITAD에 없는 게임이다(Lookup이 null, 게임 정보가 404, 찾은 ID를 다른 게임이 이미 씀). 7일 뒤에 다시 본다.
+ *   game 표에 있는 게임만 확인한 시각(itad_checked_at)과 받은 Steam 한국 상점 정보를 적는다(markMissing).
  * - failed: 실패다. 답이 없거나 429, 서버 오류, 키가 틀린 401이나 403 같은 답이었다. 아무것도 바꾸지 않고 다음에 다시 한다.
  * Steam 상점 정보를 못 받은 것(상점에 없음, Steam 실패)은 failed가 아니다. ITAD 정보는 그대로 저장하고 세 칸만 그대로 둔다.
  */
@@ -436,6 +430,7 @@ export type InfoResult = 'saved' | 'missing' | 'failed';
  * ITAD와 Steam 상점 정보를 받은 지 7일이 지나면 다시 받는다. 받은 시각은 game.itad_checked_at 하나로 본다.
  * 게임 상세(games.ts)와 게임 정보 대기열(jobs.ts)이 이 값 하나를 함께 쓴다.
  */
+// 바꾸려면: 이 값을 고친다. 상세와 대기열이 함께 따라온다. (함께 볼 곳: docs/api.md의 게임 상세 "7일")
 export const INFO_DAYS = 7;
 
 // Steam 한국 상점에서 게임 하나의 정보를 받는다. getKoreanStoreInfo는 실패해도 오류를 던지지 않고 failed로 담아 준다.
@@ -467,7 +462,7 @@ function fail(appId: number, why: string): InfoResult {
 
 /**
  * 게임 하나의 정보를 ITAD와 Steam 한국 상점에서 받아 DB에 저장하고, 결과(saved, missing, failed)를 돌려준다.
- * ⑥ 게임 상세와 게임 정보 대기열이 쓴다. 순서는 아래 1~5다.
+ * 게임 상세(GET /games/{appId})와 게임 정보 대기열이 쓴다. 순서는 아래 1~5다.
  */
 export async function fetchGameInfo(appId: number): Promise<InfoResult> {
   if (!hasItadKey()) return 'failed';

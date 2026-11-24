@@ -100,14 +100,16 @@ export const handleError: ErrorRequestHandler = (err, req, res, _next) => {
 // ---- 여러 주소가 함께 쓰는 기준
 
 /** 할인은 한국(KR) Steam 할인만 다룬다. */
+// 바꾸려면: 이 값을 고친다. (함께 볼 곳: steam.ts의 GetItems country_code 'KR' 두 곳, DB의 할인 표는 ITAD에서 받은 그 나라 할인만 담음)
 export const COUNTRY = 'KR';
 
 /**
  * "할인 중"의 기준이다. 할인 표를 d라는 이름으로 붙인 쿼리에 끼워 넣어 쓴다.
  * 한국 줄이고, 할인율이 0보다 크고, 끝나는 시각을 모르거나(NULL) 지금보다 뒤여야 한다.
  * 끝나는 시각을 보는 까닭: 할인 표는 1시간마다 덮어써서, 그사이 끝난 할인이 표에 남아 있을 수 있기 때문이다.
+ * 나라 코드는 코드에 정해 둔 값이라 ? 자리 대신 글자로 넣는다. 사용자가 보낸 값은 늘 ? 자리로 넣는다
  */
-// 나라 코드는 코드에 정해 둔 값이라 ? 자리 대신 글자로 넣는다. 사용자가 보낸 값은 늘 ? 자리로 넣는다
+// 바꾸려면: 이 조건을 고친다. (함께 볼 곳: db/03_recommend.sql의 cand에 있는 같은 할인 조건, docs/api.md의 "할인 중")
 export const ON_SALE = `d.country_code = '${COUNTRY}' AND d.discount_rate > 0
   AND (d.expires_at IS NULL OR d.expires_at > NOW())`;
 
@@ -115,6 +117,7 @@ export const ON_SALE = `d.country_code = '${COUNTRY}' AND d.discount_rate > 0
  * 검증된 게임의 기준이다. Steam 리뷰 긍정 비율 80% 이상, 리뷰 500개 이상이다.
  * 리뷰가 몇 개뿐이면 비율이 우연히 높게 나올 수 있어서 개수도 함께 본다.
  */
+// 바꾸려면: 이 두 값을 고친다. 추천 SQL에는 @min_score, @min_reviews로 넘어간다. (함께 볼 곳: docs/api.md의 "검증된 게임")
 export const MIN_SCORE = 80;
 export const MIN_REVIEWS = 500;
 
@@ -199,6 +202,7 @@ export function parseSearch(value: unknown): string {
 // Record<string, unknown>은 "이름은 글자, 값은 무엇이든 되는 묶음"이라는 타입이다. 쿼리 묶음이 이 모양이다
 export function parseLimitOffset(q: Record<string, unknown>): { limit: number; offset: number } {
   let limit = toWholeNumber(q.limit);
+  // 바꾸려면: 기본값 20과 최댓값 100을 고친다. (함께 볼 곳: GET /deals와 GET /games가 씀, frontend/src/api.js의 limit, docs/api.md)
   if (limit === null || limit < 1) limit = 20;
   if (limit > 100) limit = 100;
   let offset = toWholeNumber(q.offset);
