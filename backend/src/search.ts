@@ -16,23 +16,21 @@
  *    사용자가 결과를 눌러 ⑥ 게임 상세를 열면, 그때 games.ts가 ITAD에서 게임 정보를 받아 game 표에 넣는다.
  * 5. 같은 검색어의 ITAD 결과는 10분 동안 서버 메모리에 기억해서, 그동안은 ITAD에 다시 묻지 않는다.
  *
- * 검색어 검사, 쪽 나누기, 게임 항목 모양은 ⑤ 할인 게임 목록과 같은 것을 shapes.ts에서 가져다 쓴다.
+ * 검색어 검사, 쪽 나누기, 게임 항목 모양은 ⑤ 할인 게임 목록과 같은 것을 common.ts에서 가져다 쓴다.
  */
 import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
-import { db } from './db';
-import { ApiError } from './errors';
-import { hasItadKey, lookupSteamApps, pickAsset, searchTitles } from './itad';
-import { reportService } from './serverLog';
 import {
-  DEAL_COLUMNS, KR_COLUMNS, ON_SALE, appsInGame, likeContains, likeStartsWith, ownedAmong, ownedFlag, parseKrFilters,
-  parseLimitOffset, parseSearch, parseUserId, storeUrlOf, tagsByApp, toGameCard, wishlistedAmong, wishlistedFlag,
-} from './shapes';
+  ApiError, db, DEAL_COLUMNS, findGamesInDb, findOwned, findTags, findWishlisted, isOwned, isWishlisted, KR_COLUMNS,
+  makeContainsPattern, makeStartsWithPattern, makeStoreUrl, ON_SALE, parseKoreanFilters, parseLimitOffset,
+  parseSearch, parseUserId, toGameCard,
+} from './common';
+import { hasItadKey, lookupSteamApps, pickAsset, searchTitles } from './itad';
 
 /**
  * 게임 검색 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다.
  * 주소는 GET /games 하나다. ⑥ 게임 상세의 GET /games/{appId}와는 겹치지 않는다.
- * /games/abc처럼 뒤에 무엇이 붙으면 games.ts로 가서, 숫자가 아니면 400 BAD_APP_ID가 된다
+ * /games/abc처럼 뒤에 무엇이 붙으면 games.ts로 가서, 숫자가 아니면 400 BAD_REQUEST가 된다
  */
 export const searchRouter = Router();
 
@@ -68,7 +66,7 @@ searchRouter.get('/games', async (req, res) => {
   const q = req.query as Record<string, unknown>; // 쿼리는 주소 뒤의 ?q=portal&limit=20 같은 부분이다
 
   // ---- 쿼리 읽기
-  // 검색어는 꼭 있어야 한다. 없거나, 비었거나, 공백뿐이거나, 100자를 넘으면 400 BAD_SEARCH로 답한다
+  // 검색어는 꼭 있어야 한다. 없거나, 비었거나, 공백뿐이거나, 100자를 넘으면 400 BAD_REQUEST로 답한다
   const search = parseSearch(q.q);
   // 한 쪽에 몇 개를 줄지(limit)와 앞에서 몇 개를 건너뛸지(offset)다. ⑤ 할인 게임 목록과 같은 규칙이다
   const { limit, offset } = parseLimitOffset(q);
@@ -80,15 +78,15 @@ searchRouter.get('/games', async (req, res) => {
   const all = q.all === 'true';
   // 보유 배지와 찜함 표시를 붙일 사용자다. 보내지 않아도 된다. 숫자가 아니면 400 BAD_USER_ID로 답한다
   const userId = q.userId === undefined ? null : parseUserId(q.userId);
-  // 한국어 상점 정보 필터 두 개다. all처럼 'true'일 때만 켠다(shapes.ts의 parseKrFilters).
+  // 한국어 상점 정보 필터 두 개다. all처럼 'true'일 때만 켠다(common.ts의 parseKoreanFilters).
   // DB 결과에는 둘 다 쓰고, ITAD 결과에는 hideMature만 쓴다
-  const { koreanOnly, hideMature } = parseKrFilters(q);
+  const { koreanOnly, hideMature } = parseKoreanFilters(q);
   // 더 찾기: source=itad면 DB에서 찾지 않고 바로 ITAD에서 찾는다. 화면의 "더 찾기" 버튼이 보낸다.
   // 예를 들어 DB에 Portal 2만 있을 때 "portal"을 찾으면 DB 결과가 있어서 ITAD로 가지 않는다.
   // 그때 DB에 아직 없는 Portal까지 보려는 것이다.
-  // 받는 값은 itad 하나다. 빈 값을 포함해 다른 값이면 400 BAD_SOURCE로 답한다
+  // 받는 값은 itad 하나다. 빈 값을 포함해 다른 값이면 400 BAD_REQUEST로 답한다
   if (q.source !== undefined && q.source !== 'itad') {
-    throw new ApiError(400, 'BAD_SOURCE', 'source는 itad만 보낼 수 있습니다.');
+    throw new ApiError(400, 'BAD_REQUEST', 'source는 itad만 보낼 수 있습니다.');
   }
   if (q.source === 'itad') {
     res.json(await itadResult(search, limit, offset, userId, hideMature));
@@ -98,11 +96,11 @@ searchRouter.get('/games', async (req, res) => {
   // ---- 1. 우리 DB에서 찾기
   // game 표에서 제목으로 찾고, 할인 표(d)는 LEFT JOIN으로 붙인다. 할인 중이 아닌 게임도 남기려는 것이다.
   // 할인이 없으면 할인 칸이 비어서 deal이 null이 된다.
-  // 할인 중인지는 다른 API와 같은 기준(shapes.ts의 ON_SALE)으로 정한다. 할인율 0%이거나 끝난 할인도 deal이 null이다.
-  // LIKE ? ESCAPE '!'는 제목에 검색어가 들어 있는지 본다. !를 쓰는 까닭은 shapes.ts의 escapeLike에 있다.
+  // 할인 중인지는 다른 API와 같은 기준(common.ts의 ON_SALE)으로 정한다. 할인율 0%이거나 끝난 할인도 deal이 null이다.
+  // LIKE ? ESCAPE '!'는 제목에 검색어가 들어 있는지 본다. !를 쓰는 까닭은 common.ts의 escapeLike에 있다.
   // 영어 이름(title)과 한국어 상점 이름(title_kr) 중 하나에만 들어 있어도 찾는다.
   // 한국어 이름을 모르는 게임은 그 칸이 비어 있어서(NULL) 영어 이름으로만 찾는다
-  const like = likeContains(search);
+  const like = makeContainsPattern(search);
   const where = [`(g.title LIKE ? ESCAPE '!' OR g.title_kr LIKE ? ESCAPE '!')`];
   if (!all) where.push(`(g.type = 'game' OR g.type IS NULL)`);
   // 한글을 지원하는 게임만 남긴다. 모름(NULL)은 = 1에 맞지 않아서 빠진다
@@ -121,7 +119,7 @@ searchRouter.get('/games', async (req, res) => {
   // 리뷰 수를 모르는 게임(NULL)은 많은 순(DESC)으로 정렬하면 맨 뒤로 간다.
   // 마지막 기준이 늘 달라서, 같은 요청에는 늘 같은 순서가 나오고 쪽을 넘겨도 겹치거나 빠지지 않는다.
   // 전체 개수 세기와 이번 쪽 읽기는 ⑤ 할인 게임 목록처럼 Promise.all로 함께 보낸다
-  const starts = likeStartsWith(search);
+  const starts = makeStartsWithPattern(search);
   const [[countRows], [rows]] = await Promise.all([
     db.query<RowDataPacket[]>(`SELECT COUNT(*) AS total ${from}`, [like, like]),
     db.query<RowDataPacket[]>(
@@ -141,9 +139,9 @@ searchRouter.get('/games', async (req, res) => {
     // 이번 쪽 게임들의 태그와 보유 여부와 위시리스트 여부를 쿼리 한 번씩으로 읽는다. ⑤ 할인 게임 목록과 같은 방법이다
     const appIds = rows.map((r) => r.steam_app_id as number);
     const [tags, owned, wished] = await Promise.all([
-      tagsByApp(appIds), ownedAmong(userId, appIds), wishlistedAmong(userId, appIds),
+      findTags(appIds), findOwned(userId, appIds), findWishlisted(userId, appIds),
     ]);
-    // 게임 항목 모양과 더하는 네 칸(verified, storeUrl, owned, wishlisted)은 shapes.ts의 toGameCard가 정한다.
+    // 게임 항목 모양과 더하는 네 칸(verified, storeUrl, owned, wishlisted)은 common.ts의 toGameCard가 정한다.
     // 화면은 verified가 false면 "평가 적음"을 달고, 할인 중이 아니면 "Steam에서 보기" 버튼이 storeUrl을 연다.
     // owned와 wishlisted는 userId를 안 보냈으면 null, 없는 사용자면 false다
     res.json({
@@ -176,7 +174,7 @@ async function itadResult(search: string, limit: number, offset: number, userId:
   // 이번 쪽에 게임이 없으면 세 가지 모두 DB에 묻지 않는다
   const appIds = page.map((h) => h.appId);
   const [inDb, owned, wished] = await Promise.all([
-    appsInGame(appIds), ownedAmong(userId, appIds), wishlistedAmong(userId, appIds),
+    findGamesInDb(appIds), findOwned(userId, appIds), findWishlisted(userId, appIds),
   ]);
   // 가격, 태그, 평가는 없다. 사용자가 결과를 눌러 ⑥ 게임 상세를 열면 그때 받아서 보여 준다
   return {
@@ -192,9 +190,9 @@ async function itadResult(search: string, limit: number, offset: number, userId:
       mature: h.mature, // ITAD가 알려 준 성인 게임 여부다. 모르면 null이다
       bannerUrl: h.bannerUrl,
       inDb: inDb.has(h.appId),
-      storeUrl: storeUrlOf(h.appId),
-      owned: ownedFlag(owned, h.appId),
-      wishlisted: wishlistedFlag(wished, h.appId), // owned와 같은 규칙이다
+      storeUrl: makeStoreUrl(h.appId),
+      owned: isOwned(owned, h.appId),
+      wishlisted: isWishlisted(wished, h.appId), // owned와 같은 규칙이다
     })),
   };
 }
@@ -233,7 +231,6 @@ function remember(key: string, hits: ItadHit[]): void {
 async function askItad(search: string): Promise<ItadHit[] | null> {
   const found = await searchTitles(search, ITAD_ASK);
   if (found.kind !== 'found') {
-    if (found.kind === 'failed') reportService('ITAD', found.why, 'GET /games 게임 검색 (화면에는 빈 결과로 답함)');
     console.warn(`ITAD 제목 검색 실패 (${found.kind === 'failed' ? found.why : '알 수 없음'}): "${search}"는 빈 결과로 답함`);
     return null;
   }
@@ -244,7 +241,6 @@ async function askItad(search: string): Promise<ItadHit[] | null> {
 
   const apps = await lookupSteamApps(games.map((g) => g.id as string));
   if (apps.kind !== 'found') {
-    if (apps.kind === 'failed') reportService('ITAD', apps.why, 'GET /games 게임 검색 (화면에는 빈 결과로 답함)');
     console.warn(`ITAD Steam 번호 찾기 실패 (${apps.kind === 'failed' ? apps.why : '알 수 없음'}): "${search}"는 빈 결과로 답함`);
     return null;
   }
@@ -254,7 +250,7 @@ async function askItad(search: string): Promise<ItadHit[] | null> {
   // 먼저 나온 번호가 본편이 아닐 때가 있어서다. 위 예에서 Portal 2 본편은 620이다.
   // candidates는 모든 후보 번호를 겹치지 않게 모은 것이다. 그중 game 표에 있는 것을 DB에 한 번에 묻는다
   const candidates = [...new Set([...apps.value.values()].flat())];
-  const inGame = await appsInGame(candidates);
+  const inGame = await findGamesInDb(candidates);
 
   // ITAD가 준 순서(찾는 이름과 가까운 순)를 그대로 지킨다.
   // Steam에서 팔지 않는 게임(다른 상점에만 있는 게임)은 Steam 앱 번호가 없어서 뺀다.

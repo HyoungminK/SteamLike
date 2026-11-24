@@ -11,15 +11,12 @@
  */
 import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
-import { db } from './db';
-import { ApiError } from './errors';
+import {
+  ApiError, db, DEAL_COLUMNS, decodeHtml, describeError, isVerified, KR_COLUMNS, makeStoreUrl, MAX_UINT, ON_SALE,
+  parseAppId, parseUserId, toDeal, toKoreanFields, toReview,
+} from './common';
 import { fetchGameInfo, hasItadKey, INFO_DAYS } from './itad';
 import { isDbError, runMatchQuery, toReasons } from './recommendSql';
-import { reportError } from './serverLog';
-import {
-  DEAL_COLUMNS, KR_COLUMNS, MAX_UINT, ON_SALE, decodeHtml, isVerified, parseId, parseUserId, storeUrlOf, toDeal, toKrFields,
-  toReview,
-} from './shapes';
 import { userExists } from './users';
 
 /** 게임 상세 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다. */
@@ -30,7 +27,7 @@ const gameNotFound = () => new ApiError(404, 'GAME_NOT_FOUND', '그런 게임이
 
 // 게임 한 줄과, 지금 할인 중이면 그 게임의 한국 할인을 읽는다. 게임이 없으면 null이다.
 // 한국어 상점 정보 세 칸(KR_COLUMNS)과 짧은 소개(description)도 함께 읽는다.
-// 할인 중인지는 다른 API와 같은 기준(shapes.ts의 ON_SALE)으로 정한다. 할인 중이 아니면 할인 칸이 비어서 온다.
+// 할인 중인지는 다른 API와 같은 기준(common.ts의 ON_SALE)으로 정한다. 할인 중이 아니면 할인 칸이 비어서 온다.
 // info_fresh는 게임 정보, 곧 ITAD와 Steam 상점 정보를 받은 지(itad_checked_at) 7일(INFO_DAYS)이 안 됐으면 1이다.
 // 받은 적이 없으면 비어 있다.
 // 시각 비교는 DB의 NOW()로 한다. 받은 시각도 DB 시계로 적었으므로, 서버 컴퓨터 시계와 어긋나도 맞게 비교된다.
@@ -55,7 +52,7 @@ async function readGame(appId: number): Promise<RowDataPacket | null> {
 // - 없는 사용자다
 // - 취향 태그가 0개, 곧 아직 취향을 알 수 없는 사용자다. 언제 그런지는 recommendSql.ts의 runMatchQuery 설명에 있다
 // - 추천 SQL이 이 게임에서 DB 오류를 냈다. 점수 하나 때문에 게임 정보, 태그, 할인까지 못 보게 되지 않도록,
-//   서버 창에 안내 블록을 남기고 match만 비운다. 어떤 오류가 DB 오류인지는 recommendSql.ts의 isDbError 설명에 있다
+//   서버 창에 한 줄을 남기고 match만 비운다. 어떤 오류가 DB 오류인지는 recommendSql.ts의 isDbError 설명에 있다
 async function matchFor(userId: number, appId: number) {
   if (!(await userExists(userId))) return null;
   let r: RowDataPacket | null;
@@ -63,7 +60,7 @@ async function matchFor(userId: number, appId: number) {
     r = await runMatchQuery(userId, appId);
   } catch (e) {
     if (!isDbError(e)) throw e;
-    reportError(e, `게임 상세 매칭 점수: 사용자 ${userId} · 게임 ${appId}`, '화면에는 match만 null로 주고 나머지는 그대로 답함');
+    console.error(`게임 상세 매칭 점수: 사용자 ${userId} · 게임 ${appId} · ${describeError(e)} · 화면에는 match만 null로 주고 나머지는 그대로 답함`);
     return null;
   }
   if (r === null) return null;
@@ -79,8 +76,8 @@ async function matchFor(userId: number, appId: number) {
 
 // req는 화면이 보낸 요청, res는 돌려줄 응답이다
 gamesRouter.get('/games/:appId', async (req, res) => {
-  // 주소의 {appId}는 게임의 Steam 앱 번호다. 숫자가 아니면 400 BAD_APP_ID로 답한다
-  const appId = parseId(req.params.appId, 'BAD_APP_ID', '게임 번호(appId)는 숫자여야 합니다.');
+  // 주소의 {appId}는 게임의 Steam 앱 번호다. 숫자가 아니면 400 BAD_REQUEST로 답한다
+  const appId = parseAppId(req.params.appId);
   // userId는 보내지 않아도 된다. 보내면 owned, wishlisted, match를 채우고, 안 보내면 셋 다 null이다
   const userId = req.query.userId === undefined ? null : parseUserId(req.query.userId);
 
@@ -137,13 +134,13 @@ gamesRouter.get('/games/:appId', async (req, res) => {
   res.json({
     appId: g.steam_app_id,
     title: g.title,
-    ...toKrFields(g), // titleKr, supportsKr, mature 세 칸이다. 모르면 null이다
+    ...toKoreanFields(g), // titleKr, supportsKr, mature 세 칸이다. 모르면 null이다
     type: g.type,
     releaseDate: g.release_date, // '2024-05-06' 같은 글자다. 모르면 null이다
     bannerUrl: g.banner_url,
-    storeUrl: storeUrlOf(g.steam_app_id),
+    storeUrl: makeStoreUrl(g.steam_app_id),
     // 한국 Steam 상점의 짧은 소개다. 모르면 null이다. 목록 응답에는 넣지 않고 이 상세에만 준다.
-    // DB를 만들 때 넣은 소개에는 &amp; 같은 HTML 표기가 섞여 있어서, 글자로 되돌려 준다(shapes.ts의 decodeHtml)
+    // DB를 만들 때 넣은 소개에는 &amp; 같은 HTML 표기가 섞여 있어서, 글자로 되돌려 준다(common.ts의 decodeHtml)
     description: typeof g.description === 'string' ? decodeHtml(g.description) : null,
     review,
     // 검증된 게임인지다. 리뷰 긍정 80% 이상이고 리뷰가 500개 이상이면 true다

@@ -23,7 +23,7 @@
  * 그래서 llm 폴더의 패키지가 설치되지 않아도 서버와 다른 기능은 켜지고, 질문하기만 501로 답한다.
  *
  * 모든 표를 읽고 쓸 수 있는 백엔드 계정으로 AI의 SQL이 실행될 길은 없다.
- * 그래서 이 파일은 일부러 db.ts(백엔드 계정의 DB 연결)를 가져오지 않는다.
+ * 그래서 이 파일은 일부러 common.ts의 db(백엔드 계정의 DB 연결)를 가져오지 않는다.
  * 백엔드 계정으로 DB를 읽는 일은 다른 파일에 정해 둔 세 가지뿐이다. 값은 ? 자리에만 넣는다.
  * - 사용자가 있는지: users.ts의 findUserSummary다. 사용자 번호를 넣는다
  * - 게임 카드: gameCards.ts의 gameCardsFromResult다. 결과 표에서 꺼낸 Steam 앱 번호를 넣는다
@@ -35,10 +35,9 @@ import { Router } from 'express';
 // 서버를 켤 때 llm 폴더를 읽지 않는다. 실제 함수는 아래 loadLlm이 질문하기를 처음 쓸 때 불러온다.
 // 파일 이름 끝의 .ts는 llm 폴더의 규칙이다. tsconfig.json의 allowImportingTsExtensions가 이것을 허락한다
 import type { AskOptions, AskResult, SqlGenerator } from '../../llm/src/index.ts';
-import { ApiError } from './errors';
+import { ApiError, COUNTRY, parseUserId } from './common';
 import { gameCardsFromResult, type GameCard } from './gameCards';
 import { matchPointsOf } from './matchPoints';
-import { COUNTRY, parseUserId } from './shapes';
 import { findUserSummary, userNotFound } from './users';
 
 // 질문은 300자까지다. llm 모듈의 한도와 같다. 모듈과 같은 방법(자바스크립트 글자 길이)으로 센다.
@@ -278,7 +277,7 @@ function failedError(r: AskResult): ApiError {
 // 서버 창에 남길 글에서 키와 비밀번호의 값을 "(LLM_API_KEY 값)"처럼 이름으로 바꿔 가린다.
 // 서버 창의 오류 글에는 AI 서비스가 돌려준 글이 그대로 들어간다. 키는 요청 머리말로만 보내서 보통은 들어가지 않지만,
 // 어떤 서비스가 받은 키를 오류 글에 적어 돌려주더라도 서버 창에 남지 않게 한 번 더 가린다.
-// 가리는 값은 질문하기가 쓰는 두 가지다. 여덟 글자보다 짧은 값을 가리지 않는 규칙과 까닭은 serverLog.ts의 hide와 같다.
+// 가리는 값은 질문하기가 쓰는 두 가지다. 여덟 글자보다 짧은 값을 가리지 않는 짧은 값은 상관없는 글자와 겹쳐 엉뚱한 곳이 가려지기 때문이다.
 // AI 서비스의 키와 04_nl2sql_setup.sql이 만든 비밀번호는 여덟 글자보다 길다
 const SECRET_NAMES = ['LLM_API_KEY', 'NL2SQL_DB_PASSWORD'];
 function hideSecrets(text: string): string {
@@ -344,10 +343,10 @@ export function createAskRouter(
       const raw = req.body?.question;
       const question = typeof raw === 'string' ? raw.trim() : '';
       if (question === '') {
-        throw new ApiError(400, 'QUESTION_REQUIRED', 'question에 질문을 글자로 넣어 주세요.');
+        throw new ApiError(400, 'BAD_REQUEST', 'question에 질문을 글자로 넣어 주세요.');
       }
       if (question.length > MAX_QUESTION) {
-        throw new ApiError(400, 'QUESTION_TOO_LONG', `질문은 ${MAX_QUESTION}자까지 쓸 수 있어요.`);
+        throw new ApiError(400, 'BAD_REQUEST', `질문은 ${MAX_QUESTION}자까지 쓸 수 있어요.`);
       }
 
       // 없는 사용자면 404 USER_NOT_FOUND다
@@ -450,8 +449,8 @@ export function createAskRouter(
       });
       logLine([who, '200', ...detail, `전체 ${Date.now() - t0}ms`]);
     } catch (e) {
-      // 어떤 결과든 서버 창에 한 줄을 남긴 뒤, 오류는 그대로 위로 올려 errors.ts가 답하게 한다.
-      // 예상하지 못한 오류(500)면 그 뒤에 errors.ts가 안내 블록(serverLog.ts)도 찍는다.
+      // 어떤 결과든 서버 창에 한 줄을 남긴 뒤, 오류는 그대로 위로 올려 common.ts의 handleError가 답하게 한다.
+      // 예상하지 못한 오류(500)면 handleError가 서버 창에 한 줄을 더 남긴다.
       // nl2sql 계정 설정 문제면 까닭(오류 번호와 확인할 것)을 남긴다
       if (e instanceof Nl2SqlSetupError) detail = [`까닭 ${e.why}`];
       const status = e instanceof ApiError ? `${e.status} ${e.code}` : `500 SERVER_ERROR · 오류 ${(e as Error)?.message}`;

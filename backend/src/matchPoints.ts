@@ -22,7 +22,6 @@
  *    그래서 기억한 지 10분이 지나면 다시 구한다. 바로 반영하려면 서버를 다시 켠다.
  */
 import { checkRecommendSqlFile, isDbError, onRecommendSqlChange, runMatchQuery } from './recommendSql';
-import { reportError } from './serverLog';
 
 // 한 번에 동시에 구하는 게임 수다. DB 연결 묶음은 연결이 10개라서, 다른 요청이 쓸 연결을 남겨 두려고 넷으로 둔다.
 // 실제 DB에서 보유 게임 148개를 하나씩 구하면 약 2초, 넷씩 구하면 약 0.6초였다
@@ -181,7 +180,6 @@ async function fill(userId: number, appIds: number[]): Promise<Map<number, numbe
 
 // 게임 하나의 매칭 점수다. 취향을 모르면 runMatchQuery가 null을 준다.
 // 추천 SQL이 이 게임에서 DB 오류를 내면 그 게임만 점수 없이(null) 주고, 오류 번호는 onDbError로 알려 위의 한 줄에 모은다.
-// 서버 창에는 원인과 해결을 안내 블록으로도 찍는다. 같은 오류가 1분 안에 또 나면 블록은 다시 찍지 않는다(serverLog.ts).
 // ⑥ 게임 상세와 같은 규칙이다. 게임 하나 때문에 목록 전체가 500이 되지 않게 하려는 것이다.
 // 어떤 오류가 DB 오류인지는 recommendSql.ts의 isDbError 설명에 있다
 async function pointOf(userId: number, appId: number, onDbError: (errno: number) => void): Promise<number | null> {
@@ -190,7 +188,6 @@ async function pointOf(userId: number, appId: number, onDbError: (errno: number)
     return r === null ? null : (r.match_point as number);
   } catch (e) {
     if (!isDbError(e)) throw e;
-    reportError(e, `내 게임 매칭 점수: 사용자 ${userId} · 게임 ${appId}`, '이 게임만 점수 없이 답함');
     onDbError(e.errno);
     return null;
   }

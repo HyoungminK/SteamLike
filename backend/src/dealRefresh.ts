@@ -12,19 +12,17 @@
  * 4. 한 차례가 끝날 때마다(삭제 다음) 빈 줄을 채운다. 한국 할인 줄과 game 줄의 한국어 이름, 짧은 소개, 한글 지원,
  *    성인 게임 여부 중 빈 것을 game 표, Steam 한국 상점, 서로의 값으로 채운다(fillStoreBlanks).
  * 5. 서버를 켤 때 마지막 갱신이 오래됐거나 한국 할인이 하나도 없으면 바로 한 번 돈다.
- * 6. 결과를 서버 창에 한 줄로 남긴다. 중간에 멈췄고 까닭을 알면 안내 블록(serverLog.ts)을 먼저 찍는다.
+ * 6. 결과를 서버 창에 한 줄로 남긴다.
  *
  * 서버에 ITAD 키가 없거나 .env의 DEAL_REFRESH_MINUTES가 0이면 돌지 않는다.
  * ITAD 키가 없을 때는 서버를 켤 때 index.ts가 서버 창에 경고를 한 줄 남긴다.
  * 형식 검사와 그림 고르기는 db/collect.mjs의 할인 받기와 같은 규칙이다.
  */
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
-import { db } from './db';
+import { COUNTRY, db, describeError } from './common';
 import {
   ITAD_ID, KR_STORE_SET, STEAM_SHOP_ID, getDealsPage, hasItadKey, krStoreParams, lookupSteamApps, pickAsset, truncate,
 } from './itad';
-import { reportError, reportService } from './serverLog';
-import { COUNTRY } from './shapes';
 import { getKoreanStoreInfo, type KrStoreInfo } from './steam';
 
 // 안전장치다. 300쪽(한 쪽 200개, 모두 6만 개)을 넘으면 끝까지 못 받은 것으로 보고 멈춘다.
@@ -201,7 +199,7 @@ async function fetchAll(startedAt: string, count: Count): Promise<string | null>
       count.fresh += r.fresh;
       count.changed += r.changed;
     } catch (e) {
-      reportError(e, `할인 갱신 ${page}쪽 저장`, '이 쪽은 저장하지 않고 이번 차례를 멈춤');
+      console.error(`할인 갱신 ${page}쪽 저장 · ${describeError(e)} · 이 쪽은 저장하지 않고 이번 차례를 멈춤`);
       return `${page}쪽 DB 오류`;
     }
 
@@ -368,20 +366,16 @@ export async function fillStoreBlanks(): Promise<FillResult> {
 }
 
 // 빈 줄 채우기를 돌리고, 서버 창의 결과 줄에 붙일 글을 돌려준다.
-// 묻다가 실패한 까닭이 키가 틀림, 너무 자주 물음, 대답 없음이면 안내 블록도 찍는다(serverLog.ts의 reportService).
+// 묻다가 실패한 까닭은 결과 줄에 함께 적는다.
 // DB 오류가 나도 갱신 결과 줄은 남기도록 여기서 받아서 서버 창에 남긴다
 async function fillAndDescribe(): Promise<string> {
   try {
     const f = await fillStoreBlanks();
-    for (const p of f.problems) {
-      if (p.service === 'ITAD') reportService('ITAD', p.why, '할인 갱신: 빈 줄 채우기 (Steam 앱 번호 찾기)');
-      else reportService('Steam', p.why, '할인 갱신: 빈 줄 채우기 (Steam 상점 GetItems)', false);
-    }
     return ` · 채우지 못한 줄: 할인 ${f.dealLeft} · 게임 ${f.gameLeft}`
       + (f.multiApp > 0 ? ` (앱 번호가 여러 개라 첫 번호를 쓴 상품 ${f.multiApp})` : '')
       + (f.problems.length > 0 ? ` · 빈 줄 채우기 중 실패: ${f.problems.map((p) => `${p.service} ${p.why}`).join(', ')}` : '');
   } catch (e) {
-    reportError(e, '할인 갱신: 빈 줄 채우기', '채우던 묶음은 저장하지 않고 다음 차례에 다시 함');
+    console.error(`할인 갱신: 빈 줄 채우기 · ${describeError(e)} · 채우던 묶음은 저장하지 않고 다음 차례에 다시 함`);
     return ' · 채우지 못한 줄: 알 수 없음(빈 줄 채우기 오류)';
   }
 }
@@ -391,7 +385,7 @@ async function fillAndDescribe(): Promise<string> {
 // 2. 끝나면, 곧 끝까지 받았든 중간에 멈췄든 종료 시각이 지난 한국 할인을 지운다
 // 3. 끝까지 받았을 때만 이번에 안 온 할인을 지운다. 중간에 멈췄으면 아직 못 받은 쪽에 있을 수 있어서다
 // 4. 삭제 다음에 빈 줄을 채운다. 끝까지 받았든 중간에 멈췄든 똑같이 한다
-// 5. 결과를 서버 창에 한 줄로 남긴다. 중간에 멈췄고 까닭을 알면 안내 블록을 먼저 찍는다
+// 5. 결과를 서버 창에 한 줄로 남긴다
 async function refreshOnce(): Promise<void> {
   // 갱신 시작 시각은 DB의 NOW()로 정한다. 받은 시각(fetched_at)도 DB 시계로 적으므로 같은 시계로 비교해야 어긋나지 않는다
   const [[{ startedAt }]] = await db.query<RowDataPacket[]>("SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s') AS startedAt");
@@ -401,7 +395,7 @@ async function refreshOnce(): Promise<void> {
   try {
     why = await fetchAll(startedAt, count);
   } catch (e) {
-    reportError(e, '할인 갱신 받는 중', '이번 차례를 멈춤');
+    console.error(`할인 갱신 받는 중 · ${describeError(e)} · 이번 차례를 멈춤`);
     why = '오류';
   }
 
@@ -413,8 +407,6 @@ async function refreshOnce(): Promise<void> {
   );
   if (why !== null) {
     // 중간에 멈췄으면 이번에 안 온 할인은 지우지 않고, 빈 줄만 채우고 끝낸다.
-    // ITAD 키가 틀림, 너무 자주 물음, 대답 없음 때문이면 해결 방법을 블록으로 먼저 찍는다
-    reportService('ITAD', why, '할인 갱신');
     const fill = await fillAndDescribe();
     console.warn(`할인 갱신 실패 (${why}): 받은 쪽까지만 덮어씀 ${count.written}개`
       + ` · 삭제 (종료 시각 지남 ${expired.affectedRows} · 이번에 안 온 할인은 그대로 둠)${fill}. 다음 차례에 다시`);
@@ -448,7 +440,7 @@ async function runRefresh(): Promise<void> {
     await refreshOnce();
   } catch (e) {
     // 시작 시각 읽기나 삭제에서 난 DB 오류다. 받는 중에 난 오류는 refreshOnce가 따로 처리한다
-    reportError(e, '할인 갱신', '다음 차례에 다시 함');
+    console.error(`할인 갱신 · ${describeError(e)} · 다음 차례에 다시 함`);
   } finally {
     running = false; // 성공하든 실패하든 도는 중 표시를 끈다
   }
@@ -465,7 +457,7 @@ async function refreshIfStale(minutes: number): Promise<void> {
     );
     if (r.fresh !== 1) await runRefresh();
   } catch (e) {
-    reportError(e, '할인 갱신: 마지막 갱신 시각 읽기', '지금은 건너뛰고 다음 차례에 다시 함');
+    console.error(`할인 갱신: 마지막 갱신 시각 읽기 · ${describeError(e)} · 지금은 건너뛰고 다음 차례에 다시 함`);
   }
 }
 

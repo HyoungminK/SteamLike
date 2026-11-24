@@ -19,9 +19,7 @@
  */
 import { Router } from 'express';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
-import { db } from './db';
-import { ApiError } from './errors';
-import { reportService } from './serverLog';
+import { ApiError, db } from './common';
 import { getPlayerSummary, hasSteamKey, isSteamError, parseSteamInput, resolveVanity } from './steam';
 import { steamAskedAt, syncLibrary } from './steamSync';
 import { findUserSummary } from './users';
@@ -38,7 +36,7 @@ export const enterRouter = Router();
 const SYNC_AFTER_MINUTES = 5;
 const SYNC_AFTER_MS = SYNC_AFTER_MINUTES * 60_000; // 같은 5분을 밀리초로 나타낸 값이다. 서버 메모리의 시각과 비교할 때 쓴다
 
-// Steam 계정을 찾지 못했을 때 낼 404 오류다. errors.ts의 notFound(없는 주소)와는 다른 오류다.
+// Steam 계정을 찾지 못했을 때 낼 404 오류다. common.ts의 handleNotFound(없는 주소)와는 다른 오류다.
 // () => ...는 =>의 오른쪽 값을 만들어 돌려주는 짧은 함수다. 그래서 부를 때마다 새 오류가 만들어진다
 const steamIdNotFound = () =>
   new ApiError(404, 'STEAM_ID_NOT_FOUND', 'Steam 계정을 찾지 못했습니다. SteamID나 프로필 주소를 확인하세요.');
@@ -47,11 +45,11 @@ const steamIdNotFound = () =>
 enterRouter.post('/enter', async (req, res) => {
   // 화면은 {"steamId": "..."} 모양의 본문을 보낸다.
   // 본문이 JSON이라고 알리는 머리말(Content-Type)이 없으면 서버가 본문을 읽지 않아서 비어 있다.
-  // steamId가 없거나, 글자가 아니거나, 공백뿐이면 400 STEAM_ID_REQUIRED로 답한다.
-  // throw로 던지면 errors.ts가 오류 응답을 만든다
+  // steamId가 없거나, 글자가 아니거나, 공백뿐이면 400 BAD_REQUEST로 답한다.
+  // throw로 던지면 common.ts의 handleError가 오류 응답을 만든다
   const input = req.body?.steamId;
   if (typeof input !== 'string' || input.trim() === '') {
-    throw new ApiError(400, 'STEAM_ID_REQUIRED', 'steamId에 SteamID나 Steam 프로필 주소를 글자로 넣어 주세요.');
+    throw new ApiError(400, 'BAD_REQUEST', 'steamId에 SteamID나 Steam 프로필 주소를 글자로 넣어 주세요.');
   }
 
   // 명세서 1단계: 입력을 17자리 SteamID로 바꾼다.
@@ -85,10 +83,8 @@ enterRouter.post('/enter', async (req, res) => {
       // synced는 false 그대로이고, 보유 게임과 위시리스트는 지워지지 않았다(syncLibrary 설명).
       // 처음 온 사람(isNew)은 불러올 기록이 없으므로 502로 답한다. DB 오류처럼 Steam 문제가 아닌 오류도 그대로 올린다.
       // 이 두 실패는 Steam에 물은 기록에 적히지 않아서, 바로 다시 입장해도 5분을 기다리지 않고 다시 불러온다.
-      // 서버 창에는 까닭이 키가 틀림, 너무 자주 물음, 대답 없음이면 해결 안내 블록(serverLog.ts)을 먼저 찍고,
-      // 이어서 사용자 번호와 까닭을 한 줄 남긴다. SteamID나 닉네임은 적지 않는다
+      // 서버 창에는 사용자 번호와 까닭을 한 줄 남긴다. SteamID나 닉네임은 적지 않는다
       if (isNew || !isSteamError(e)) throw e;
-      reportService('Steam', e.message, 'POST /enter 입장 불러오기 (화면에는 DB에 있는 값으로 200)');
       console.warn(`입장 불러오기 실패: 사용자 ${userId} · DB에 있는 값으로 200 (synced false) · ${e.message}`);
     }
   } else if (hasSteamKey()) {

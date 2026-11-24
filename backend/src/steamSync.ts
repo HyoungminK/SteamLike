@@ -15,11 +15,10 @@
  * 아래 주석의 "명세서 4단계"부터 "6단계"까지는 docs/api.md ① 입장하기의 "서버가 하는 일" 순서다.
  */
 import type { RowDataPacket } from 'mysql2/promise';
-import { db } from './db';
+import { db, findGamesInDb } from './common';
 import { wakeInfoQueue } from './infoQueue';
 import { lookupItadIds } from './itad';
 import { forgetMatchPoints } from './matchPoints';
-import { appsInGame } from './shapes';
 import { getOwnedGames, getPlayerSummary, getStoreItems, getWishlist, isSteamError, type OwnedGame } from './steam';
 
 /**
@@ -185,7 +184,7 @@ async function prepareNewGames(owned: OwnedGame[], wishlist: number[]): Promise<
   // 보유와 위시리스트에 겹친 게임을 Set으로 하나로 줄인다
   const all = [...new Set([...owned.map((g) => g.appid), ...wishlist])];
   if (all.length === 0) return [];
-  const inGame = await appsInGame(all); // 이미 game 표에 있는 게임을 한 번에 찾는다
+  const inGame = await findGamesInDb(all); // 이미 game 표에 있는 게임을 한 번에 찾는다
 
   const ownedIds = new Set(owned.map((g) => g.appid));
   const newOwned = owned.filter((g) => !inGame.has(g.appid)); // 처음 보는 보유 게임이다

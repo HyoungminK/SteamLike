@@ -6,16 +6,17 @@
  * 1. 질문 결과 표(칸 이름 목록과 줄들)에서 게임을 찾는다. Steam 앱 번호 칸(steam_app_id, app_id, appid)이 있을 때만
  *    그 값으로 찾는다. 그런 칸이 없으면 게임 카드는 빈 목록이다. 제목(title) 칸으로는 찾지 않는다.
  *    그래서 게임을 고르는 질문이면 AI의 SQL이 SELECT에 g.steam_app_id를 넣어야 카드가 나온다(LLM 팀과 정한 규칙).
- * 2. 찾은 게임들의 카드 정보를 ⑧ 게임 검색의 DB 결과와 같은 모양(shapes.ts의 toGameCard)으로 읽는다.
+ * 2. 찾은 게임들의 카드 정보를 ⑧ 게임 검색의 DB 결과와 같은 모양(common.ts의 toGameCard)으로 읽는다.
  *    보유 여부(owned)와 위시리스트 여부(wishlisted)는 질문한 사용자 기준이다.
  *
  * 이 파일의 SQL은 모두 여기 정해 둔 SQL이다. 결과 표에서 꺼낸 Steam 앱 번호는 ? 자리에 값으로만 넣고,
- * 백엔드 계정(db.ts)으로 실행한다. AI가 만든 SQL은 이 파일로 오지 않는다. AI의 SQL은 ask.ts가 llm 모듈에 넘겨
+ * 백엔드 계정(common.ts의 db)으로 실행한다. AI가 만든 SQL은 이 파일로 오지 않는다. AI의 SQL은 ask.ts가 llm 모듈에 넘겨
  * 읽기 전용 nl2sql 계정으로만 실행한다.
  */
 import type { RowDataPacket } from 'mysql2/promise';
-import { db } from './db';
-import { DEAL_COLUMNS, KR_COLUMNS, MAX_UINT, ON_SALE, ownedAmong, tagsByApp, toGameCard, wishlistedAmong } from './shapes';
+import {
+  db, DEAL_COLUMNS, findOwned, findTags, findWishlisted, KR_COLUMNS, MAX_UINT, ON_SALE, toGameCard,
+} from './common';
 
 // 결과 표에서 Steam 앱 번호로 볼 칸 이름이다. 대소문자는 가리지 않는다. 여럿이 있으면 이 목록의 앞쪽 이름을 고른다
 const APP_ID_COLUMNS = ['steam_app_id', 'app_id', 'appid'];
@@ -68,7 +69,7 @@ async function cardsByAppIds(userId: number, appIds: number[]): Promise<GameCard
   const found = appIds.filter((id) => byId.has(id));
   // 태그, 보유 여부, 위시리스트 여부를 쿼리 한 번씩으로 읽는다. Promise.all은 세 쿼리를 함께 보내고 모두 끝나길 기다린다
   const [tags, owned, wished] = await Promise.all([
-    tagsByApp(found), ownedAmong(userId, found), wishlistedAmong(userId, found),
+    findTags(found), findOwned(userId, found), findWishlisted(userId, found),
   ]);
   return found.map((id) => toGameCard(byId.get(id)!, tags, owned, wished));
 }

@@ -16,7 +16,7 @@
  * 위시리스트만 다시 받으면 보유 게임에는 아직 없어서 그 게임이 우리 화면에서 사라지기 때문이다.
  */
 import { Router } from 'express';
-import { parseUserId } from './shapes';
+import { parseUserId } from './common';
 import { hasSteamKey } from './steam';
 import { isSyncing, syncLibrary } from './steamSync';
 import { findUserSummary, userNotFound } from './users';

@@ -19,9 +19,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RowDataPacket } from 'mysql2/promise';
-import { db } from './db';
-import { ApiError } from './errors';
-import { COUNTRY, MIN_REVIEWS, MIN_SCORE } from './shapes';
+import { ApiError, COUNTRY, db, MIN_REVIEWS, MIN_SCORE } from './common';
 
 /**
  * 맞춤 추천의 정렬 기준 다섯 가지다.
@@ -154,7 +152,7 @@ function splitStatements(sql: string): string[] {
   return statements.map((s) => s.trim()).filter((s) => s !== '');
 }
 
-// 문장이 @변수에 값을 넣는 SET인지 검사하고, 그렇지 않으면 실행하지 않고 오류를 던진다. errors.ts가 500으로 답한다.
+// 문장이 @변수에 값을 넣는 SET인지 검사하고, 그렇지 않으면 실행하지 않고 오류를 던진다. common.ts의 handleError가 500으로 답한다.
 // - SET이 아닌 문장이다. 예를 들어 SELECT나 UPDATE다. 파일을 고치다 섞여 들어간 문장이 백엔드 계정으로 실행되지 않게 한다
 // - @변수가 아닌 것에 값을 넣는다. 예를 들어 SET SESSION sql_mode나 SET @@time_zone이다.
 //   DB 연결은 여러 요청이 돌려쓰므로, 세션 설정을 바꾸면 추천과 상관없는 다른 요청의 결과까지 바뀐다
@@ -282,7 +280,7 @@ export async function runRecommendQuery({ userId, priority, app, page, filter = 
     ['min_price', filter.minPrice, filter.minPrice !== null],
     ['max_price', filter.maxPrice, filter.maxPrice !== null],
   ];
-  // 쓰려는 변수가 SQL에 없으면 실행하지 않고 오류를 던진다. errors.ts가 500으로 답한다.
+  // 쓰려는 변수가 SQL에 없으면 실행하지 않고 오류를 던진다. common.ts의 handleError가 500으로 답한다.
   // 그냥 실행하면 SQL이 그 조건을 모른 채 조건 없는 결과를 줘서, 화면에서는 잘못을 알아채기 어렵다.
   // 추천 SQL을 바꾸다 변수 이름이 달라졌을 때 바로 알 수 있게 하려는 것이다.
   // 다만 "할인하는 게임만 보기"의 @only_discount가 없으면 할인 조건을 모르는 SQL이라, 고장이 아니라 아직 없는 기능이다.
@@ -313,7 +311,7 @@ export async function runRecommendQuery({ userId, priority, app, page, filter = 
     await conn.query(`SET ${vars.map(([name]) => `@${name} = ?`).join(', ')}`, vars.map(([, value]) => value));
     // 3. 계산을 실행한다
     const [rows, fields] = await conn.query<RowDataPacket[]>(query);
-    // 결과에 빠진 칸이 있으면 오류를 던진다. errors.ts가 500으로 답한다
+    // 결과에 빠진 칸이 있으면 오류를 던진다. common.ts의 handleError가 500으로 답한다
     const missing = COLUMNS.filter((c) => !fields.some((f) => f.name === c));
     if (missing.length > 0) throw new Error(`03_recommend.sql 결과에 칸이 없습니다: ${missing.join(', ')}`);
     return rows;

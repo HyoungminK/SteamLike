@@ -11,9 +11,7 @@
  */
 import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
-import { db } from './db';
-import { ApiError } from './errors';
-import { parseUserId } from './shapes';
+import { ApiError, db, parseUserId } from './common';
 
 /** 내 정보 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다. */
 export const usersRouter = Router();

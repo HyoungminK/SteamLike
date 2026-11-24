@@ -5,7 +5,7 @@
  * 하는 일
  * 1. GET /deals 요청의 쿼리(정렬, 쪽, 태그, 제목 검색, 최고 가격, 최소 할인율 등)를 검사한다.
  * 2. 지금 할인 중인 한국 Steam 할인 중 조건에 맞는 것을 DB에서 골라, 정한 순서로 한 쪽만큼 읽는다.
- *    "할인 중"의 기준은 shapes.ts의 ON_SALE이다. 할인율 0%이거나 이미 끝난 할인은 나오지 않는다.
+ *    "할인 중"의 기준은 common.ts의 ON_SALE이다. 할인율 0%이거나 이미 끝난 할인은 나오지 않는다.
  * 3. 조건에 맞는 전체 개수(total)도 같은 기준으로 함께 센다. 화면이 쪽 이동 단추를 그릴 때 쓴다.
  * 4. 게임마다 평가, 태그, 할인 정보를 붙여 돌려준다.
  * 5. userId를 보내면 게임마다 그 사용자가 가진 게임인지(owned)와 위시리스트에 담은 게임인지(wishlisted)도 붙인다.
@@ -14,16 +14,15 @@
  *    koreanOnly=true면 한글을 지원하는 게임만, hideMature=true면 성인 게임을 뺀 목록을 준다.
  *
  * 할인 정보는 할인 갱신(dealRefresh.ts)이 기본 1시간마다 ITAD에서 받아 둔 것이다.
- * 검색어 검사, 쪽 나누기, 게임 항목 모양은 게임 검색(search.ts)과 같은 것을 shapes.ts에서 가져다 쓴다.
+ * 검색어 검사, 쪽 나누기, 게임 항목 모양은 게임 검색(search.ts)과 같은 것을 common.ts에서 가져다 쓴다.
  */
 import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
-import { db } from './db';
-import { ApiError } from './errors';
 import {
-  DEAL_COLUMNS, MIN_REVIEWS, MIN_SCORE, ON_SALE, likeContains, ownedAmong, ownedFlag, parseKrFilters, parseLimitOffset,
-  parsePriceParam, parseRateParam, parseSearch, parseUserId, tagsByApp, toGameItem, wishlistedAmong, wishlistedFlag,
-} from './shapes';
+  ApiError, db, DEAL_COLUMNS, findOwned, findTags, findWishlisted, isOwned, isWishlisted, makeContainsPattern,
+  MIN_REVIEWS, MIN_SCORE, ON_SALE, parseKoreanFilters, parseLimitOffset, parsePercent, parsePrice, parseSearch,
+  parseUserId, toGameItem,
+} from './common';
 
 /** 할인 목록 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다. */
 export const dealsRouter = Router();
@@ -54,10 +53,10 @@ dealsRouter.get('/deals', async (req, res) => {
   // 정렬이다. 보내지 않으면 할인율 순이다. ?sort= 처럼 빈 값을 보내면 잘못된 값으로 보고 400으로 답한다
   const sort = q.sort === undefined ? 'discount' : q.sort;
   if (!isSort(sort)) {
-    throw new ApiError(400, 'BAD_SORT', 'sort는 discount, price, ending, rating 중 하나여야 합니다.');
+    throw new ApiError(400, 'BAD_REQUEST', 'sort는 discount, price, ending, rating 중 하나여야 합니다.');
   }
 
-  // 한 쪽에 몇 개를 줄지(limit)와 앞에서 몇 개를 건너뛸지(offset)다. 규칙은 shapes.ts의 parseLimitOffset에 있다
+  // 한 쪽에 몇 개를 줄지(limit)와 앞에서 몇 개를 건너뛸지(offset)다. 규칙은 common.ts의 parseLimitOffset에 있다
   const { limit, offset } = parseLimitOffset(q);
 
   // 보유 배지와 찜함 표시를 붙일 사용자다. 보내지 않아도 된다. 숫자가 아니면 excludeOwnedBy와 같은 400 BAD_USER_ID로 답한다
@@ -65,11 +64,11 @@ dealsRouter.get('/deals', async (req, res) => {
 
   // 아래 조건들을 모아 WHERE 절을 만든다.
   // where에는 조건 글을, params에는 그 조건의 ? 자리에 들어갈 값을 같은 순서로 쌓는다. 검색어도 ?로만 넣는다.
-  // 첫 조건은 "할인 중"의 기준(shapes.ts의 ON_SALE)이다. ? 자리가 없어서 params에 넣을 값도 없다
+  // 첫 조건은 "할인 중"의 기준(common.ts의 ON_SALE)이다. ? 자리가 없어서 params에 넣을 값도 없다
   const where: string[] = [ON_SALE];
   const params: unknown[] = [];
 
-  // 기본은 검증된 게임만 보여 준다. 기준은 shapes.ts의 MIN_SCORE와 MIN_REVIEWS다.
+  // 기본은 검증된 게임만 보여 준다. 기준은 common.ts의 MIN_SCORE와 MIN_REVIEWS다.
   // 맞춤 추천 후보와 같은 기준이다. ⑧ 게임 검색은 이 기준으로 거르지 않는다.
   // all=true면 검증된 게임이 아닌 게임과 DLC, 묶음 상품까지 모두 보여 준다
   const all = q.all === 'true';
@@ -94,31 +93,31 @@ dealsRouter.get('/deals', async (req, res) => {
     // 제목 검색이다. 응답의 title이나 titleKr(한국어 상점 이름)과 같은 값에서 찾고, 둘 중 하나에만 들어 있어도 나온다.
     // 둘 다 game 표의 값이 있으면 그 값이고, 없으면 할인 정보에 붙은 값이다.
     // COALESCE는 앞의 값이 비어 있으면 뒤의 값을 쓴다. 한국어 이름을 모르면 그쪽은 비어 있어서(NULL) 맞지 않는 것으로 본다.
-    // 검색어 검사(1~100자)와 %, _ 를 글자 그대로 찾는 방법은 ⑧ 게임 검색과 같은 shapes.ts의 함수를 쓴다
+    // 검색어 검사(1~100자)와 %, _ 를 글자 그대로 찾는 방법은 ⑧ 게임 검색과 같은 common.ts의 함수를 쓴다
     const search = parseSearch(q.q);
     where.push(`(COALESCE(g.title, d.title) LIKE ? ESCAPE '!' OR COALESCE(g.title_kr, d.title_kr) LIKE ? ESCAPE '!')`);
-    params.push(likeContains(search), likeContains(search));
+    params.push(makeContainsPattern(search), makeContainsPattern(search));
   }
 
-  // 한국어 상점 정보 필터 두 개다. all처럼 'true'일 때만 켠다(shapes.ts의 parseKrFilters).
+  // 한국어 상점 정보 필터 두 개다. all처럼 'true'일 때만 켠다(common.ts의 parseKoreanFilters).
   // 보는 값은 응답의 supportsKr, mature와 같은 값이다. game 표의 값이 있으면 그 값이고, 없으면 할인 표의 값이다.
   // 두 조건 모두 ? 자리가 없어서 params에 넣을 값이 없다
-  const { koreanOnly, hideMature } = parseKrFilters(q);
+  const { koreanOnly, hideMature } = parseKoreanFilters(q);
   // 한글을 지원하는 게임만 남긴다. 모름(NULL)은 = 1에 맞지 않아서 빠진다
   if (koreanOnly) where.push('COALESCE(g.supports_kr, d.supports_kr) = 1');
   // 성인 게임만 뺀다. 모름(NULL)은 COALESCE의 마지막 값 0으로 바꿔서 남긴다
   if (hideMature) where.push('COALESCE(g.mature, d.mature, 0) <> 1');
 
   // 최고 가격(원)이다. 할인가가 이 값 이하인 할인만 남긴다. 0 이상의 숫자만 받고, 보내지 않았으면 null이다.
-  // 검사는 맞춤 추천의 가격 범위와 같은 shapes.ts의 parsePriceParam이 한다
-  const maxPrice = parsePriceParam(q.maxPrice, 'maxPrice', 'BAD_MAX_PRICE');
+  // 검사는 맞춤 추천의 가격 범위와 같은 common.ts의 parsePrice이 한다
+  const maxPrice = parsePrice(q.maxPrice, 'maxPrice');
   if (maxPrice !== null) {
     where.push('d.sale_price <= ?');
     params.push(maxPrice);
   }
   // 최소 할인율(%)이다. 0에서 100 사이 숫자만 받고, 보내지 않았으면 null이다.
-  // 검사는 맞춤 추천의 할인율 범위와 같은 shapes.ts의 parseRateParam이 한다
-  const minDiscount = parseRateParam(q.minDiscount, 'minDiscount', 'BAD_MIN_DISCOUNT');
+  // 검사는 맞춤 추천의 할인율 범위와 같은 common.ts의 parsePercent이 한다
+  const minDiscount = parsePercent(q.minDiscount, 'minDiscount');
   if (minDiscount !== null) {
     where.push('d.discount_rate >= ?');
     params.push(minDiscount);
@@ -168,10 +167,10 @@ dealsRouter.get('/deals', async (req, res) => {
   // game 표에 없는 상품은 Steam 앱 번호가 없어서 태그도 없고, 가질 수도 위시리스트에 담을 수도 없다
   const appIds = rows.map((r) => r.steam_app_id).filter((id) => id !== null);
   const [tags, owned, wished] = await Promise.all([
-    tagsByApp(appIds), ownedAmong(userId, appIds), wishlistedAmong(userId, appIds),
+    findTags(appIds), findOwned(userId, appIds), findWishlisted(userId, appIds),
   ]);
 
-  // ---- 명세서 ⑤ 할인 게임 목록의 응답 모양으로 옮기기. 게임 항목 모양은 shapes.ts의 toGameItem이 정한다.
+  // ---- 명세서 ⑤ 할인 게임 목록의 응답 모양으로 옮기기. 게임 항목 모양은 common.ts의 toGameItem이 정한다.
   // toGameItem이 만든 칸을 그대로 펼쳐 넣고, 그 뒤에 owned와 wishlisted를 더한다
   res.json({
     total: countRows[0].total,
@@ -182,8 +181,8 @@ dealsRouter.get('/deals', async (req, res) => {
       ...toGameItem(r, tags),
       // userId를 보냈으면 그 사용자가 가진 게임인지, 위시리스트에 담은 게임인지다.
       // 없는 사용자면 모두 false, 보내지 않았으면 null이다
-      owned: ownedFlag(owned, r.steam_app_id),
-      wishlisted: wishlistedFlag(wished, r.steam_app_id),
+      owned: isOwned(owned, r.steam_app_id),
+      wishlisted: isWishlisted(wished, r.steam_app_id),
     })),
   });
 });

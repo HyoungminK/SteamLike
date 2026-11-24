@@ -16,10 +16,8 @@
  */
 import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
-import { db } from './db';
-import { ApiError } from './errors';
+import { ApiError, db, KR_COLUMNS, parsePage, parseUserId, toKoreanFields } from './common';
 import { matchPointsOf, tasteTagsRemembered } from './matchPoints';
-import { KR_COLUMNS, parsePageNumber, parseUserId, toKrFields } from './shapes';
 import { requireUser } from './users';
 
 /** 내 게임 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다. */
@@ -127,10 +125,10 @@ libraryRouter.get('/users/:userId/library', async (req, res) => {
   // 같은 이름을 두 번 보내면 글자가 아니라 목록으로 들어와서 역시 400이다
   const sort = req.query.sort === undefined ? 'PLAYTIME' : req.query.sort;
   if (typeof sort !== 'string' || !Object.hasOwn(ORDER_BY, sort)) {
-    throw new ApiError(400, 'BAD_SORT', 'sort는 PLAYTIME, RECENT, RECENT_PLAYTIME, MATCH 중 하나여야 합니다.');
+    throw new ApiError(400, 'BAD_REQUEST', 'sort는 PLAYTIME, RECENT, RECENT_PLAYTIME, MATCH 중 하나여야 합니다.');
   }
-  // 쪽이다. 보내지 않으면 1쪽이다. 검사 규칙은 맞춤 추천과 같은 shapes.ts의 parsePageNumber다
-  const page = req.query.page === undefined ? 1 : parsePageNumber(req.query.page);
+  // 쪽이다. 보내지 않으면 1쪽이다. 검사 규칙은 맞춤 추천과 같은 common.ts의 parsePage다
+  const page = req.query.page === undefined ? 1 : parsePage(req.query.page);
 
   await requireUser(userId); // 없는 사용자면 404로 답한다
 
@@ -178,7 +176,7 @@ libraryRouter.get('/users/:userId/library', async (req, res) => {
     items: rows.map((r) => ({
       appId: r.steam_app_id as number,
       title: r.title as string,
-      ...toKrFields(r), // titleKr, supportsKr, mature 세 칸이다. 모르면 null이다
+      ...toKoreanFields(r), // titleKr, supportsKr, mature 세 칸이다. 모르면 null이다
       bannerUrl: r.banner_url as string | null,
       playtimeForever: r.playtime_minutes as number, // 지금까지 플레이한 시간(분)이다
       playtime2Weeks: r.playtime_2weeks_minutes as number, // 최근 2주 동안의 플레이 시간(분)이다

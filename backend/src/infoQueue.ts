@@ -19,10 +19,9 @@
  * 서버에 ITAD 키가 없으면 아무것도 하지 않는다. 그때는 서버를 켤 때 index.ts가 서버 창에 경고를 한 줄 남긴다.
  */
 import type { RowDataPacket } from 'mysql2/promise';
-import { db } from './db';
+import { db, describeError } from './common';
 import { fetchGameInfoForQueue, hasItadKey, INFO_DAYS, type InfoResult } from './itad';
 import { forgetAllMatchPoints } from './matchPoints';
-import { reportError } from './serverLog';
 
 const EVERY_MS = 60_000; // 1분(60,000밀리초)마다 확인한다
 // 연달아 이만큼 실패하면 ITAD가 안 되는 것으로 보고 이번 차례를 멈춘다.
@@ -92,7 +91,7 @@ async function runOnce(): Promise<void> {
         if (done.scoresChanged) scoresChanged++;
         if (done.steamMissed) steamMissed++;
       } catch (e) {
-        reportError(e, `게임 정보 대기열: 게임 ${appId}`, '이 게임은 실패로 세고 다음 게임으로 넘어감');
+        console.error(`게임 정보 대기열: 게임 ${appId} · ${describeError(e)} · 이 게임은 실패로 세고 다음 게임으로 넘어감`);
         result = 'failed';
       }
       count[result]++;
@@ -127,7 +126,7 @@ export function wakeInfoQueue(): void {
   wokenWhileRunning = false;
   // 오류가 나도 서버가 멈추지 않게 서버 창에만 남기고, 끝나면 도는 중 표시를 끈다. 1분 뒤에 다시 돈다
   runOnce()
-    .catch((e) => reportError(e, '게임 정보 대기열', '1분 뒤 다시 함'))
+    .catch((e) => console.error(`게임 정보 대기열 · ${describeError(e)} · 1분 뒤 다시 함`))
     .finally(() => {
       running = false;
     });

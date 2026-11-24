@@ -13,13 +13,11 @@
  */
 import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
-import { db } from './db';
-import { ApiError } from './errors';
-import { isPriority, runRecommendQuery, toReasons, type RecommendFilter } from './recommendSql';
 import {
-  KR_COLUMNS, ON_SALE, parsePageNumber, parsePriceParam, parseRateParam, parseUserId, toDeal, toKrFields, wishlistedAmong,
-  wishlistedFlag,
-} from './shapes';
+  ApiError, db, findWishlisted, isWishlisted, KR_COLUMNS, ON_SALE, parsePage, parsePercent, parsePrice, parseUserId,
+  toDeal, toKoreanFields,
+} from './common';
+import { isPriority, runRecommendQuery, toReasons, type RecommendFilter } from './recommendSql';
 import { requireUser } from './users';
 
 /** 맞춤 추천 주소를 맡는 묶음(Router)이다. index.ts가 서버에 붙인다. */
@@ -28,28 +26,28 @@ export const recommendationsRouter = Router();
 // "할인하는 게임만 보기"와 할인율, 가격 범위를 검사해서 할인 조건 하나로 묶는다.
 // 다음 경우는 400으로 답한다. 조용히 0개나 조건 없는 결과를 주면 화면에서 잘못을 알아채기 어렵기 때문이다.
 // - onSaleOnly가 true나 false가 아니다. TRUE 같은 대문자, 1, 빈 값, 같은 이름을 두 번 보낸 값도 여기에 든다
-// - 할인율이 0에서 100 사이 숫자가 아니거나, 가격이 0 이상의 숫자가 아니다. 할인 목록과 같은 shapes.ts의 검사다
+// - 할인율이 0에서 100 사이 숫자가 아니거나, 가격이 0 이상의 숫자가 아니다. 할인 목록과 같은 common.ts의 검사다
 // - 최솟값이 최댓값보다 크다. 그런 범위에 맞는 게임은 없어서 늘 0개가 된다
 // - 범위를 보냈는데 onSaleOnly=true가 아니다. 추천 SQL은 할인하는 게임만 볼 때만 범위를 쓰기 때문이다
 function parseFilter(q: Record<string, unknown>): RecommendFilter {
   if (q.onSaleOnly !== undefined && q.onSaleOnly !== 'true' && q.onSaleOnly !== 'false') {
-    throw new ApiError(400, 'BAD_ON_SALE_ONLY', 'onSaleOnly는 true나 false여야 합니다.');
+    throw new ApiError(400, 'BAD_REQUEST', 'onSaleOnly는 true나 false여야 합니다.');
   }
   const onSaleOnly = q.onSaleOnly === 'true'; // 보내지 않으면 false다
-  const minDiscount = parseRateParam(q.minDiscount, 'minDiscount', 'BAD_MIN_DISCOUNT');
-  const maxDiscount = parseRateParam(q.maxDiscount, 'maxDiscount', 'BAD_MAX_DISCOUNT');
-  const minPrice = parsePriceParam(q.minPrice, 'minPrice', 'BAD_MIN_PRICE');
-  const maxPrice = parsePriceParam(q.maxPrice, 'maxPrice', 'BAD_MAX_PRICE');
+  const minDiscount = parsePercent(q.minDiscount, 'minDiscount');
+  const maxDiscount = parsePercent(q.maxDiscount, 'maxDiscount');
+  const minPrice = parsePrice(q.minPrice, 'minPrice');
+  const maxPrice = parsePrice(q.maxPrice, 'maxPrice');
   if (minDiscount !== null && maxDiscount !== null && minDiscount > maxDiscount) {
-    throw new ApiError(400, 'BAD_DISCOUNT_RANGE', 'minDiscount가 maxDiscount보다 큽니다. 범위를 확인하세요.');
+    throw new ApiError(400, 'BAD_REQUEST', 'minDiscount가 maxDiscount보다 큽니다. 범위를 확인하세요.');
   }
   if (minPrice !== null && maxPrice !== null && minPrice > maxPrice) {
-    throw new ApiError(400, 'BAD_PRICE_RANGE', 'minPrice가 maxPrice보다 큽니다. 범위를 확인하세요.');
+    throw new ApiError(400, 'BAD_REQUEST', 'minPrice가 maxPrice보다 큽니다. 범위를 확인하세요.');
   }
   // [...].some(...)은 목록 중 하나라도 조건에 맞으면 true다. 범위를 하나라도 보냈는지 본다
   const hasRange = [minDiscount, maxDiscount, minPrice, maxPrice].some((v) => v !== null);
   if (hasRange && !onSaleOnly) {
-    throw new ApiError(400, 'ON_SALE_ONLY_REQUIRED', '할인율이나 가격 범위는 onSaleOnly=true와 함께 보내야 합니다.');
+    throw new ApiError(400, 'BAD_REQUEST', '할인율이나 가격 범위는 onSaleOnly=true와 함께 보내야 합니다.');
   }
   return { onSaleOnly, minDiscount, maxDiscount, minPrice, maxPrice };
 }
@@ -61,11 +59,11 @@ recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => 
   // ?priority= 처럼 빈 값, match 같은 소문자, 같은 이름을 두 번 보낸 값은 모두 잘못된 값으로 본다
   const priority = req.query.priority === undefined ? 'MATCH' : req.query.priority;
   if (!isPriority(priority)) {
-    throw new ApiError(400, 'BAD_PRIORITY', 'priority는 MATCH, RATING, DISCOUNT, PRICE, ENDING 중 하나여야 합니다.');
+    throw new ApiError(400, 'BAD_REQUEST', 'priority는 MATCH, RATING, DISCOUNT, PRICE, ENDING 중 하나여야 합니다.');
   }
   // 쪽이다. 보내지 않으면 1쪽이다. 마지막 쪽을 넘으면 db/03_recommend.sql이 1쪽부터 다시 준다.
   // 그래서 화면의 "다른 게임 보기"는 page를 하나씩 늘려 보내기만 하면 된다
-  const page = req.query.page === undefined ? 1 : parsePageNumber(req.query.page);
+  const page = req.query.page === undefined ? 1 : parsePage(req.query.page);
   // 할인 조건이다. 아무것도 보내지 않으면 조건 없이 모든 추천 후보를 본다
   const filter = parseFilter(req.query as Record<string, unknown>);
 
@@ -79,12 +77,12 @@ recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => 
 
   // 추천 결과에 없는 배너, 정가, 할인 페이지 주소, 한국어 상점 정보 세 칸(KR_COLUMNS)을 추천된 게임들에 대해 한 번에 읽는다.
   // 한국어 상점 정보는 추천 SQL을 고치지 않으려고 여기서 붙인다. 추천 후보를 거르는 데는 쓰지 않는다.
-  // 할인 중인지는 다른 API와 같은 기준(shapes.ts의 ON_SALE)으로 정하고, 게임 표와는 ITAD 게임 ID로 잇는다.
+  // 할인 중인지는 다른 API와 같은 기준(common.ts의 ON_SALE)으로 정하고, 게임 표와는 ITAD 게임 ID로 잇는다.
   // 할인 중이 아닌 게임은 할인 칸이 비어서 와서, 아래에서 deal이 null이 된다.
   // Map은 열쇠로 값을 바로 찾는 상자다. Steam 앱 번호로 그 게임의 추가 정보를 바로 찾으려고 쓴다
   const extra = new Map<number, RowDataPacket>();
   // 추천된 게임 중 이 사용자의 위시리스트에 있는 게임이다. 추천 SQL은 위시리스트를 보지 않아서, 결과를 받은 뒤
-  // 할인 목록과 같은 방법(shapes.ts의 wishlistedAmong)으로 쿼리 한 번에 읽는다. 추천이 0개면 DB에 묻지 않는다
+  // 할인 목록과 같은 방법(common.ts의 findWishlisted)으로 쿼리 한 번에 읽는다. 추천이 0개면 DB에 묻지 않는다
   let wished: Set<number> = new Set();
   if (rows.length > 0) {
     const appIds = rows.map((r) => r.app_id as number);
@@ -96,7 +94,7 @@ recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => 
           WHERE g.steam_app_id IN (?)`,
         [appIds],
       ),
-      wishlistedAmong(userId, appIds),
+      findWishlisted(userId, appIds),
     ]);
     for (const e of extraRows) extra.set(e.steam_app_id, e);
     wished = wishedIds ?? new Set();
@@ -108,7 +106,7 @@ recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => 
     return {
       appId: r.app_id,
       title: r.title,
-      ...toKrFields(e), // titleKr, supportsKr, mature 세 칸이다. 위에서 다시 읽은 값이고, 모르면 null이다
+      ...toKoreanFields(e), // titleKr, supportsKr, mature 세 칸이다. 위에서 다시 읽은 값이고, 모르면 null이다
       bannerUrl: e?.banner_url ?? null,
       recPoint: r.rec_point,
       matchPoint: r.match_point,
@@ -118,7 +116,7 @@ recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => 
       reasons: toReasons(r),
       // 추천 후보는 검증된 게임만이라 평가가 늘 있다
       review: { score: r.review, count: r.reviews, adjusted: r.adj_rating },
-      // deal은 다른 API와 같은 모양(shapes.ts의 toDeal)으로 만든다.
+      // deal은 다른 API와 같은 모양(common.ts의 toDeal)으로 만든다.
       // 할인가, 할인율, 최저가 여부, 종료 시각은 추천 결과에서 가져온다.
       // 정가와 할인 페이지 주소는 위에서 다시 읽은 값에서 가져온다.
       // 다음 둘 중 하나면 deal은 null이다.
@@ -134,7 +132,7 @@ recommendationsRouter.get('/users/:userId/recommendations', async (req, res) => 
         expires_at: r.expires_at,
       } as RowDataPacket),
       // 이 사용자의 위시리스트에 있는 게임이면 true다. 사용자는 위에서 확인했으므로 늘 true나 false다
-      wishlisted: wishlistedFlag(wished, r.app_id) === true,
+      wishlisted: isWishlisted(wished, r.app_id) === true,
     };
   });
 

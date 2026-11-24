@@ -13,9 +13,7 @@
  *    게임 정보 받기(itad.ts)와 할인 갱신의 빈 줄 채우기(dealRefresh.ts)가 쓴다.
  */
 import 'dotenv/config';
-import { ApiError } from './errors';
-import { reportService } from './serverLog';
-import { MAX_UINT } from './shapes';
+import { ApiError, MAX_UINT } from './common';
 import { spacer } from './throttle';
 
 // Steam 주소와 키는 환경 변수에서만 읽는다. 키를 코드에 적어 저장소에 올리지 않기 위해서다.
@@ -246,10 +244,8 @@ async function fetchStoreBatch(ids: number[], found: Map<number, StoreItem>): Pr
   await waitTurn();
   const input = { ids: ids.map((appid) => ({ appid })), context: STORE_CONTEXT, data_request: { include_reviews: true } };
   const url = `${steamBase()}/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`;
-  // 실패를 서버 창에 한 줄 남긴다. 너무 자주 물음(429)이나 대답 없음이면 해결 방법을 블록으로 먼저 찍는다.
-  // 이 주소는 키를 쓰지 않으므로 401이나 403을 키 탓으로 알리지 않는다(reportService의 마지막 값 false)
+  // 실패를 서버 창에 한 줄 남긴다
   const fail = (why: string) => {
-    reportService('Steam', why, 'Steam 상점 GetItems (위시리스트 게임의 이름과 평가)', false);
     console.warn(`Steam 상점 GetItems 실패 (${why}): 게임 ${ids.length}개를 이름·평가 없이 넣음`);
   };
 
