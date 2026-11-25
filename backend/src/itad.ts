@@ -13,7 +13,7 @@
  */
 import 'dotenv/config';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
-import { COUNTRY, cutText, db, MAX_UINT } from './common';
+import { COUNTRY, cutText, db, hintForReason, MAX_UINT, withHint } from './common';
 import { getKoreanStoreInfo, spacer, type KrStoreInfo } from './steam';
 
 // ITAD 주소와 키는 환경 변수에서만 읽는다. ITAD_API_BASE를 비우면 진짜 ITAD에 묻고, 시험할 때만 가짜 서버 주소로 바꾼다.
@@ -113,7 +113,8 @@ export async function lookupItadIds(appids: number[]): Promise<Map<number, strin
     const batch = appids.slice(i, i + LOOKUP_BATCH);
     const got = await lookupBatch(batch);
     if (got.kind !== 'found') {
-      console.warn(`ITAD Lookup 실패 (${got.kind === 'failed' ? got.why : '알 수 없음'}): 게임 ${batch.length}개를 ITAD 번호 없이 넣음`);
+      const why = got.kind === 'failed' ? got.why : '알 수 없음';
+      console.warn(`ITAD Lookup 실패 (${why}): 게임 ${batch.length}개를 ITAD 번호 없이 넣음${withHint(hintForReason(why, 'ITAD_API_KEY'))}`);
       continue;
     }
     for (const [appid, itadId] of got.value) if (itadId !== null) found.set(appid, itadId);
@@ -456,7 +457,7 @@ async function markMissing(appId: number, exists: boolean, steam?: KrStoreInfo):
 
 // 실패했을 때: 서버 창에 까닭을 남기고 아무것도 바꾸지 않는다. 다음에 다시 한다
 function fail(appId: number, why: string): InfoResult {
-  console.warn(`ITAD 게임 정보 받기 실패 (${why}): 게임 ${appId}는 다음에 다시`);
+  console.warn(`ITAD 게임 정보 받기 실패 (${why}): 게임 ${appId}는 다음에 다시${withHint(hintForReason(why, 'ITAD_API_KEY'))}`);
   return 'failed';
 }
 

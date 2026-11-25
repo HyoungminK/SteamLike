@@ -12,7 +12,7 @@
  * 서버에 ITAD 키가 없으면 둘 다 하지 않는다. 그때는 서버를 켤 때 index.ts가 서버 창에 경고를 한 줄 남긴다.
  */
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
-import { COUNTRY, cutText, db, describeError } from './common';
+import { COUNTRY, cutText, db, describeError, hintFor, hintForReason, withHint } from './common';
 import {
   fetchGameInfo, getDealsPage, hasItadKey, INFO_DAYS, ITAD_ID, KR_STORE_SET, krStoreParams, lookupSteamApps, pickAsset,
   STEAM_SHOP_ID, type InfoResult,
@@ -76,7 +76,7 @@ async function runQueueOnce(): Promise<void> {
     try {
       result = await fetchGameInfo(appId);
     } catch (e) {
-      console.error(`게임 정보 대기열: 게임 ${appId} · ${describeError(e)} · 이 게임은 실패로 세고 다음 게임으로 넘어감`);
+      console.error(`게임 정보 대기열: 게임 ${appId} · ${describeError(e)} · 이 게임은 실패로 세고 다음 게임으로 넘어감${withHint(hintFor(e))}`);
       result = 'failed';
     }
     count[result]++;
@@ -100,7 +100,7 @@ export function wakeInfoQueue(): void {
   queueRunning = true;
   // 오류가 나도 서버가 멈추지 않게 서버 창에만 남기고, 끝나면 도는 중 표시를 끈다. 1분 뒤에 다시 돈다
   runQueueOnce()
-    .catch((e) => console.error(`게임 정보 대기열 · ${describeError(e)} · 1분 뒤 다시 함`))
+    .catch((e) => console.error(`게임 정보 대기열 · ${describeError(e)} · 1분 뒤 다시 함${withHint(hintFor(e))}`))
     .finally(() => {
       queueRunning = false;
     });
@@ -349,7 +349,7 @@ async function refreshOnce(): Promise<void> {
       + ` (종료 시각 지남 ${expired.affectedRows} · 이번에 안 옴 ${gone})`);
   } else {
     console.warn(`할인 갱신 실패 (${why}): 받은 쪽까지 ${written}개 덮어씀 · 종료 시각 지난 ${expired.affectedRows}개 지움`
-      + ' · 이번에 안 온 할인은 그대로 둠. 다음 차례에 다시');
+      + ` · 이번에 안 온 할인은 그대로 둠. 다음 차례에 다시${withHint(hintForReason(why, 'ITAD_API_KEY'))}`);
   }
 }
 
@@ -367,7 +367,7 @@ async function runRefresh(): Promise<void> {
     await refreshOnce();
   } catch (e) {
     // 시작 시각 읽기, 삭제, 빈 칸 채우기에서 난 DB 오류다. 쪽 저장 중 오류는 fetchAll이 따로 처리한다
-    console.error(`할인 갱신 · ${describeError(e)} · 다음 차례에 다시 함`);
+    console.error(`할인 갱신 · ${describeError(e)} · 다음 차례에 다시 함${withHint(hintFor(e))}`);
   } finally {
     dealRunning = false; // 성공하든 실패하든 도는 중 표시를 끈다
   }
@@ -384,7 +384,7 @@ async function refreshIfStale(minutes: number): Promise<void> {
     );
     if (r.fresh !== 1) await runRefresh();
   } catch (e) {
-    console.error(`할인 갱신: 마지막 갱신 시각 읽기 · ${describeError(e)} · 지금은 건너뛰고 다음 차례에 다시 함`);
+    console.error(`할인 갱신: 마지막 갱신 시각 읽기 · ${describeError(e)} · 지금은 건너뛰고 다음 차례에 다시 함${withHint(hintFor(e))}`);
   }
 }
 

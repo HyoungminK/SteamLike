@@ -10,10 +10,10 @@
 import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
 import {
-  ApiError, db, DEAL_COLUMNS, decodeHtml, describeError, findGamesInDb, findOwned, findTags, findWishlisted, isOwned,
-  isVerified, isWishlisted, KR_COLUMNS, makeContainsPattern, makeStartsWithPattern, makeStoreUrl, MAX_UINT, MIN_REVIEWS,
-  MIN_SCORE, ON_SALE, parseAppId, parseKoreanFilters, parseLimitOffset, parsePercent, parsePrice, parseSearch, parseUserId,
-  toDeal, toGameCard, toGameItem, toKoreanFields, toReview,
+  ApiError, db, DEAL_COLUMNS, decodeHtml, describeError, findGamesInDb, findOwned, findTags, findWishlisted, hintFor,
+  hintForReason, isOwned, isVerified, isWishlisted, KR_COLUMNS, makeContainsPattern, makeStartsWithPattern, makeStoreUrl,
+  MAX_UINT, MIN_REVIEWS, MIN_SCORE, ON_SALE, parseAppId, parseKoreanFilters, parseLimitOffset, parsePercent, parsePrice,
+  parseSearch, parseUserId, toDeal, toGameCard, toGameItem, toKoreanFields, toReview, withHint,
 } from './common';
 import { fetchGameInfo, hasItadKey, INFO_DAYS, lookupSteamApps, pickAsset, searchTitles } from './itad';
 import { isDbError, runMatchQuery, toReasons } from './recommend';
@@ -249,7 +249,7 @@ async function matchFor(userId: number, appId: number) {
     r = await runMatchQuery(userId, appId);
   } catch (e) {
     if (!isDbError(e)) throw e;
-    console.error(`게임 상세 매칭 점수: 사용자 ${userId} · 게임 ${appId} · ${describeError(e)} · 화면에는 match만 null로 주고 나머지는 그대로 답함`);
+    console.error(`게임 상세 매칭 점수: 사용자 ${userId} · 게임 ${appId} · ${describeError(e)} · 화면에는 match만 null로 주고 나머지는 그대로 답함${withHint(hintFor(e))}`);
     return null;
   }
   if (r === null) return null;
@@ -377,7 +377,8 @@ async function makeItadResult(search: string, limit: number, offset: number, use
 async function searchItad(search: string): Promise<ItadHit[] | null> {
   const found = await searchTitles(search, ITAD_ASK);
   if (found.kind !== 'found') {
-    console.warn(`ITAD 제목 검색 실패 (${found.kind === 'failed' ? found.why : '알 수 없음'}): "${search}"는 빈 결과로 답함`);
+    const why = found.kind === 'failed' ? found.why : '알 수 없음';
+    console.warn(`ITAD 제목 검색 실패 (${why}): "${search}"는 빈 결과로 답함${withHint(hintForReason(why, 'ITAD_API_KEY'))}`);
     return null;
   }
   // 종류가 game인 것만 남긴다. DLC, 묶음 상품, 종류가 비어 있는 것(대부분 사운드트랙)은 뺀다
@@ -385,7 +386,8 @@ async function searchItad(search: string): Promise<ItadHit[] | null> {
   if (games.length === 0) return [];
   const apps = await lookupSteamApps(games.map((g) => g.id as string));
   if (apps.kind !== 'found') {
-    console.warn(`ITAD Steam 번호 찾기 실패 (${apps.kind === 'failed' ? apps.why : '알 수 없음'}): "${search}"는 빈 결과로 답함`);
+    const why = apps.kind === 'failed' ? apps.why : '알 수 없음';
+    console.warn(`ITAD Steam 번호 찾기 실패 (${why}): "${search}"는 빈 결과로 답함${withHint(hintForReason(why, 'ITAD_API_KEY'))}`);
     return null;
   }
   // ITAD 게임 하나에 앱 번호가 여러 개면 우리 game 표에 있는 번호를, 없으면 가장 작은 번호를 고른다.

@@ -28,6 +28,7 @@ const RESCAN_DAYS = 7; // Steam 게임 확인이 끝난 지 이만큼 지나면 
 const MIN_KEPT_REVIEWS = 10; // 리뷰가 이보다 적은 게임은 기록하지 않음 (Steam도 10개 미만은 평가를 안 보여 줌)
 const DAY = 86400000;
 const started = new Date();
+const needsMature = (c) => c?.info && !('mature' in c.info);
 
 // ---------------------------------------------------------------- 설정
 // --mock: 키 없이 mock-api.mjs(가짜 API 서버)로 시험. .env는 읽지 않고 결과는 02_mock_data.sql
@@ -473,7 +474,7 @@ async function fetchDeals(cc, filter, max) {
 // 보유·위시·할인 게임의 정보. 받은 정보는 raw/itad_info.json에 남겨 두고 다음 실행 때 다시 쓴다
 // (REFRESH_INFO=1이면 이 게임들만 새로 받음. 게임 목록의 정보는 그대로 둠)
 async function getInfos(ids, infos) {
-  const todo = ids.filter((id) => cfg.refreshInfo || !(id in infos));
+  const todo = ids.filter((id) => cfg.refreshInfo || !(id in infos) || needsMature(infos[id]));
   log(`  ITAD 게임 정보: ${ids.length}개 (새로 받기 ${todo.length} · 지난번에 받은 것 ${ids.length - todo.length})` +
       (todo.length ? ` · 약 ${duration(todo.length * cfg.itadGapMs)}` : ''));
   let done = 0;
@@ -579,7 +580,7 @@ async function fillCatalog(infos) {
       }
       saveJson('steam_catalog.json', st);
       // ④ 게임 정보 (리뷰가 많은 게임부터 하나씩)
-      const todo = [...new Set(pass.map(([appid]) => st.itad[appid]).filter((id) => id && !(id in infos)))];
+      const todo = [...new Set(pass.map(([appid]) => st.itad[appid]).filter((id) => id && (!(id in infos) || needsMature(infos[id]))))];
       if (todo.length && !timeUp()) {
         log(`    게임 정보 ${fmt(todo.length)}개 남음 · 다 하려면 약 ${duration(todo.length * cfg.itadGapMs)}`);
         let done = 0;
