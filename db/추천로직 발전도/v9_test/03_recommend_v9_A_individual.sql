@@ -40,7 +40,6 @@
 -- 우선순위 순으로 줄 세워 그 쪽의 20개를 준다. 후보가 20개보다 많으면 우선순위에 따라 나오는 게임도 달라진다.
 -- 할인율·가격·마감 순에서는 할인 중이 아닌 게임이, 마감 순에서는 종료일을 모르거나 이미 끝난 할인도 맨 뒤로 간다.
 -- 실행: 아래 SET 줄의 값만 바꿔서 파일 전체를 실행 (게임 하나만 보려면 @app에 그 게임 번호)
-SET @cluster_threshold = 0.50;
 SET @uid = 1, @cc = 'KR', @min_score = 80, @min_reviews = 500,
     @min_match = 50, @priority = 'MATCH', @app = NULL, @page = 1,
     @only_discount = 0, @min_cut = NULL, @max_cut = NULL,

@@ -1,4 +1,4 @@
--- V9 C_full: global 20%, cluster 50%, individual 30%
+-- V9 A_individual: global 70%, cluster 0%, individual 30%
 -- V8 long/recent play weights + IDF; V5-style group/neighbor comparisons.
 -- Company bonus stays V8 max +20; final match and rec both capped at 100.
 -- Same input parameters and 22 output columns as V8.
@@ -17,9 +17,11 @@
 -- @app: 특정 앱 단건 점수(NULL이면 일반 추천), @page: 20개 단위 페이지
 -- @only_discount: 0=전체 GAME 추천, 1=실제 활성 할인이 있는 게임만 추천
 -- @min_cut/@max_cut: 최소/최대 할인율(%), @min_price/@max_price: 최소/최대 할인가
+-- @exclude_mature: 1=성인/미확인 게임 제외, 0=제한 없음
+-- @kr_only: 1=한국어 지원 확인 게임만, 0=제한 없음
 -- 할인 상세 조건은 @only_discount=1일 때만 적용. NULL이면 해당 조건 생략.
 -- 주의: 전체 추천에서도 할인 중인 게임은 할인 가산점(원본 규칙)을 받음.
--- @app 단건 조회는 모든 후보/할인 조건을 우회함.
+-- @app 단건 조회는 모든 후보/할인/언어/성인 조건을 우회함.
 -- 스팀조아 맞춤 추천: 매칭 포인트(100점), 추천 이유, 사용자가 고른 우선순위 · 03_recommend.sql
 -- 입력
 --   @uid          사용자번호
@@ -40,11 +42,11 @@
 -- 우선순위 순으로 줄 세워 그 쪽의 20개를 준다. 후보가 20개보다 많으면 우선순위에 따라 나오는 게임도 달라진다.
 -- 할인율·가격·마감 순에서는 할인 중이 아닌 게임이, 마감 순에서는 종료일을 모르거나 이미 끝난 할인도 맨 뒤로 간다.
 -- 실행: 아래 SET 줄의 값만 바꿔서 파일 전체를 실행 (게임 하나만 보려면 @app에 그 게임 번호)
-SET @cluster_threshold = 0.50;
 SET @uid = 1, @cc = 'KR', @min_score = 80, @min_reviews = 500,
     @min_match = 50, @priority = 'MATCH', @app = NULL, @page = 1,
     @only_discount = 0, @min_cut = NULL, @max_cut = NULL,
-    @min_price = NULL, @max_price = NULL;
+    @min_price = NULL, @max_price = NULL,
+    @exclude_mature = 1, @kr_only = 0;
 
 
 -- ① 내 게임마다 무게: 장기 플레이 + 최근 2주 플레이를 더 강하게 반영
@@ -116,6 +118,11 @@ cand AS (
   WHERE (@app IS NULL
          AND (g.type IS NULL OR g.type = 'game')
          AND g.steam_review_score >= @min_score AND g.steam_review_count >= @min_reviews
+         -- 성인 여부: 할인 데이터 우선, 없으면 game 값 사용.
+         -- 한국어 지원: game 값 우선, 없으면 할인 데이터 사용.
+         -- 필터 ON 시 두 테이블 모두 NULL인 미확인 항목은 제외.
+         AND (COALESCE(@exclude_mature, 0) = 0 OR COALESCE(d.mature, g.mature) = 0)
+         AND (COALESCE(@kr_only, 0) = 0 OR COALESCE(g.supports_kr, d.supports_kr) = 1)
          AND NOT EXISTS (SELECT 1 FROM owned_game o
                          WHERE o.user_id = @uid AND o.steam_app_id = g.steam_app_id)
          AND (COALESCE(@only_discount, 0) = 0 OR (
@@ -164,68 +171,6 @@ cand_tags AS (
   JOIN rarity r ON r.tag_id=gt.tag_id AND r.r>0
 ),
 
--- V5-like greedy seed grouping: top 40 owned by V8 weight, at most 5 seeds.
-ranked_owned AS (
-  SELECT m.*, ROW_NUMBER() OVER (ORDER BY m.w DESC,m.steam_app_id) AS rn FROM mine m
-),
-top_owned AS (SELECT * FROM ranked_owned WHERE rn<=40),
-seed_pair_dot AS (
-  SELECT a.steam_app_id AS a_id,b.steam_app_id AS b_id,SUM(a.wt*b.wt) AS dot
-  FROM owned_tags a JOIN owned_tags b ON b.tag_id=a.tag_id
-  JOIN top_owned x ON x.steam_app_id=a.steam_app_id
-  JOIN top_owned y ON y.steam_app_id=b.steam_app_id
-  WHERE x.rn<y.rn GROUP BY a.steam_app_id,b.steam_app_id
-),
-seed_pair_sim AS (
-  SELECT d.a_id,d.b_id,d.dot/NULLIF(na.norm*nb.norm,0) AS sim
-  FROM seed_pair_dot d JOIN owned_norm na ON na.steam_app_id=d.a_id
-  JOIN owned_norm nb ON nb.steam_app_id=d.b_id
-),
-excluded_seeds AS (SELECT DISTINCT b_id AS steam_app_id FROM seed_pair_sim WHERE sim>=@cluster_threshold),
-seeds AS (
-  SELECT x.steam_app_id AS seed_id,x.rn
-  FROM top_owned x LEFT JOIN excluded_seeds e ON e.steam_app_id=x.steam_app_id
-  WHERE e.steam_app_id IS NULL ORDER BY x.rn LIMIT 5
-),
-seed_member_dot AS (
-  SELECT s.seed_id,ot.steam_app_id AS member_id,SUM(st.wt*ot.wt) AS dot
-  FROM seeds s JOIN owned_tags st ON st.steam_app_id=s.seed_id
-  JOIN owned_tags ot ON ot.tag_id=st.tag_id
-  JOIN top_owned mo ON mo.steam_app_id=ot.steam_app_id
-  GROUP BY s.seed_id,ot.steam_app_id
-),
-cluster_members AS (
-  SELECT d.seed_id,d.member_id FROM seed_member_dot d
-  JOIN owned_norm ns ON ns.steam_app_id=d.seed_id
-  JOIN owned_norm nm ON nm.steam_app_id=d.member_id
-  WHERE d.dot/NULLIF(ns.norm*nm.norm,0)>=@cluster_threshold
-),
-cluster_tags AS (
-  SELECT cm.seed_id,ot.tag_id,SUM(m.w*ot.wt) AS wt
-  FROM cluster_members cm JOIN owned_tags ot ON ot.steam_app_id=cm.member_id
-  JOIN mine m ON m.steam_app_id=cm.member_id
-  GROUP BY cm.seed_id,ot.tag_id
-),
-cluster_norm AS (SELECT seed_id,SQRT(SUM(wt*wt)) AS norm FROM cluster_tags GROUP BY seed_id),
-cluster_dot AS (
-  SELECT ct.steam_app_id,cl.seed_id,SUM(ct.wt*cl.wt) AS dot
-  FROM cand_tags ct JOIN cluster_tags cl ON cl.tag_id=ct.tag_id
-  GROUP BY ct.steam_app_id,cl.seed_id
-),
-cluster_support AS (
-  SELECT cm.seed_id, LEAST(1.0,SUM(m.playtime_minutes)/600.0) AS confidence
-  FROM cluster_members cm JOIN mine m ON m.steam_app_id=cm.member_id GROUP BY cm.seed_id
-),
-cluster_sim AS (
-  SELECT cd.steam_app_id,cd.seed_id,
-    cd.dot/NULLIF(cs.norm*cl.norm,0)*sup.confidence AS sim
-  FROM cluster_dot cd
-  JOIN candidate_tag_stats cs ON cs.steam_app_id=cd.steam_app_id
-  JOIN cluster_norm cl ON cl.seed_id=cd.seed_id
-  JOIN cluster_support sup ON sup.seed_id=cd.seed_id
-),
-best_cluster AS (SELECT steam_app_id,MAX(sim) AS sim FROM cluster_sim GROUP BY steam_app_id),
-
 -- V5-like top-3 individual owned-game neighbors, weighted by V8 playtime signal.
 owned_cand_dot AS (
   SELECT ct.steam_app_id AS candidate_id,ot.steam_app_id AS owned_id,SUM(ct.wt*ot.wt) AS dot
@@ -265,11 +210,10 @@ company_pt AS (
 --    rec_point는 match_point에 할인 보너스(최대 +10)를 더한 뒤 100점으로 제한한다.
 blend AS (
   SELECT c.steam_app_id,
-    100.0 * (0.20 * (COALESCE(tp.pt,0)/100.0) + 0.50 * COALESCE(bc.sim,0) + 0.30 * COALESCE(ins.sim,0)) AS tagpt,
+    100.0 * (0.70 * (COALESCE(tp.pt,0)/100.0) + 0.30 * COALESCE(ins.sim,0)) AS tagpt,
     COALESCE(tp.hits,0) AS hits
   FROM (SELECT DISTINCT steam_app_id FROM cand) c
   LEFT JOIN tag_pt tp ON tp.steam_app_id=c.steam_app_id
-  LEFT JOIN best_cluster bc ON bc.steam_app_id=c.steam_app_id
   LEFT JOIN individual_sim ins ON ins.candidate_id=c.steam_app_id
 ),
 scored AS (
