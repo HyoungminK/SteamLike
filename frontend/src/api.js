@@ -63,9 +63,17 @@ export async function getUserInfo(userId) {
 }
 
 // ③ GET /users/{userId}/recommendations
-export async function getRecommendations(userId, priority = 'MATCH', page = 1) {
+export async function getRecommendations(userId, priority = 'MATCH', page = 1, { onSaleOnly = false } = {}) {
+  const query = new URLSearchParams({
+    priority: String(priority),
+    page: String(page),
+  });
+  if (onSaleOnly) {
+    query.set('onSaleOnly', 'true');
+  }
+
   const res = await fetch(
-    `${API_BASE}/users/${userId}/recommendations?priority=${priority}&page=${page}`,
+    `${API_BASE}/users/${userId}/recommendations?${query.toString()}`,
     { cache: 'no-store' }
   );
   return handleResponse(res);
@@ -110,12 +118,13 @@ export async function getGameDetail(appId, userId = null) {
 }
 
 // ⑧ GET /games?q=... (전체 게임 검색: DB 우선, 없으면 ITAD / source=itad 시 ITAD 검색)
-export async function searchGames(q, { source, page = 1, limit = 15, userId = null } = {}) {
+// 쪽 나누기는 page가 아니라 limit/offset이다. 다음 쪽은 offset을 limit만큼 늘려 보낸다.
+export async function searchGames(q, { source, limit = 15, offset = 0, userId = null } = {}) {
   const query = new URLSearchParams();
   query.append('q', String(q).trim());
   if (source) query.append('source', source);
-  if (page) query.append('page', page);
   if (limit) query.append('limit', limit);
+  if (offset) query.append('offset', offset);
   if (userId != null) query.append('userId', userId);
 
   const res = await fetch(`${API_BASE}/games?${query.toString()}`, { cache: 'no-store' });

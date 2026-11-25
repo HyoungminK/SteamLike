@@ -35,7 +35,7 @@ function isMatureGame(item) {
 // 게임 설명 텍스트 정제
 function getCleanDescription(detail) {
   if (!detail) return '';
-  const raw = detail.descPreview ?? detail.description ?? '';
+  const raw = detail.description ?? '';
   if (typeof raw !== 'string' || !raw.trim()) return '';
   return raw
     .replace(/<br\s*\/?>/gi, '\n')
@@ -49,6 +49,17 @@ function getCleanDescription(detail) {
     .replace(/&#39;/gi, "'")
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+// 백엔드 emptyReason 기반 맞춤 추천 빈 결과 안내 문구
+function getEmptyRecommendMessage(reason) {
+  if (reason === 'NO_TASTE') {
+    return '아직 플레이 기록이나 태그 정보가 부족해 취향을 파악할 수 없어요. 게임을 플레이한 뒤 새로고침해 보세요.';
+  }
+  if (reason === 'NO_MATCH') {
+    return '설정된 검증 기준이나 최소 매칭 점수, 할인 조건에 맞는 추천 게임이 없어요.';
+  }
+  return '현재 조건에 맞는 추천 게임이 없습니다.';
 }
 
 // 게임 배너 컴포넌트 (Fallback 헤더 및 에러 처리)
@@ -137,7 +148,7 @@ export default function App() {
   const [recPage, setRecPage] = useState(1);
   const [recTotal, setRecTotal] = useState(0);
   const [recommendItems, setRecommendItems] = useState([]);
-  const [fallbackDeals, setFallbackDeals] = useState([]);
+  const [recEmptyReason, setRecEmptyReason] = useState(null);
 
   // 할인 목록 상태
   const [dealsItems, setDealsItems] = useState([]);
@@ -154,12 +165,13 @@ export default function App() {
   // 위시리스트 상태
   const [wishlistItems, setWishlistItems] = useState([]);
 
-  // 내 게임 상태
+  // 내 게임 및 사이드바 '요즘 하는 게임' 상태 분리
   const [libSort, setLibSort] = useState('PLAYTIME');
   const [libPage, setLibPage] = useState(1);
   const [libTotal, setLibTotal] = useState(0);
   const [libItems, setLibItems] = useState([]);
-  const [recentPlaytimeItems, setRecentPlaytimeItems] = useState([]);
+  const [recentSidebarItems, setRecentSidebarItems] = useState([]);
+  const [recentLibraryItems, setRecentLibraryItems] = useState([]);
   const [libTasteTags, setLibTasteTags] = useState([]);
 
   // 자연어 질문 상태
@@ -203,7 +215,7 @@ export default function App() {
   const getSteamStoreUrl = (appId) => `https://store.steampowered.com/app/${appId}`;
 
   const handleOpenSteamWishlist = () => {
-    showToast('Steam 스토어를 열었습니다. 찜하거나 해제한 뒤 위시리스트 탭에서 새로고침해 주세요.');
+    showToast('Steam 스토어를 열었습니다. 찜하거나 해제한 뒤 새로고침해 주세요.');
   };
 
   const extractSearchItems = (res) => {
@@ -250,9 +262,8 @@ export default function App() {
   // 상세 패널 개발사 문자열 정규화
   const getDevelopersText = (detail) => {
     if (!detail) return '';
-    const devs = detail.developers ?? detail.developer;
+    const devs = detail.developers;
     if (Array.isArray(devs)) return devs.filter(Boolean).join(', ');
-    if (typeof devs === 'string') return devs.trim();
     return '';
   };
 
@@ -514,7 +525,7 @@ export default function App() {
     }
   };
 
-  const extractRecentPlaytimeItems = (res) => {
+  const extractLibraryItems = (res) => {
     if (!res) return [];
     if (Array.isArray(res.items)) return res.items;
     if (Array.isArray(res.recentPlaytime)) return res.recentPlaytime;
@@ -524,16 +535,6 @@ export default function App() {
   const getRecentMinutes = (game) => Number(game?.playtime2Weeks ?? 0) || 0;
   const getTotalMinutes = (game) => Number(game?.playtimeForever ?? 0) || 0;
 
-  const getLastPlayedTimestamp = (game) => {
-    const raw = game?.lastPlayedAt ?? 0;
-    if (!raw) return 0;
-    if (typeof raw === 'number') return raw < 1e12 ? raw * 1000 : raw;
-    const asNum = Number(raw);
-    if (!Number.isNaN(asNum) && asNum > 0) return asNum < 1e12 ? asNum * 1000 : asNum;
-    const parsed = Date.parse(raw);
-    return Number.isNaN(parsed) ? 0 : parsed;
-  };
-
   const formatHoursFromMinutes = (minutes) => {
     const mins = Number(minutes) || 0;
     if (mins <= 0) return '0시간';
@@ -541,38 +542,74 @@ export default function App() {
     return hours >= 10 ? `${Math.round(hours)}시간` : `${Number(hours.toFixed(1))}시간`;
   };
 
-  const sortByLastPlayed = (items) => {
-    const hasAnyLastPlayed = items.some((item) => getLastPlayedTimestamp(item) > 0);
-    if (!hasAnyLastPlayed) return items;
-
-    return items
-      .map((item, idx) => ({ item, idx }))
-      .sort((a, b) => {
-        const lastPlayedDiff = getLastPlayedTimestamp(b.item) - getLastPlayedTimestamp(a.item);
-        return lastPlayedDiff !== 0 ? lastPlayedDiff : a.idx - b.idx;
-      })
-      .map(({ item }) => item);
+  // 백엔드 POST /users/{userId}/refresh 응답으로 userInfo 요약 갱신
+  const syncSteamUserProfile = async (activeUserId) => {
+    const refreshed = await refreshSteamUser(activeUserId);
+    if (refreshed && typeof refreshed === 'object') {
+      setUserInfo((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          ...(refreshed.nickname !== undefined ? { nickname: refreshed.nickname } : {}),
+          ...(refreshed.profileUrl !== undefined ? { profileUrl: refreshed.profileUrl } : {}),
+          ...(refreshed.avatarUrl !== undefined ? { avatarUrl: refreshed.avatarUrl } : {}),
+          ...(refreshed.ownedCount !== undefined ? { ownedCount: refreshed.ownedCount } : {}),
+          ...(refreshed.wishlistCount !== undefined ? { wishlistCount: refreshed.wishlistCount } : {}),
+          ...(refreshed.lastSyncedAt !== undefined ? { lastSyncedAt: refreshed.lastSyncedAt } : {}),
+          ...(refreshed.isPrivate !== undefined ? { isPrivate: refreshed.isPrivate } : {}),
+        };
+      });
+    }
+    return refreshed;
   };
 
-  // 각 탭별 새로고침 핸들러
+  // 위시리스트 목록 및 상단 위시리스트 개수 동기화
+  const syncWishlistState = async (activeUserId) => {
+    const res = await getWishlist(activeUserId);
+    const nextItems = res.items || [];
+    setWishlistItems(nextItems);
+    const nextCount = typeof res.count === 'number' ? res.count : nextItems.length;
+    setUserInfo((prev) => {
+      if (!prev) return prev;
+      return prev.wishlistCount === nextCount ? prev : { ...prev, wishlistCount: nextCount };
+    });
+    return res;
+  };
+
+  // 각 탭별 새로고침 핸들러 (백엔드 refresh.ts 및 조회 API 연동)
   const handleRefreshView = async (targetView) => {
     if (!isLoggedIn || !userInfo || refreshing || loading) return;
     setRefreshing(true);
     setLoading(true);
 
+    const activeUserId = userInfo.userId;
+
     try {
       if (targetView === 'recommend') {
-        const res = await getRecommendations(userInfo.userId, priority, recPage);
-        setRecommendItems(res.items || []);
-        setRecTotal(res.total || 0);
+        const refreshed = await syncSteamUserProfile(activeUserId);
 
-        if ((res.count === 0 || (res.items && res.items.length === 0)) && res.page === 1) {
-          const dealsRes = await getDeals({ sort: 'rating', excludeOwnedBy: userInfo.userId, limit: 20 });
-          setFallbackDeals(dealsRes.items || []);
-        } else {
-          setFallbackDeals([]);
+        const [recRes, playtimeRes, recentSidebarRes] = await Promise.all([
+          getRecommendations(activeUserId, priority, recPage, { onSaleOnly: onlyDiscounted }),
+          getUserLibrary(activeUserId, 'PLAYTIME', 1),
+          getUserLibrary(activeUserId, 'RECENT', 1),
+          syncWishlistState(activeUserId),
+        ]);
+
+        setRecommendItems(recRes.items || []);
+        setRecTotal(recRes.total || 0);
+        setRecEmptyReason(recRes.emptyReason ?? null);
+        setLibItems(playtimeRes.items || []);
+        setLibTotal(playtimeRes.total || 0);
+        if (playtimeRes.tasteTags?.length) {
+          setLibTasteTags(playtimeRes.tasteTags);
         }
-        showToast('맞춤 추천 목록을 새로고침했습니다.');
+        setRecentSidebarItems(extractLibraryItems(recentSidebarRes));
+
+        if (refreshed?.refreshed === false && refreshed?.retryAfterSeconds) {
+          showToast(`방금 Steam과 동기화했습니다. ${refreshed.retryAfterSeconds}초 후에 다시 동기화할 수 있어요.`);
+        } else {
+          showToast('Steam 정보와 맞춤 추천 목록을 새로고침했습니다.');
+        }
       } else if (targetView === 'deals') {
         const params = {
           sort: fSort,
@@ -582,49 +619,48 @@ export default function App() {
           tag: fTag.trim() || undefined,
           maxPrice: fMaxPrice !== '' ? fMaxPrice : undefined,
           minDiscount: fMinCut > 0 ? fMinCut : undefined,
-          excludeOwnedBy: userInfo.userId,
+          excludeOwnedBy: activeUserId,
         };
-        const res = await getDeals(params);
-        setDealsItems(res.items || []);
-        setDealsTotal(res.total || 0);
+        const [dealsRes] = await Promise.all([
+          getDeals(params),
+          syncWishlistState(activeUserId),
+        ]);
+        setDealsItems(dealsRes.items || []);
+        setDealsTotal(dealsRes.total || 0);
         showToast('할인 목록을 새로고침했습니다.');
       } else if (targetView === 'wishlist') {
-        const activeUserId = userInfo.userId;
-        let latestUser = userInfo;
-        const refreshed = await refreshSteamUser(activeUserId);
-        if (refreshed && typeof refreshed === 'object') {
-          latestUser = {
-            ...latestUser,
-            ...(refreshed.nickname !== undefined ? { nickname: refreshed.nickname } : {}),
-            ...(refreshed.profileUrl !== undefined ? { profileUrl: refreshed.profileUrl } : {}),
-            ...(refreshed.avatarUrl !== undefined ? { avatarUrl: refreshed.avatarUrl } : {}),
-            ...(refreshed.ownedCount !== undefined ? { ownedCount: refreshed.ownedCount } : {}),
-            ...(refreshed.wishlistCount !== undefined ? { wishlistCount: refreshed.wishlistCount } : {}),
-            ...(refreshed.lastSyncedAt !== undefined ? { lastSyncedAt: refreshed.lastSyncedAt } : {}),
-          };
-        }
-        const res = await getWishlist(activeUserId);
-        const nextItems = res.items || [];
-        setWishlistItems(nextItems);
-        setUserInfo({
-          ...latestUser,
-          wishlistCount: typeof res.count === 'number' ? res.count : nextItems.length,
-        });
-        showToast('위시리스트를 새로고침했습니다.');
-      } else if (targetView === 'library') {
-        const res = await getUserLibrary(userInfo.userId, libSort, libPage);
-        if (libSort === 'RECENT_PLAYTIME') {
-          setRecentPlaytimeItems(extractRecentPlaytimeItems(res));
+        const refreshed = await syncSteamUserProfile(activeUserId);
+        await syncWishlistState(activeUserId);
+
+        if (refreshed?.refreshed === false && refreshed?.retryAfterSeconds) {
+          showToast(`방금 Steam과 동기화했습니다. ${refreshed.retryAfterSeconds}초 후에 다시 동기화할 수 있어요.`);
         } else {
-          setLibItems(res.items || []);
+          showToast('Steam 위시리스트를 새로고침했습니다.');
         }
-        if (typeof res.total === 'number') {
-          setLibTotal(res.total);
+      } else if (targetView === 'library') {
+        const refreshed = await syncSteamUserProfile(activeUserId);
+        const [libRes] = await Promise.all([
+          getUserLibrary(activeUserId, libSort, libPage),
+          syncWishlistState(activeUserId),
+        ]);
+
+        if (libSort === 'RECENT_PLAYTIME') {
+          setRecentLibraryItems(extractLibraryItems(libRes));
+        } else {
+          setLibItems(libRes.items || []);
         }
-        if (res.tasteTags?.length) {
-          setLibTasteTags(res.tasteTags);
+        if (typeof libRes.total === 'number') {
+          setLibTotal(libRes.total);
         }
-        showToast('내 게임 목록을 새로고침했습니다.');
+        if (libRes.tasteTags?.length) {
+          setLibTasteTags(libRes.tasteTags);
+        }
+
+        if (refreshed?.refreshed === false && refreshed?.retryAfterSeconds) {
+          showToast(`방금 Steam과 동기화했습니다. ${refreshed.retryAfterSeconds}초 후에 다시 동기화할 수 있어요.`);
+        } else {
+          showToast('Steam 정보와 내 게임 목록을 새로고침했습니다.');
+        }
       }
     } catch (err) {
       showToast(err.message || '새로고침에 실패했습니다.');
@@ -712,7 +748,7 @@ export default function App() {
     }
   }, []);
 
-  // 로그인 직후 사이드바 취향 태그 및 RECENT_PLAYTIME 로드
+  // 로그인 직후 사이드바 취향 태그 및 요즘 하는 게임(RECENT) 로드
   useEffect(() => {
     if (isLoggedIn && userInfo) {
       getUserLibrary(userInfo.userId, 'PLAYTIME', 1)
@@ -723,9 +759,9 @@ export default function App() {
         })
         .catch(() => {});
 
-      getUserLibrary(userInfo.userId, 'RECENT_PLAYTIME', 1)
+      getUserLibrary(userInfo.userId, 'RECENT', 1)
         .then((res) => {
-          setRecentPlaytimeItems(extractRecentPlaytimeItems(res));
+          setRecentSidebarItems(extractLibraryItems(res));
         })
         .catch(() => {});
     }
@@ -786,30 +822,28 @@ export default function App() {
     showToast('로그아웃되었습니다.');
   };
 
-  // 맞춤 추천 불러오기
+  // 맞춤 추천 불러오기 (백엔드 onSaleOnly 쿼리 연동)
   useEffect(() => {
     if (isLoggedIn && view === 'recommend' && userInfo) {
       setLoading(true);
-      getRecommendations(userInfo.userId, priority, recPage)
+      getRecommendations(userInfo.userId, priority, recPage, { onSaleOnly: onlyDiscounted })
         .then((res) => {
           setRecommendItems(res.items || []);
           setRecTotal(res.total || 0);
-
-          if ((res.count === 0 || (res.items && res.items.length === 0)) && res.page === 1) {
-            getDeals({ sort: 'rating', excludeOwnedBy: userInfo.userId, limit: 20 })
-              .then((dealsRes) => setFallbackDeals(dealsRes.items || []))
-              .catch(() => setFallbackDeals([]));
-          } else {
-            setFallbackDeals([]);
-          }
+          setRecEmptyReason(res.emptyReason ?? null);
         })
         .catch((err) => showToast(err.message))
         .finally(() => setLoading(false));
     }
-  }, [isLoggedIn, view, priority, recPage, userInfo]);
+  }, [isLoggedIn, view, priority, recPage, onlyDiscounted, userInfo]);
 
   const handlePriorityChange = (newPrio) => {
     setPriority(newPrio);
+    setRecPage(1);
+  };
+
+  const handleToggleOnlyDiscounted = () => {
+    setOnlyDiscounted((prev) => !prev);
     setRecPage(1);
   };
 
@@ -872,7 +906,7 @@ export default function App() {
       if (libSort === 'RECENT_PLAYTIME') {
         getUserLibrary(userInfo.userId, 'RECENT_PLAYTIME', libPage)
           .then((res) => {
-            setRecentPlaytimeItems(extractRecentPlaytimeItems(res));
+            setRecentLibraryItems(extractLibraryItems(res));
             if (typeof res.total === 'number') setLibTotal(res.total);
             if (res.tasteTags?.length) setLibTasteTags(res.tasteTags);
           })
@@ -979,20 +1013,14 @@ export default function App() {
 
   const filteredGlobalSearchResults = filterByAgeRestriction(globalSearchResults);
 
-  const recentTopGames = sortByLastPlayed(filterByAgeRestriction(recentPlaytimeItems)).slice(0, 3);
+  const recentTopGames = filterByAgeRestriction(recentSidebarItems).slice(0, 3);
   const displayedLibItems = filterByAgeRestriction(
-    libSort === 'RECENT_PLAYTIME' ? sortByLastPlayed(recentPlaytimeItems) : libItems
+    libSort === 'RECENT_PLAYTIME' ? recentLibraryItems : libItems
   );
+  const displayedWishlistItems = filterByAgeRestriction(wishlistItems);
 
-  const ageFilteredRecommendItems = filterByAgeRestriction(recommendItems);
-  const displayedRecommendItems = onlyDiscounted
-    ? ageFilteredRecommendItems.filter((item) => item.deal != null && (item.deal.discountRate ?? 0) > 0)
-    : ageFilteredRecommendItems;
-
-  const ageFilteredFallbackDeals = filterByAgeRestriction(fallbackDeals);
-  const displayedFallbackDeals = onlyDiscounted
-    ? ageFilteredFallbackDeals.filter((item) => item.deal != null && (item.deal.discountRate ?? 0) > 0)
-    : ageFilteredFallbackDeals;
+  // 할인 필터는 백엔드 onSaleOnly 쿼리로 처리하므로 프론트에서는 연령 제한만 적용
+  const displayedRecommendItems = filterByAgeRestriction(recommendItems);
 
   const displayedDealsItems = filterByAgeRestriction(dealsItems);
 
@@ -1519,7 +1547,7 @@ export default function App() {
                     <button
                       type="button"
                       aria-pressed={onlyDiscounted}
-                      onClick={() => setOnlyDiscounted((prev) => !prev)}
+                      onClick={handleToggleOnlyDiscounted}
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
@@ -1692,9 +1720,9 @@ export default function App() {
                         </div>
                       )}
                     </>
-                  ) : recommendItems.length > 0 ? (
+                  ) : (
                     <div className="empty">
-                      <p>현재 조건에 맞는 추천 게임이 없습니다.</p>
+                      <p>{getEmptyRecommendMessage(recEmptyReason)}</p>
                       {recTotal > 20 && (
                         <div style={{ marginTop: '16px' }}>
                           <button type="button" className="btn-more" onClick={handleNextRecPage}>
@@ -1702,74 +1730,6 @@ export default function App() {
                           </button>
                         </div>
                       )}
-                    </div>
-                  ) : (
-                    <div className="empty-recommend">
-                      <div className="empty" style={{ marginBottom: '24px' }}>
-                        <p>아직 추천할 게임이 없어요. 높은 평가를 받은 할인 게임 목록을 대신 보여드립니다.</p>
-                      </div>
-
-                      <div className="grid">
-                        {displayedFallbackDeals.map((item) => {
-                          const isWishlisted = item.wishlisted || (item.appId && wishlistedAppIds.has(item.appId));
-                          const displayTitle = getDisplayTitle(item);
-                          return (
-                            <article className="dc" key={item.itadId || item.appId}>
-                              <div style={{ position: 'relative' }}>
-                                <button
-                                  type="button"
-                                  className="cover-btn"
-                                  onClick={() => item.appId && setSelectedAppId(item.appId)}
-                                >
-                                  <GameBanner appId={item.appId} title={displayTitle} bannerUrl={item.bannerUrl} />
-                                </button>
-                                {item.deal && <span className="cover-cut">−{item.deal.discountRate}%</span>}
-                              </div>
-
-                              <div className="dc-body" style={{ flex: 1 }}>
-                                <h3 className="dc-title">
-                                  <button
-                                    type="button"
-                                    className="link"
-                                    onClick={() => item.appId && setSelectedAppId(item.appId)}
-                                  >
-                                    {displayTitle}
-                                  </button>
-                                </h3>
-                                {item.deal && (
-                                  <div className="dc-price">
-                                    <s>{fmtWon(item.deal.regularPrice)}</s>
-                                    <b>{fmtWon(item.deal.salePrice)}</b>
-                                    {item.deal.isLowest && <span className="pill low">역대 최저가</span>}
-                                  </div>
-                                )}
-
-                                {item.appId && (
-                                  <div style={{ marginTop: 'auto', paddingTop: '6px' }}>
-                                    <a
-                                      href={getSteamStoreUrl(item.appId)}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="btn-ghost sm"
-                                      style={{
-                                        width: '100%',
-                                        textDecoration: 'none',
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        fontSize: '12px',
-                                      }}
-                                      onClick={handleOpenSteamWishlist}
-                                    >
-                                      {isWishlisted ? '♥ Steam 찜됨' : '♡ Steam 찜하기'}
-                                    </a>
-                                  </div>
-                                )}
-                              </div>
-                            </article>
-                          );
-                        })}
-                      </div>
                     </div>
                   )}
                 </>
@@ -1988,7 +1948,7 @@ export default function App() {
           <section className="wishlist-page">
             <div className="sec-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
               <div>
-                <h1>위시리스트 ({wishlistItems.length}개)</h1>
+                <h1>위시리스트 ({displayedWishlistItems.length}개)</h1>
                 <p className="muted">Steam 위시리스트에 담긴 게임들의 할인 현황입니다.</p>
               </div>
               <button
@@ -2005,9 +1965,9 @@ export default function App() {
               <p className="muted" style={{ padding: '40px 0', textAlign: 'center' }}>
                 위시리스트를 불러오는 중입니다...
               </p>
-            ) : wishlistItems.length > 0 ? (
+            ) : displayedWishlistItems.length > 0 ? (
               <div className="grid">
-                {wishlistItems.map((item) => {
+                {displayedWishlistItems.map((item) => {
                   const displayTitle = getDisplayTitle(item);
                   return (
                     <article className="dc" key={item.appId}>
