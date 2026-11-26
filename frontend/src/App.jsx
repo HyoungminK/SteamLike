@@ -19,7 +19,7 @@ function getDisplayTitle(item, fallback = '') {
   if (typeof item.titleKr === 'string' && /[가-힣]/.test(item.titleKr)) {
     return item.titleKr.trim();
   }
-  const base = item.title ?? fallback;
+  const base = item.title ?? item.name ?? fallback;
   return typeof base === 'string' ? base.trim() : String(base || fallback);
 }
 
@@ -32,15 +32,36 @@ function isMatureGame(item) {
   return Boolean(raw);
 }
 
-// 백엔드가 정규화한 supportsKr(boolean | null) 필드만 확인한다.
+// 백엔드 응답(supportsKr 등) 기반 한국어 지원 여부 판별
 function isKoreanSupported(item) {
-  return item?.supportsKr === true;
+  if (!item || typeof item !== 'object') return false;
+  const raw =
+    item.supportsKr ??
+    item.supports_kr ??
+    item.koreanSupported ??
+    item.supportsKorean ??
+    item.isKorean ??
+    item.korean ??
+    item.korean_supported ??
+    item.is_korean;
+
+  if (raw === true || raw === 1 || raw === '1' || raw === 'true') return true;
+  if (raw === false || raw === 0 || raw === '0' || raw === 'false' || raw == null) return false;
+
+  const langs = item.supportedLanguages ?? item.supported_languages ?? item.languages;
+  if (Array.isArray(langs)) {
+    return langs.some((l) => /korean|한국어|koreana/i.test(String(l)));
+  }
+  if (typeof langs === 'string' && langs.trim()) {
+    return /korean|한국어|koreana/i.test(langs);
+  }
+  return false;
 }
 
 // 게임 설명 텍스트 정제
 function getCleanDescription(detail) {
   if (!detail) return '';
-  const raw = detail.description ?? '';
+  const raw = detail.descPreview ?? detail.description ?? '';
   if (typeof raw !== 'string' || !raw.trim()) return '';
   return raw
     .replace(/<br\s*\/?>/gi, '\n')
@@ -101,9 +122,6 @@ export default function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [view, setView] = useState('start');
   const [userInfo, setUserInfo] = useState(null);
-
-  const [steamInputText, setSteamInputText] = useState('');
-  const [headerLoginInput, setHeaderLoginInput] = useState('');
 
   // 우측 상단 전체 게임 검색 상태
   const [globalSearchText, setGlobalSearchText] = useState('');
@@ -175,15 +193,6 @@ export default function App() {
   const [askDetailMap, setAskDetailMap] = useState({});
   const [askError, setAskError] = useState('');
 
-  // 로그인 화면 여부 (로그인 후 화면에서만 전체 게임 검색 · 연령 제한 버튼 노출)
-  const isLoginScreen = !isLoggedIn || view === 'start';
-
-  useEffect(() => {
-    if (isLoginScreen) {
-      setGlobalSearchOpen(false);
-    }
-  }, [isLoginScreen]);
-
   const showToast = (text) => {
     setToastMsg(text);
     setToastShow(true);
@@ -220,52 +229,77 @@ export default function App() {
     showToast('Steam 스토어를 열었습니다. 찜하거나 해제한 뒤 새로고침해 주세요.');
   };
 
-  // 백엔드 /games 응답은 { total, source, items } 형태로 통일되어 있다.
-  const extractSearchItems = (res) => (Array.isArray(res?.items) ? res.items : []);
+  const extractSearchItems = (res) => {
+    if (!res) return [];
+    if (Array.isArray(res)) return res;
+    if (Array.isArray(res.items)) return res.items;
+    if (Array.isArray(res.games)) return res.games;
+    return [];
+  };
 
-  // 백엔드 게임 상세 응답의 match.reasons 구조를 화면 표시용 문장으로 변환한다.
+  // 상세 패널 추천 이유 목록 정규화
   const getDetailReasons = (detail) => {
-    const reasons = detail?.match?.reasons;
-    if (!reasons) return [];
-
+    if (!detail) return [];
     const list = [];
-    if (Array.isArray(reasons.matchedTags) && reasons.matchedTags.length > 0) {
-      list.push(`취향 태그: ${reasons.matchedTags.join(' · ')}`);
-    }
-    if (reasons.similarOwned) {
-      list.push(`비슷한 내 게임: ${reasons.similarOwned}`);
-    }
-    if (reasons.recentOwned) {
-      list.push(`최근 한 게임: ${reasons.recentOwned}`);
-    }
-    if (reasons.favoriteCompany) {
-      list.push(`좋아하는 회사: ${reasons.favoriteCompany}`);
+
+    const rawReasons = detail.match?.reasons ?? detail.reasons;
+    if (Array.isArray(rawReasons)) {
+      rawReasons.forEach((r) => {
+        if (typeof r === 'string' && r.trim()) list.push(r.trim());
+        else if (r && typeof r === 'object') {
+          const label = r.label || r.title || '';
+          const val = r.value || r.text || '';
+          if (label || val) list.push(label && val ? `${label}: ${val}` : label || val);
+        }
+      });
+    } else if (rawReasons && typeof rawReasons === 'object') {
+      if (Array.isArray(rawReasons.matchedTags) && rawReasons.matchedTags.length > 0) {
+        list.push(`취향 태그: ${rawReasons.matchedTags.join(' · ')}`);
+      }
+      if (rawReasons.similarOwned) {
+        list.push(`비슷한 내 게임: ${rawReasons.similarOwned}`);
+      }
+      if (rawReasons.recentOwned) {
+        list.push(`최근 한 게임: ${rawReasons.recentOwned}`);
+      }
+      if (rawReasons.favoriteCompany) {
+        list.push(`좋아하는 회사: ${rawReasons.favoriteCompany}`);
+      }
     }
 
     return list;
   };
 
-  // 백엔드 게임 상세 응답의 developers는 문자열 배열이다.
+  // 상세 패널 개발사 문자열 정규화
   const getDevelopersText = (detail) => {
-    if (!Array.isArray(detail?.developers)) return '';
-    return detail.developers.filter(Boolean).join(', ');
+    if (!detail) return '';
+    const devs = detail.developers ?? detail.developer;
+    if (Array.isArray(devs)) return devs.filter(Boolean).join(', ');
+    if (typeof devs === 'string') return devs.trim();
+    return '';
   };
 
-  // 자연어 질문 응답의 games를 카드 데이터의 기준으로 사용한다.
-  // columns/rows는 질문 SQL의 추가 정보(가격, 태그, 기타 표시 항목)를 붙일 때만 사용한다.
+  // 자연어 질문 SQL 응답을 카드 데이터 형태로 변환
   const parseAskGames = (res) => {
-    if (!Array.isArray(res?.games) || res.games.length === 0) return null;
+    if (!res) return null;
+
+    if (Array.isArray(res.items)) {
+      return res.items;
+    }
 
     const columns = Array.isArray(res.columns) ? res.columns : [];
     const rows = Array.isArray(res.rows) ? res.rows : [];
-    const normalizedCols = columns.map((column) => String(column).trim().toLowerCase());
-    const findColIdx = (candidates) => normalizedCols.findIndex((column) => candidates.includes(column));
+    if (columns.length === 0) return null;
 
-    // 백엔드 ask.ts가 게임 카드를 만들 때 인정하는 Steam 앱 번호 컬럼명이다.
-    const appIdIdx = findColIdx(['steam_app_id', 'app_id', 'appid']);
-    const titleKrIdx = findColIdx(['title_kr', 'titlekr']);
+    const normalizedCols = columns.map((c) => String(c).trim().toLowerCase());
+    const findColIdx = (candidates) => normalizedCols.findIndex((c) => candidates.includes(c));
+
+    const appIdIdx = findColIdx(['steam_app_id', 'appid', 'app_id']);
+    const titleKrIdx = findColIdx(['titlekr', 'title_kr']);
     const titleIdx = findColIdx(['title', 'name']);
     const matureIdx = findColIdx(['mature', 'is_mature']);
+    if (appIdIdx === -1 && titleIdx === -1 && titleKrIdx === -1) return null;
+
     const bannerIdx = findColIdx(['banner_url', 'bannerurl']);
     const salePriceIdx = findColIdx(['sale_price', 'saleprice', 'price']);
     const regularPriceIdx = findColIdx(['regular_price', 'regularprice']);
@@ -279,8 +313,16 @@ export default function App() {
     const tagsIdx = findColIdx(['matched_tags', 'matchedtags', 'tags']);
     const reviewScoreIdx = findColIdx(['steam_review_score', 'review_score']);
     const reviewCountIdx = findColIdx(['steam_review_count', 'review_count']);
-    // SQL 결과에 원본 DB 컬럼이 포함되어도 카드의 supportsKr 값을 대체하거나 추가 메모로 중복 표시하지 않는다.
-    const koreanIdx = findColIdx(['supports_kr']);
+    const koreanIdx = findColIdx([
+      'supports_kr',
+      'supportskr',
+      'korean_supported',
+      'koreansupported',
+      'supports_korean',
+      'is_korean',
+      'korean',
+      'supported_languages',
+    ]);
 
     const usedIndices = new Set(
       [
@@ -302,85 +344,107 @@ export default function App() {
         reviewScoreIdx,
         reviewCountIdx,
         koreanIdx,
-      ].filter((index) => index !== -1)
+      ].filter((idx) => idx !== -1)
     );
 
-    const toNumOrNull = (value) => {
-      if (value === null || value === undefined || value === '') return null;
-      const number = Number(value);
-      return Number.isNaN(number) ? null : number;
+    const toNumOrNull = (val) => {
+      if (val === null || val === undefined || val === '') return null;
+      const n = Number(val);
+      return Number.isNaN(n) ? null : n;
     };
 
-    // ask.ts의 toRows()가 rows를 columns 순서의 배열로 반환하므로 앱 번호로 결과 행을 연결한다.
-    const rowByAppId = new Map();
-    if (appIdIdx !== -1) {
-      rows.forEach((row) => {
-        if (!Array.isArray(row)) return;
-        const appId = toNumOrNull(row[appIdIdx]);
-        if (appId !== null && !rowByAppId.has(appId)) rowByAppId.set(appId, row);
-      });
-    }
+    return rows.map((row, rowIdx) => {
+      const cells = Array.isArray(row) ? row : columns.map((col) => row?.[col]);
+      const rawAppId = appIdIdx !== -1 ? toNumOrNull(cells[appIdIdx]) : null;
+      const rawTitleKr = titleKrIdx !== -1 && cells[titleKrIdx] != null ? String(cells[titleKrIdx]).trim() : '';
+      const rawTitle = titleIdx !== -1 && cells[titleIdx] != null ? String(cells[titleIdx]).trim() : '';
+      const title =
+        (/[가-힣]/.test(rawTitleKr) ? rawTitleKr : '') ||
+        rawTitle ||
+        rawTitleKr ||
+        (rawAppId != null ? `Steam App ${rawAppId}` : `게임 ${rowIdx + 1}`);
+      const matureVal = matureIdx !== -1 ? cells[matureIdx] : null;
+      const koreanVal = koreanIdx !== -1 ? cells[koreanIdx] : null;
+      const bannerUrl = bannerIdx !== -1 && cells[bannerIdx] ? String(cells[bannerIdx]) : null;
 
-    return res.games.map((game) => {
-      const cells = rowByAppId.get(Number(game.appId)) ?? [];
       const salePrice = salePriceIdx !== -1 ? toNumOrNull(cells[salePriceIdx]) : null;
       const regularPrice = regularPriceIdx !== -1 ? toNumOrNull(cells[regularPriceIdx]) : null;
-      const plainPrice = game.deal == null ? (salePrice ?? regularPrice) : null;
+      const discountRate = discountRateIdx !== -1 ? toNumOrNull(cells[discountRateIdx]) : null;
+      const isLowest = isLowestIdx !== -1 ? Boolean(cells[isLowestIdx]) : false;
+      const expiresAt = expiresAtIdx !== -1 && cells[expiresAtIdx] ? String(cells[expiresAtIdx]) : null;
+
+      const computedRegular =
+        regularPrice != null
+          ? regularPrice
+          : salePrice != null && discountRate != null && discountRate > 0 && discountRate < 100
+            ? Math.round(salePrice / (1 - discountRate / 100))
+            : null;
+
+      const hasDeal =
+        (discountRate != null && discountRate > 0) ||
+        (salePrice != null && computedRegular != null && computedRegular > salePrice);
+
+      const deal = hasDeal
+        ? {
+            discountRate:
+              discountRate != null
+                ? discountRate
+                : computedRegular && salePrice != null
+                  ? Math.round(((computedRegular - salePrice) / computedRegular) * 100)
+                  : 0,
+            regularPrice: computedRegular,
+            salePrice,
+            isLowest,
+            expiresAt,
+          }
+        : null;
 
       const rawTags = tagsIdx !== -1 ? cells[tagsIdx] : null;
       const matchedTags = Array.isArray(rawTags)
         ? rawTags.map(String).filter(Boolean)
         : typeof rawTags === 'string' && rawTags.trim()
-          ? rawTags.split(/[,·|/]/).map((tag) => tag.trim()).filter(Boolean)
+          ? rawTags.split(/[,·|/]/).map((s) => s.trim()).filter(Boolean)
           : [];
 
       const extraNotes = [];
-      columns.forEach((column, columnIndex) => {
-        if (usedIndices.has(columnIndex)) return;
-        const value = cells[columnIndex];
-        if (value !== null && value !== undefined && String(value).trim() !== '') {
-          extraNotes.push({ label: String(column), value: String(value) });
+      columns.forEach((col, cIdx) => {
+        if (usedIndices.has(cIdx)) return;
+        const val = cells[cIdx];
+        if (val !== null && val !== undefined && String(val).trim() !== '') {
+          extraNotes.push({ label: String(col), value: String(val) });
         }
       });
 
       const reviewScore = reviewScoreIdx !== -1 ? toNumOrNull(cells[reviewScoreIdx]) : null;
       const reviewCount = reviewCountIdx !== -1 ? toNumOrNull(cells[reviewCountIdx]) : null;
-      if (reviewScore !== null) {
+      if (reviewScore != null) {
         extraNotes.unshift({
           label: 'Steam 평가',
-          value: reviewCount !== null
-            ? `긍정 ${reviewScore}% (${reviewCount.toLocaleString()}개)`
-            : `긍정 ${reviewScore}%`,
+          value: reviewCount != null ? `긍정 ${reviewScore}% (${reviewCount.toLocaleString()}개)` : `긍정 ${reviewScore}%`,
         });
       }
 
       return {
-        appId: game.appId,
-        titleKr: game.titleKr,
-        title: game.title,
-        mature: game.mature,
-        supportsKr: game.supportsKr,
-        bannerUrl: game.bannerUrl,
-        deal: game.deal,
-        plainPrice,
-        recPoint: game.matchPoint,
+        appId: rawAppId,
+        titleKr: rawTitleKr || null,
+        title,
+        mature: matureVal,
+        supportsKr: koreanVal,
+        bannerUrl,
+        deal,
+        plainPrice: !deal && salePrice != null ? salePrice : !deal && regularPrice != null ? regularPrice : null,
+        recPoint: scoreIdx !== -1 ? toNumOrNull(cells[scoreIdx]) : null,
+        tagPoint: tagPointIdx !== -1 ? toNumOrNull(cells[tagPointIdx]) : null,
+        companyPoint: companyPointIdx !== -1 ? toNumOrNull(cells[companyPointIdx]) : null,
+        discountBonus: discountBonusIdx !== -1 ? toNumOrNull(cells[discountBonusIdx]) : null,
         matchedTags,
         extraNotes,
-        owned: game.owned,
-        wishlisted: game.wishlisted,
       };
     });
   };
 
   // 상단 검색창 디바운스 조회
   useEffect(() => {
-    if (isLoginScreen) {
-      setGlobalSearchResults([]);
-      setGlobalSearchSource('');
-      setGlobalSearchLoading(false);
-      return;
-    }
-
     const trimmed = globalSearchText.trim();
     if (!trimmed) {
       setGlobalSearchResults([]);
@@ -407,7 +471,7 @@ export default function App() {
     }, 250);
 
     return () => clearTimeout(timer);
-  }, [globalSearchText, userInfo?.userId, isLoginScreen]);
+  }, [globalSearchText, userInfo?.userId]);
 
   // 상단 검색 드롭다운 외부 클릭 및 ESC 닫기
   useEffect(() => {
@@ -713,7 +777,7 @@ export default function App() {
       showToast(
         steamReturn.result === 'cancel'
           ? 'Steam 로그인을 취소했어요.'
-          : 'Steam 로그인을 확인하지 못했어요. 다시 시도하거나 SteamID를 직접 넣어 주세요.'
+          : 'Steam 로그인을 확인하지 못했어요. 다시 시도해 주세요.'
       );
     }
 
@@ -766,7 +830,7 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [fQInput]);
 
-  // 로그인 및 회원가입
+  // Steam 로그인 콜백 처리
   const handleLogin = async (input) => {
     if (!input.trim() || syncing) return;
     setSyncing(true);
@@ -783,8 +847,6 @@ export default function App() {
         showToast(`환영합니다! (${res.ownedCount}개 보유 게임 불러옴)`);
       }
       setView('recommend');
-      setSteamInputText('');
-      setHeaderLoginInput('');
     } catch (err) {
       showToast(err.message || '입장에 실패했습니다.');
     } finally {
@@ -966,7 +1028,6 @@ export default function App() {
       const parsed = parseAskGames(res);
       if (parsed && parsed.length > 0) {
         const appIdsToFetch = parsed
-          .filter((item) => item.matchedTags.length === 0)
           .map((item) => item.appId)
           .filter((id) => id != null)
           .slice(0, 30);
@@ -1028,7 +1089,8 @@ export default function App() {
   const displayedAskItems = parsedAskItems
     ? parsedAskItems.filter((item) => {
         if (!ageRestricted) return true;
-        return !isMatureGame(item);
+        const detail = item.appId != null ? askDetailMap[item.appId] : null;
+        return !isMatureGame(item) && !isMatureGame(detail);
       })
     : null;
 
@@ -1076,9 +1138,9 @@ export default function App() {
             </nav>
           )}
 
-          {/* 우측 전체 게임 검색(로그인 후) · 연령 제한(로그인 후) · 다크모드 · 프로필 */}
+          {/* 우측 영역: 로그인 시 전체 게임 검색 · 연령 제한 · 프로필, 공통 다크모드 */}
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            {!isLoginScreen && (
+            {isLoggedIn && (
               <>
                 <div ref={globalSearchRef} style={{ position: 'relative' }}>
                   <form
@@ -1322,27 +1384,7 @@ export default function App() {
               {isDarkMode ? '☀️ 라이트' : '🌙 다크'}
             </button>
 
-            {!isLoggedIn ? (
-              <form
-                className="header-login-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleLogin(headerLoginInput);
-                }}
-              >
-                <input
-                  type="text"
-                  className="header-login-input"
-                  placeholder="SteamID / 프로필 주소"
-                  value={headerLoginInput}
-                  onChange={(e) => setHeaderLoginInput(e.target.value)}
-                  disabled={syncing}
-                />
-                <button type="submit" className="btn sm" disabled={syncing}>
-                  {syncing ? '연결 중...' : '로그인'}
-                </button>
-              </form>
-            ) : (
+            {isLoggedIn && (
               <div className="who">
                 {userInfo?.avatarUrl ? (
                   <img src={userInfo.avatarUrl} alt="Avatar" className="avatar-img" />
@@ -1380,7 +1422,7 @@ export default function App() {
                 내 Steam 기록으로<br />지금 살 만한 할인 게임을
               </h1>
               <p className="lede">
-                Steam으로 로그인하거나 SteamID·프로필 주소를 입력하면 보유 게임과 플레이 시간으로 취향을 읽어 맞춤 할인을 추천해 드려요.
+                Steam으로 로그인하면 보유 게임과 플레이 시간으로 취향을 읽어 맞춤 할인을 추천해 드려요.
               </p>
 
               <button
@@ -1391,33 +1433,10 @@ export default function App() {
               >
                 Steam으로 로그인
               </button>
-              <div className="or-divider">또는</div>
 
-              <form
-                className="sync-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleLogin(steamInputText);
-                }}
-              >
-                <label htmlFor="steam-input">Steam 프로필 주소 또는 SteamID</label>
-                <div className="input-row">
-                  <input
-                    id="steam-input"
-                    type="text"
-                    placeholder="76561198000000001 또는 steamcommunity.com/id/아이디"
-                    value={steamInputText}
-                    onChange={(e) => setSteamInputText(e.target.value)}
-                    disabled={syncing}
-                  />
-                  <button type="submit" className="btn" disabled={syncing}>
-                    {syncing ? '불러오는 중...' : '시작하기'}
-                  </button>
-                </div>
-                <p className="hint">
-                  프로필의 ‘게임 세부 정보’가 공개여야 불러올 수 있어요. 비밀번호는 필요 없어요.
-                </p>
-              </form>
+              <p className="hint" style={{ marginTop: '14px' }}>
+                프로필의 ‘게임 세부 정보’가 공개여야 불러올 수 있어요. 비밀번호는 필요 없어요.
+              </p>
             </div>
           </section>
         )}
@@ -2277,12 +2296,12 @@ export default function App() {
                     <div className="rec-list">
                       {displayedAskItems.map((item, idx) => {
                         const detail = item.appId != null ? askDetailMap[item.appId] : null;
-                        const displayTitle = getDisplayTitle(item);
-                        const mergedBannerUrl = item.bannerUrl;
-                        const mergedDeal = item.deal;
+                        const displayTitle = getDisplayTitle(detail) || getDisplayTitle(item);
+                        const mergedBannerUrl = item.bannerUrl || detail?.bannerUrl || null;
+                        const mergedDeal = item.deal || detail?.deal || null;
                         const isWishlisted =
-                          item.wishlisted || (item.appId != null && wishlistedAppIds.has(item.appId));
-                        const koreanSupported = isKoreanSupported(item);
+                          detail?.wishlisted || (item.appId != null && wishlistedAppIds.has(item.appId));
+                        const koreanSupported = isKoreanSupported(detail) || isKoreanSupported(item);
 
                         const matchPoint = item.recPoint ?? detail?.match?.matchPoint ?? null;
                         const detailReasonsList = getDetailReasons(detail);
@@ -2317,7 +2336,7 @@ export default function App() {
                                     {displayTitle}
                                   </button>
                                 </h3>
-                                {item.owned && <span className="pill own">보유 게임</span>}
+                                {detail?.owned && <span className="pill own">보유 게임</span>}
                                 {isWishlisted && <span className="pill wish">찜한 게임</span>}
                               </div>
 
