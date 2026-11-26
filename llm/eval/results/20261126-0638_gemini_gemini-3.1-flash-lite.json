@@ -1,0 +1,29 @@
+[
+  {
+    "variant": "full",
+    "run": 1,
+    "id": 3,
+    "level": "L2",
+    "question": "내가 10시간 넘게 한 게임들의 개발사",
+    "status": "ok",
+    "pass": true,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": true,
+      "content": true,
+      "pass": true,
+      "refRows": 35,
+      "genRows": 35
+    },
+    "sql": "SELECT DISTINCT c.company_name FROM company c JOIN game_company gc ON c.company_id = gc.company_id JOIN my_owned_game o ON gc.steam_app_id = o.steam_app_id WHERE o.playtime_minutes >= 600 AND gc.role = 'DEVELOPER'\nLIMIT 100",
+    "message": "사용자가 10시간 이상 플레이한 게임들의 개발사 목록을 중복 없이 조회",
+    "attempts": [
+      {
+        "sql": "SELECT DISTINCT c.company_name FROM company c JOIN game_company gc ON c.company_id = gc.company_id JOIN my_owned_game o ON gc.steam_app_id = o.steam_app_id WHERE o.playtime_minutes >= 600 AND gc.role = 'DEVELOPER'\nLIMIT 100",
+        "stage": "ok",
+        "llmMs": 2536
+      }
+    ],
+    "llmMs": 2536
+  }
+]

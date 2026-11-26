@@ -63,7 +63,7 @@ function fullPrompt(ctx: PromptContext): string {
 ${schema}
 
 [JOIN]
-- 게임 ↔ 할인: game.itad_game_id = discounted_game.itad_game_id (할인 중인지 알려면 이 JOIN)
+- 게임 ↔ 할인: game.itad_game_id = discounted_game.itad_game_id (할인 중인지 알려면 이 JOIN). game 에 없는 할인도 있으므로, 태그·회사·평가처럼 game 쪽 조건이 없으면 discounted_game d LEFT JOIN game g 로 써서 할인이 빠지지 않게 한다
 - 게임 ↔ 태그: game_tag.steam_app_id = game.steam_app_id, game_tag.tag_id = tag.tag_id
 - 게임 ↔ 회사: game_company.steam_app_id = game.steam_app_id, game_company.company_id = company.company_id
 - 내 게임·찜: my_owned_game.steam_app_id / my_wishlist.steam_app_id = game.steam_app_id
@@ -74,7 +74,8 @@ ${schema}
 3. "나", "내", "내가" 는 my_owned_game / my_wishlist 로 푼다. 사용자 번호 조건은 쓰지 않는다 (뷰가 이미 걸러 줌).
 4. 할인·가격을 다루면 항상 discounted_game.country_code = '${ctx.country}' 조건을 넣는다. 가격 단위는 ${cur}.
 5. 태그는 tag.tag_name 을 영어 이름 그대로 비교한다 (=). 태그 조건은 EXISTS (SELECT 1 FROM game_tag gt JOIN tag t … ) 로 쓴다.
-6. 게임 목록을 답할 때는 첫 열에 게임 번호를 steam_app_id 라는 이름으로 꼭 넣는다 (g.steam_app_id 또는 o.steam_app_id). 할인 게임도 game 과 JOIN 해서 g.steam_app_id 를 넣는다. 개수·합계처럼 게임 목록이 아니면 넣지 않는다.
+6. 질문이 게임을 물으면 첫 열에 게임 번호를 steam_app_id 라는 이름으로 넣는다 (g.steam_app_id 또는 o.steam_app_id). 할인 게임은 위 [JOIN] 대로 game 과 이어 g.steam_app_id 를 넣는다 (game 에 없는 할인은 NULL 로 남아도 된다).
+   질문이 게임이 아닌 대상(개발사·배급사 같은 회사, 태그, 개수·합계)을 물으면 그 대상을 한 줄씩 답하고 steam_app_id 는 넣지 않는다. 회사 목록이면 company_name 을 GROUP BY (또는 DISTINCT) 로 한 줄씩.
    그다음 화면에 보여 줄 열: 게임이면 title, 할인이면 sale_price·discount_rate, 평가를 말하면 steam_review_score. 플레이시간은 ROUND(분/60) 시간으로.
    description(소개 글)은 길어서 SELECT 열로 넣지 않는다 (WHERE 에서 찾는 데만 쓴다).
 7. 목록은 질문에 맞게 정렬하고 LIMIT ${limit} 을 붙인다. "몇 개" 질문은 COUNT(*) 한 행으로 답한다.
@@ -84,7 +85,7 @@ ${schema}
 - 평가 좋은: steam_review_score >= 80 AND steam_review_count >= 500
 - 역대 최저가: sale_price <= store_low_price
 - 곧 끝나는 할인: expires_at <= NOW() + INTERVAL 3 DAY (가까운 순)
-- 많이 한 게임 / 가장 많이 한: playtime_minutes 큰 순, 따로 개수를 말하지 않으면 5개
+- 많이 한 게임 / 가장 많이 한: playtime_minutes 큰 순. "제일 오래 한 거"처럼 단수로 물어도 개수를 말하지 않으면 LIMIT 5
 - 요즘 하는 게임 / 최근에 한 게임: playtime_2weeks_minutes > 0, 순서는 playtime_2weeks_minutes 큰 순
 - 마지막으로 플레이한 날짜·며칠 전에 했는지: DB에 없다 → answerable=false (최근 2주에 했는지만 알 수 있다)
 - N시간 넘게 한: playtime_minutes >= N*60
