@@ -1,0 +1,608 @@
+[
+  {
+    "variant": "basic",
+    "run": 1,
+    "id": 1,
+    "level": "L1",
+    "question": "90% 이상 할인 중인 게임",
+    "status": "ok",
+    "pass": false,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": true,
+      "content": false,
+      "pass": false,
+      "refRows": 4,
+      "genRows": 4
+    },
+    "sql": "SELECT title_kr, discount_rate, sale_price FROM discounted_game WHERE country_code = 'KR' AND discount_rate >= 90\nLIMIT 100",
+    "message": "discounted_game 테이블에서 국가 코드가 KR이고 discount_rate가 90 이상인 게임을 조회했습니다.",
+    "attempts": [
+      {
+        "sql": "SELECT title_kr, discount_rate, sale_price FROM discounted_game WHERE country_code = 'KR' AND discount_rate >= 90\nLIMIT 100",
+        "stage": "ok",
+        "llmMs": 5630
+      }
+    ],
+    "llmMs": 5630
+  },
+  {
+    "variant": "basic",
+    "run": 1,
+    "id": 2,
+    "level": "L1",
+    "question": "만 원 이하로 살 수 있는 게임 몇 개야?",
+    "status": "ok",
+    "pass": true,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": true,
+      "content": true,
+      "pass": true,
+      "refRows": 1,
+      "genRows": 1
+    },
+    "sql": "SELECT COUNT(*) FROM discounted_game WHERE country_code = 'KR' AND sale_price <= 10000\nLIMIT 100",
+    "message": "discounted_game 테이블에서 국가 코드가 KR이고 판매 가격이 10000 이하인 게임의 개수를 조회합니다.",
+    "attempts": [
+      {
+        "sql": "SELECT COUNT(*) FROM discounted_game WHERE country_code = 'KR' AND sale_price <= 10000\nLIMIT 100",
+        "stage": "ok",
+        "llmMs": 2054
+      }
+    ],
+    "llmMs": 2054
+  },
+  {
+    "variant": "basic",
+    "run": 1,
+    "id": 3,
+    "level": "L2",
+    "question": "내가 10시간 넘게 한 게임들의 개발사",
+    "status": "ok",
+    "pass": true,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": true,
+      "content": true,
+      "pass": true,
+      "refRows": 5,
+      "genRows": 5
+    },
+    "sql": "SELECT DISTINCT C.company_name FROM my_owned_game AS O JOIN game_company AS GC ON O.steam_app_id = GC.steam_app_id JOIN company AS C ON GC.company_id = C.company_id WHERE O.playtime_minutes > 600 AND GC.role = 'developer'\nLIMIT 100",
+    "message": "my_owned_game 테이블에서 playtime_minutes가 600분(10시간) 초과인 게임의 steam_app_id를 기준으로 game_company와 company 테이블을 조인하여 개발사 이름을 추출했습니다.",
+    "attempts": [
+      {
+        "sql": "SELECT DISTINCT C.company_name FROM my_owned_game AS O JOIN game_company AS GC ON O.steam_app_id = GC.steam_app_id JOIN company AS C ON GC.company_id = C.company_id WHERE O.playtime_minutes > 600 AND GC.role = 'developer'\nLIMIT 100",
+        "stage": "ok",
+        "llmMs": 2358
+      }
+    ],
+    "llmMs": 2358
+  },
+  {
+    "variant": "basic",
+    "run": 1,
+    "id": 4,
+    "level": "L2",
+    "question": "협동 태그가 붙은 할인 게임",
+    "status": "ok",
+    "pass": false,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": false,
+      "content": false,
+      "pass": false,
+      "refRows": 13,
+      "genRows": 0
+    },
+    "sql": "SELECT dg.* FROM discounted_game dg JOIN game g ON dg.itad_game_id = g.itad_game_id JOIN game_tag gt ON g.steam_app_id = gt.steam_app_id JOIN tag t ON gt.tag_id = t.tag_id WHERE dg.country_code = 'KR' AND t.tag_name = '협동'\nLIMIT 100",
+    "message": "할인 중인 게임 정보(discounted_game)와 게임-태그 연결 테이블(game_tag), 태그 정보 테이블(tag)을 조인하여 '협동' 태그를 가진 한국 지역 대상 할인 게임을 조회합니다.",
+    "attempts": [
+      {
+        "sql": "SELECT dg.* FROM discounted_game dg JOIN game g ON dg.itad_game_id = g.itad_game_id JOIN game_tag gt ON g.steam_app_id = gt.steam_app_id JOIN tag t ON gt.tag_id = t.tag_id WHERE dg.country_code = 'KR' AND t.tag_name = '협동'\nLIMIT 100",
+        "stage": "ok",
+        "llmMs": 2103
+      }
+    ],
+    "llmMs": 2103
+  },
+  {
+    "variant": "basic",
+    "run": 1,
+    "id": 5,
+    "level": "L2",
+    "question": "위시리스트 중에 할인하는 거",
+    "status": "ok",
+    "pass": true,
+    "firstTry": false,
+    "cmp": {
+      "rowCount": true,
+      "content": true,
+      "pass": true,
+      "refRows": 6,
+      "genRows": 6
+    },
+    "sql": "SELECT g.steam_app_id, dg.* FROM discounted_game dg JOIN game g ON dg.itad_game_id = g.itad_game_id JOIN my_wishlist w ON g.steam_app_id = w.steam_app_id WHERE dg.country_code = 'KR'\nLIMIT 100",
+    "message": "위시리스트에 있는 게임 중 한국(KR)에서 할인 중인 게임들을 조회하며, 요청에 따라 첫 열에 steam_app_id를 포함했습니다.",
+    "attempts": [
+      {
+        "sql": "SELECT dg.* FROM discounted_game dg JOIN game g ON dg.itad_game_id = g.itad_game_id JOIN my_wishlist w ON g.steam_app_id = w.steam_app_id WHERE dg.country_code = 'KR'\nLIMIT 100",
+        "stage": "ok",
+        "error": "steam_app_id 열이 없어 다시 요청함",
+        "llmMs": 2440
+      },
+      {
+        "sql": "SELECT g.steam_app_id, dg.* FROM discounted_game dg JOIN game g ON dg.itad_game_id = g.itad_game_id JOIN my_wishlist w ON g.steam_app_id = w.steam_app_id WHERE dg.country_code = 'KR'\nLIMIT 100",
+        "stage": "ok",
+        "llmMs": 2521
+      }
+    ],
+    "llmMs": 4961
+  },
+  {
+    "variant": "basic",
+    "run": 1,
+    "id": 6,
+    "level": "L3",
+    "question": "평가 좋은 협동 게임 중 역대 최저가인 거",
+    "status": "ok",
+    "pass": false,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": false,
+      "content": false,
+      "pass": false,
+      "refRows": 3,
+      "genRows": 4
+    },
+    "sql": "SELECT dg.title_kr, dg.sale_price, dg.store_low_price, g.steam_review_score FROM discounted_game dg JOIN game g ON dg.itad_game_id = g.itad_game_id JOIN game_tag gt ON g.steam_app_id = gt.steam_app_id JOIN tag t ON gt.tag_id = t.tag_id WHERE t.tag_name = 'Co-op' AND dg.sale_price <= dg.store_low_price AND g.steam_review_score >= 80 ORDER BY g.steam_review_score DESC\nLIMIT 100",
+    "message": "협동(Co-op) 태그가 있고, 현재 판매가가 역대 최저가(store_low_price)와 같거나 낮은 게임을 평가 점수(80점 이상) 순으로 조회합니다.",
+    "attempts": [
+      {
+        "sql": "SELECT dg.title_kr, dg.sale_price, dg.store_low_price, g.steam_review_score FROM discounted_game dg JOIN game g ON dg.itad_game_id = g.itad_game_id JOIN game_tag gt ON g.steam_app_id = gt.steam_app_id JOIN tag t ON gt.tag_id = t.tag_id WHERE t.tag_name = 'Co-op' AND dg.sale_price <= dg.store_low_price AND g.steam_review_score >= 80 ORDER BY g.steam_review_score DESC\nLIMIT 100",
+        "stage": "ok",
+        "llmMs": 3065
+      }
+    ],
+    "llmMs": 3065
+  },
+  {
+    "variant": "basic",
+    "run": 1,
+    "id": 7,
+    "level": "L3",
+    "question": "친구랑 같이 할 만한 2만원 이하 게임",
+    "status": "ok",
+    "pass": true,
+    "firstTry": false,
+    "cmp": {
+      "rowCount": true,
+      "content": true,
+      "pass": true,
+      "refRows": 9,
+      "genRows": 9
+    },
+    "sql": "SELECT g.steam_app_id, g.title_kr, g.title, d.sale_price FROM discounted_game d JOIN game g ON d.itad_game_id = g.itad_game_id JOIN game_tag gt ON g.steam_app_id = gt.steam_app_id JOIN tag t ON gt.tag_id = t.tag_id WHERE d.country_code = 'KR' AND d.sale_price <= 20000 AND t.tag_name = 'Co-op'\nLIMIT 100",
+    "message": "할인 중인 게임 중 'Co-op' 태그를 포함하고 2만원 이하인 게임을 steam_app_id를 포함하여 조회합니다.",
+    "attempts": [
+      {
+        "sql": "SELECT g.title_kr, g.title, d.sale_price FROM discounted_game d JOIN game g ON d.itad_game_id = g.itad_game_id JOIN game_tag gt ON g.steam_app_id = gt.steam_app_id JOIN tag t ON gt.tag_id = t.tag_id WHERE d.country_code = 'KR' AND d.sale_price <= 20000 AND t.tag_name = 'Co-op'\nLIMIT 100",
+        "stage": "ok",
+        "error": "steam_app_id 열이 없어 다시 요청함",
+        "llmMs": 2502
+      },
+      {
+        "sql": "SELECT g.steam_app_id, g.title_kr, g.title, d.sale_price FROM discounted_game d JOIN game g ON d.itad_game_id = g.itad_game_id JOIN game_tag gt ON g.steam_app_id = gt.steam_app_id JOIN tag t ON gt.tag_id = t.tag_id WHERE d.country_code = 'KR' AND d.sale_price <= 20000 AND t.tag_name = 'Co-op'\nLIMIT 100",
+        "stage": "ok",
+        "llmMs": 3315
+      }
+    ],
+    "llmMs": 5817
+  },
+  {
+    "variant": "basic",
+    "run": 1,
+    "id": 8,
+    "level": "L3",
+    "question": "요즘 하는 게임 보여줘",
+    "status": "ok",
+    "pass": false,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": true,
+      "content": false,
+      "pass": false,
+      "refRows": 2,
+      "genRows": 2
+    },
+    "sql": "SELECT g.title_kr, o.playtime_2weeks_minutes FROM my_owned_game o JOIN game g ON o.steam_app_id = g.steam_app_id WHERE o.playtime_2weeks_minutes > 0 ORDER BY o.playtime_2weeks_minutes DESC\nLIMIT 100",
+    "message": "사용자가 최근 2주간 플레이한 시간이 있는 게임을 playtime_2weeks_minutes가 높은 순으로 조회합니다.",
+    "attempts": [
+      {
+        "sql": "SELECT g.title_kr, o.playtime_2weeks_minutes FROM my_owned_game o JOIN game g ON o.steam_app_id = g.steam_app_id WHERE o.playtime_2weeks_minutes > 0 ORDER BY o.playtime_2weeks_minutes DESC\nLIMIT 100",
+        "stage": "ok",
+        "llmMs": 1700
+      }
+    ],
+    "llmMs": 1700
+  },
+  {
+    "variant": "basic",
+    "run": 1,
+    "id": 9,
+    "level": "L2",
+    "question": "가장 많이 한 게임",
+    "status": "ok",
+    "pass": false,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": false,
+      "content": false,
+      "pass": false,
+      "refRows": 5,
+      "genRows": 1
+    },
+    "sql": "SELECT g.title_kr FROM my_owned_game mog JOIN game g ON mog.steam_app_id = g.steam_app_id ORDER BY mog.playtime_minutes DESC LIMIT 1",
+    "message": "보유한 게임 목록(my_owned_game)과 게임 정보 테이블(game)을 조인하여 플레이 시간이 가장 긴 게임을 조회했습니다.",
+    "attempts": [
+      {
+        "sql": "SELECT g.title_kr FROM my_owned_game mog JOIN game g ON mog.steam_app_id = g.steam_app_id ORDER BY mog.playtime_minutes DESC LIMIT 1",
+        "stage": "ok",
+        "llmMs": 6196
+      }
+    ],
+    "llmMs": 6196
+  },
+  {
+    "variant": "basic",
+    "run": 1,
+    "id": 10,
+    "level": "L3",
+    "question": "곧 끝나는 전략 게임",
+    "status": "ok",
+    "pass": false,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": false,
+      "content": false,
+      "pass": false,
+      "refRows": 3,
+      "genRows": 10
+    },
+    "sql": "SELECT dg.title_kr, dg.expires_at, dg.discount_rate, dg.sale_price FROM discounted_game dg JOIN game_tag gt ON dg.itad_game_id = (SELECT itad_game_id FROM game WHERE steam_app_id = gt.steam_app_id) JOIN tag t ON gt.tag_id = t.tag_id WHERE dg.country_code = 'KR' AND t.tag_name = 'Strategy' ORDER BY dg.expires_at ASC LIMIT 10",
+    "message": "한국(KR) 국가에서 할인 중인 게임 중 'Strategy' 태그를 가진 게임을 만료일(expires_at) 순으로 정렬하여 조회합니다.",
+    "attempts": [
+      {
+        "sql": "SELECT dg.title_kr, dg.expires_at, dg.discount_rate, dg.sale_price FROM discounted_game dg JOIN game_tag gt ON dg.itad_game_id = (SELECT itad_game_id FROM game WHERE steam_app_id = gt.steam_app_id) JOIN tag t ON gt.tag_id = t.tag_id WHERE dg.country_code = 'KR' AND t.tag_name = 'Strategy' ORDER BY dg.expires_at ASC LIMIT 10",
+        "stage": "ok",
+        "llmMs": 2672
+      }
+    ],
+    "llmMs": 2672
+  },
+  {
+    "variant": "basic",
+    "run": 1,
+    "id": 11,
+    "level": "L2",
+    "question": "내가 안 가진 전략 게임 중 싼 거",
+    "status": "ok",
+    "pass": false,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": true,
+      "content": false,
+      "pass": false,
+      "refRows": 14,
+      "genRows": 14
+    },
+    "sql": "SELECT dg.title_kr, dg.sale_price FROM discounted_game dg JOIN game_tag gt ON dg.itad_game_id = (SELECT itad_game_id FROM game WHERE steam_app_id = gt.steam_app_id) JOIN tag t ON gt.tag_id = t.tag_id WHERE t.tag_name = 'Strategy' AND dg.country_code = 'KR' AND NOT EXISTS (SELECT 1 FROM my_owned_game mog WHERE mog.steam_app_id = gt.steam_app_id) ORDER BY dg.sale_price ASC\nLIMIT 100",
+    "message": "할인 중인 게임 중에서 'Strategy' 태그를 가지고 있고, 내가 소유하지 않은 게임을 가격 순으로 정렬하여 조회했습니다.",
+    "attempts": [
+      {
+        "sql": "SELECT dg.title_kr, dg.sale_price FROM discounted_game dg JOIN game_tag gt ON dg.itad_game_id = (SELECT itad_game_id FROM game WHERE steam_app_id = gt.steam_app_id) JOIN tag t ON gt.tag_id = t.tag_id WHERE t.tag_name = 'Strategy' AND dg.country_code = 'KR' AND NOT EXISTS (SELECT 1 FROM my_owned_game mog WHERE mog.steam_app_id = gt.steam_app_id) ORDER BY dg.sale_price ASC\nLIMIT 100",
+        "stage": "ok",
+        "llmMs": 7758
+      }
+    ],
+    "llmMs": 7758
+  },
+  {
+    "variant": "full",
+    "run": 1,
+    "id": 1,
+    "level": "L1",
+    "question": "90% 이상 할인 중인 게임",
+    "status": "ok",
+    "pass": true,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": true,
+      "content": true,
+      "pass": true,
+      "refRows": 4,
+      "genRows": 4
+    },
+    "sql": "SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate FROM discounted_game d LEFT JOIN game g ON g.itad_game_id = d.itad_game_id WHERE d.country_code = 'KR' AND d.discount_rate >= 90 ORDER BY d.discount_rate DESC LIMIT 20",
+    "message": "할인율이 90% 이상인 게임을 할인율이 높은 순으로 조회합니다",
+    "attempts": [
+      {
+        "sql": "SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate FROM discounted_game d LEFT JOIN game g ON g.itad_game_id = d.itad_game_id WHERE d.country_code = 'KR' AND d.discount_rate >= 90 ORDER BY d.discount_rate DESC LIMIT 20",
+        "stage": "ok",
+        "llmMs": 1975
+      }
+    ],
+    "llmMs": 1975
+  },
+  {
+    "variant": "full",
+    "run": 1,
+    "id": 2,
+    "level": "L1",
+    "question": "만 원 이하로 살 수 있는 게임 몇 개야?",
+    "status": "ok",
+    "pass": true,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": true,
+      "content": true,
+      "pass": true,
+      "refRows": 1,
+      "genRows": 1
+    },
+    "sql": "SELECT COUNT(*) FROM discounted_game WHERE country_code = 'KR' AND sale_price <= 10000\nLIMIT 100",
+    "message": "할인 중인 게임 중 한국에서 10,000원 이하인 게임의 개수를 조회합니다.",
+    "attempts": [
+      {
+        "sql": "SELECT COUNT(*) FROM discounted_game WHERE country_code = 'KR' AND sale_price <= 10000\nLIMIT 100",
+        "stage": "ok",
+        "llmMs": 2128
+      }
+    ],
+    "llmMs": 2128
+  },
+  {
+    "variant": "full",
+    "run": 1,
+    "id": 3,
+    "level": "L2",
+    "question": "내가 10시간 넘게 한 게임들의 개발사",
+    "status": "ok",
+    "pass": true,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": true,
+      "content": true,
+      "pass": true,
+      "refRows": 5,
+      "genRows": 5
+    },
+    "sql": "SELECT DISTINCT c.company_name FROM my_owned_game o JOIN game_company gc ON o.steam_app_id = gc.steam_app_id JOIN company c ON gc.company_id = c.company_id WHERE o.playtime_minutes >= 600 AND gc.role = 'DEVELOPER'\nLIMIT 100",
+    "message": "내가 10시간(600분) 넘게 플레이한 게임의 개발사 목록입니다.",
+    "attempts": [
+      {
+        "sql": "SELECT DISTINCT c.company_name FROM my_owned_game o JOIN game_company gc ON o.steam_app_id = gc.steam_app_id JOIN company c ON gc.company_id = c.company_id WHERE o.playtime_minutes >= 600 AND gc.role = 'DEVELOPER'\nLIMIT 100",
+        "stage": "ok",
+        "llmMs": 52146
+      }
+    ],
+    "llmMs": 52146
+  },
+  {
+    "variant": "full",
+    "run": 1,
+    "id": 4,
+    "level": "L2",
+    "question": "협동 태그가 붙은 할인 게임",
+    "status": "ok",
+    "pass": true,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": true,
+      "content": true,
+      "pass": true,
+      "refRows": 13,
+      "genRows": 13
+    },
+    "sql": "SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate FROM discounted_game d JOIN game g ON g.itad_game_id = d.itad_game_id WHERE d.country_code = 'KR' AND EXISTS (SELECT 1 FROM game_tag gt JOIN tag t ON t.tag_id = gt.tag_id WHERE gt.steam_app_id = g.steam_app_id AND t.tag_name = 'Co-op') LIMIT 20",
+    "message": "협동(Co-op) 태그가 붙은 한국 지역 할인 게임 목록입니다.",
+    "attempts": [
+      {
+        "sql": "SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate FROM discounted_game d JOIN game g ON g.itad_game_id = d.itad_game_id WHERE d.country_code = 'KR' AND EXISTS (SELECT 1 FROM game_tag gt JOIN tag t ON t.tag_id = gt.tag_id WHERE gt.steam_app_id = g.steam_app_id AND t.tag_name = 'Co-op') LIMIT 20",
+        "stage": "ok",
+        "llmMs": 4810
+      }
+    ],
+    "llmMs": 4810
+  },
+  {
+    "variant": "full",
+    "run": 1,
+    "id": 5,
+    "level": "L2",
+    "question": "위시리스트 중에 할인하는 거",
+    "status": "ok",
+    "pass": true,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": true,
+      "content": true,
+      "pass": true,
+      "refRows": 6,
+      "genRows": 6
+    },
+    "sql": "SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate FROM my_wishlist w JOIN game g ON w.steam_app_id = g.steam_app_id JOIN discounted_game d ON g.itad_game_id = d.itad_game_id WHERE d.country_code = 'KR' ORDER BY d.discount_rate DESC LIMIT 20",
+    "message": "내 위시리스트에 있는 게임 중 한국에서 할인 중인 게임 목록을 할인율이 높은 순으로 조회",
+    "attempts": [
+      {
+        "sql": "SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate FROM my_wishlist w JOIN game g ON w.steam_app_id = g.steam_app_id JOIN discounted_game d ON g.itad_game_id = d.itad_game_id WHERE d.country_code = 'KR' ORDER BY d.discount_rate DESC LIMIT 20",
+        "stage": "ok",
+        "llmMs": 3643
+      }
+    ],
+    "llmMs": 3643
+  },
+  {
+    "variant": "full",
+    "run": 1,
+    "id": 6,
+    "level": "L3",
+    "question": "평가 좋은 협동 게임 중 역대 최저가인 거",
+    "status": "ok",
+    "pass": true,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": true,
+      "content": true,
+      "pass": true,
+      "refRows": 3,
+      "genRows": 3
+    },
+    "sql": "SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate, g.steam_review_score FROM discounted_game d JOIN game g ON g.itad_game_id = d.itad_game_id WHERE d.country_code = 'KR' AND d.sale_price <= d.store_low_price AND g.steam_review_score >= 80 AND g.steam_review_count >= 500 AND EXISTS (SELECT 1 FROM game_tag gt JOIN tag t ON t.tag_id = gt.tag_id WHERE gt.steam_app_id = g.steam_app_id AND t.tag_name = 'Co-op') ORDER BY d.discount_rate DESC LIMIT 20",
+    "message": "Steam 평가 80점 이상, 리뷰 500개 이상, 'Co-op' 태그를 포함하며 역대 최저가로 할인 중인 게임들입니다",
+    "attempts": [
+      {
+        "sql": "SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate, g.steam_review_score FROM discounted_game d JOIN game g ON g.itad_game_id = d.itad_game_id WHERE d.country_code = 'KR' AND d.sale_price <= d.store_low_price AND g.steam_review_score >= 80 AND g.steam_review_count >= 500 AND EXISTS (SELECT 1 FROM game_tag gt JOIN tag t ON t.tag_id = gt.tag_id WHERE gt.steam_app_id = g.steam_app_id AND t.tag_name = 'Co-op') ORDER BY d.discount_rate DESC LIMIT 20",
+        "stage": "ok",
+        "llmMs": 2207
+      }
+    ],
+    "llmMs": 2207
+  },
+  {
+    "variant": "full",
+    "run": 1,
+    "id": 7,
+    "level": "L3",
+    "question": "친구랑 같이 할 만한 2만원 이하 게임",
+    "status": "ok",
+    "pass": true,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": true,
+      "content": true,
+      "pass": true,
+      "refRows": 9,
+      "genRows": 9
+    },
+    "sql": "SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate FROM discounted_game d JOIN game g ON g.itad_game_id = d.itad_game_id WHERE d.country_code = 'KR' AND d.sale_price <= 20000 AND EXISTS (SELECT 1 FROM game_tag gt JOIN tag t ON t.tag_id = gt.tag_id WHERE gt.steam_app_id = g.steam_app_id AND t.tag_name = 'Co-op') ORDER BY d.sale_price ASC LIMIT 20",
+    "message": "Co-op 태그가 있고 가격이 2만원 이하인 할인 게임을 가격 낮은 순으로 조회합니다.",
+    "attempts": [
+      {
+        "sql": "SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate FROM discounted_game d JOIN game g ON g.itad_game_id = d.itad_game_id WHERE d.country_code = 'KR' AND d.sale_price <= 20000 AND EXISTS (SELECT 1 FROM game_tag gt JOIN tag t ON t.tag_id = gt.tag_id WHERE gt.steam_app_id = g.steam_app_id AND t.tag_name = 'Co-op') ORDER BY d.sale_price ASC LIMIT 20",
+        "stage": "ok",
+        "llmMs": 2189
+      }
+    ],
+    "llmMs": 2189
+  },
+  {
+    "variant": "full",
+    "run": 1,
+    "id": 8,
+    "level": "L3",
+    "question": "요즘 하는 게임 보여줘",
+    "status": "ok",
+    "pass": true,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": true,
+      "content": true,
+      "pass": true,
+      "refRows": 2,
+      "genRows": 2
+    },
+    "sql": "SELECT g.steam_app_id, g.title, ROUND(o.playtime_2weeks_minutes / 60) AS hours_last_2weeks FROM my_owned_game o JOIN game g ON o.steam_app_id = g.steam_app_id WHERE o.playtime_2weeks_minutes > 0 ORDER BY o.playtime_2weeks_minutes DESC LIMIT 20",
+    "message": "최근 2주간 플레이 기록이 있는 보유 게임들을 플레이 시간 내림차순으로 정렬",
+    "attempts": [
+      {
+        "sql": "SELECT g.steam_app_id, g.title, ROUND(o.playtime_2weeks_minutes / 60) AS hours_last_2weeks FROM my_owned_game o JOIN game g ON o.steam_app_id = g.steam_app_id WHERE o.playtime_2weeks_minutes > 0 ORDER BY o.playtime_2weeks_minutes DESC LIMIT 20",
+        "stage": "ok",
+        "llmMs": 4656
+      }
+    ],
+    "llmMs": 4656
+  },
+  {
+    "variant": "full",
+    "run": 1,
+    "id": 9,
+    "level": "L2",
+    "question": "가장 많이 한 게임",
+    "status": "ok",
+    "pass": true,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": true,
+      "content": true,
+      "pass": true,
+      "refRows": 5,
+      "genRows": 5
+    },
+    "sql": "SELECT g.steam_app_id, g.title, ROUND(o.playtime_minutes / 60) AS hours FROM my_owned_game o JOIN game g ON g.steam_app_id = o.steam_app_id ORDER BY o.playtime_minutes DESC LIMIT 5",
+    "message": "사용자가 가장 오래 플레이한 게임을 플레이시간 순으로 5개 정렬",
+    "attempts": [
+      {
+        "sql": "SELECT g.steam_app_id, g.title, ROUND(o.playtime_minutes / 60) AS hours FROM my_owned_game o JOIN game g ON g.steam_app_id = o.steam_app_id ORDER BY o.playtime_minutes DESC LIMIT 5",
+        "stage": "ok",
+        "llmMs": 1943
+      }
+    ],
+    "llmMs": 1943
+  },
+  {
+    "variant": "full",
+    "run": 1,
+    "id": 10,
+    "level": "L3",
+    "question": "곧 끝나는 전략 게임",
+    "status": "ok",
+    "pass": true,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": true,
+      "content": true,
+      "pass": true,
+      "refRows": 3,
+      "genRows": 3
+    },
+    "sql": "SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate, d.expires_at FROM discounted_game d LEFT JOIN game g ON d.itad_game_id = g.itad_game_id WHERE d.country_code = 'KR' AND d.expires_at <= NOW() + INTERVAL 3 DAY AND EXISTS (SELECT 1 FROM game_tag gt JOIN tag t ON t.tag_id = gt.tag_id WHERE gt.steam_app_id = g.steam_app_id AND t.tag_name = 'Strategy') ORDER BY d.expires_at ASC LIMIT 20",
+    "message": "할인 종료 예정일이 3일 이내인 전략(Strategy) 태그의 할인 게임 목록입니다.",
+    "attempts": [
+      {
+        "sql": "SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate, d.expires_at FROM discounted_game d LEFT JOIN game g ON d.itad_game_id = g.itad_game_id WHERE d.country_code = 'KR' AND d.expires_at <= NOW() + INTERVAL 3 DAY AND EXISTS (SELECT 1 FROM game_tag gt JOIN tag t ON t.tag_id = gt.tag_id WHERE gt.steam_app_id = g.steam_app_id AND t.tag_name = 'Strategy') ORDER BY d.expires_at ASC LIMIT 20",
+        "stage": "ok",
+        "llmMs": 3245
+      }
+    ],
+    "llmMs": 3245
+  },
+  {
+    "variant": "full",
+    "run": 1,
+    "id": 11,
+    "level": "L2",
+    "question": "내가 안 가진 전략 게임 중 싼 거",
+    "status": "ok",
+    "pass": true,
+    "firstTry": true,
+    "cmp": {
+      "rowCount": true,
+      "content": true,
+      "pass": true,
+      "refRows": 14,
+      "genRows": 14
+    },
+    "sql": "SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate FROM discounted_game d JOIN game g ON g.itad_game_id = d.itad_game_id WHERE d.country_code = 'KR' AND g.steam_app_id NOT IN (SELECT steam_app_id FROM my_owned_game) AND EXISTS (SELECT 1 FROM game_tag gt JOIN tag t ON gt.tag_id = t.tag_id WHERE gt.steam_app_id = g.steam_app_id AND t.tag_name = 'Strategy') ORDER BY d.sale_price ASC LIMIT 20",
+    "message": "내가 소유하지 않은 게임 중 'Strategy' 태그를 가진 한국 할인 게임을 가격 낮은 순으로 정렬",
+    "attempts": [
+      {
+        "sql": "SELECT g.steam_app_id, d.title, d.sale_price, d.discount_rate FROM discounted_game d JOIN game g ON g.itad_game_id = d.itad_game_id WHERE d.country_code = 'KR' AND g.steam_app_id NOT IN (SELECT steam_app_id FROM my_owned_game) AND EXISTS (SELECT 1 FROM game_tag gt JOIN tag t ON gt.tag_id = t.tag_id WHERE gt.steam_app_id = g.steam_app_id AND t.tag_name = 'Strategy') ORDER BY d.sale_price ASC LIMIT 20",
+        "stage": "ok",
+        "llmMs": 2251
+      }
+    ],
+    "llmMs": 2251
+  }
+]
