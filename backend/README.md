@@ -19,7 +19,7 @@ Node.js + TypeScript API 서버 (담당: 백엔드). 주소마다 무엇을 보�
 | `index.ts` | 서버를 켜고, 주소마다 담당 파일을 붙이고, 뒤에서 도는 두 작업을 시작한다. `GET /health` | `index.ts` |
 | `common.ts` | DB 연결, 오류 응답 모양, 여러 파일이 함께 쓰는 기준(할인 중, 검증된 게임)·검사·응답 묶음 | `db.ts`, `errors.ts`, `serverLog.ts`, `shapes.ts` |
 | `login.ts` | `GET /auth/steam`, `GET /auth/steam/return` (Steam으로 로그인) | `steamLogin.ts` |
-| `user.ts` | `POST /enter`, `POST /users/{userId}/refresh`, `GET /users/{userId}`, Steam에서 보유 게임과 위시리스트 불러오기 | `enter.ts`, `refresh.ts`, `users.ts`, `steamSync.ts` |
+| `user.ts` | `POST /enter`, `POST /users/{userId}/refresh`, Steam에서 보유 게임과 위시리스트 불러오기 | `enter.ts`, `refresh.ts`, `users.ts`, `steamSync.ts` |
 | `games.ts` | `GET /deals`, `GET /games/{appId}`, `GET /games?q=` | `deals.ts`, `games.ts`, `search.ts` |
 | `my.ts` | `GET /users/{userId}/wishlist`, `GET /users/{userId}/library` | `wishlist.ts`, `library.ts` |
 | `recommend.ts` | `GET /users/{userId}/recommendations`, 추천 SQL 실행, 매칭 점수, 내 취향 태그 | `recommendations.ts`, `recommendSql.ts`, `matchPoints.ts` |
@@ -41,7 +41,7 @@ Node.js + TypeScript API 서버 (담당: 백엔드). 주소마다 무엇을 보�
 
 ## 꼭 알아 둘 규칙
 
-- **추천 SQL 실행** (`recommend.ts`): 요청마다 `db/03_recommend.sql`을 읽어, 줄 맨 앞의 `WITH`부터 끝까지를 실행한다. 파일 앞부분의 SET 줄(기본값)은 실행하지 않는다. 같은 DB 연결에서 먼저 `SET @uid = ?, @cc = ?, @min_score = ?, @min_reviews = ?, @min_match = ?, @priority = ?, @app = ?, @page = ?, @only_discount = ?, @min_cut = ?, @max_cut = ?, @min_price = ?, @max_price = ?, @cluster_threshold = ?`(14개, 쓰지 않는 할인 조건도 0이나 NULL로 매번)를 넣는다. @변수는 연결마다 따로 남기 때문이다. `@cluster_threshold`는 `recommend.ts`의 `CLUSTER_THRESHOLD`(0.5)로, 내 게임끼리 태그 유사도가 이 값 이상이면 같은 묶음(군집)으로 본다. 넣지 않으면 군집 점수(태그 점수의 50%)가 늘 0이 된다. SQL을 고치면 서버를 다시 켜지 않아도 다음 요청부터 바뀐다. 14개 말고 다른 `@변수`를 SQL에 쓰려면 `recommend.ts`도 같이 고친다. `WITH`로 시작하는 줄이 없으면 500이다.
+- **추천 SQL 실행** (`recommend.ts`): 요청마다 `db/03_recommend.sql`을 읽어, 줄 맨 앞의 `WITH`부터 끝까지를 실행한다. 파일 앞부분의 SET 줄(기본값)은 실행하지 않는다. 같은 DB 연결에서 먼저 `SET @uid = ?, @cc = ?, @min_score = ?, @min_reviews = ?, @min_match = ?, @priority = ?, @app = ?, @page = ?, @only_discount = ?, @min_cut = ?, @max_cut = ?, @min_price = ?, @max_price = ?, @exclude_mature = 0, @kr_only = 0`(15개, 쓰지 않는 할인 조건도 0이나 NULL로 매번)를 넣는다. @변수는 연결마다 따로 남기 때문이다. `@exclude_mature`(1이면 성인·미확인 게임 제외)와 `@kr_only`(1이면 한국어 지원 확인 게임만)는 늘 0(제한 없음)이다. SQL을 고치면 서버를 다시 켜지 않아도 다음 요청부터 바뀐다. 15개 말고 다른 `@변수`를 SQL에 쓰려면 `recommend.ts`도 같이 고친다. `WITH`로 시작하는 줄이 없으면 500이다.
 - **매칭 점수** (`recommend.ts`): 게임 상세, 내 게임, 질문하기의 게임 카드는 같은 함수로 추천 SQL을 게임 하나씩(`@app`) 실행해 구한다. 기억해 두지 않고 요청마다 넷씩 동시에 구한다(실제 DB에서 보유 게임 119개의 `sort=MATCH`가 약 0.5초, 2026-11-24). 추천 SQL이 그 게임에서 DB 오류를 내면 그 게임 점수만 `null`이다. 내 취향 태그 SQL(`TASTE_SQL`)은 `db/03_recommend.sql`의 취향 계산과 같아야 한다.
 - **5분 규칙과 10초 규칙** (`user.ts`): 입장은 마지막으로 불러온 시각(`last_library_synced_at`, 불러오기가 성공했을 때만 적힘)이 5분이 지났거나 비었을 때만 Steam에 다시 묻는다. 새로고침은 같은 사용자가 10초 안에 다시 부르면 묻지 않는다(시각은 서버 메모리, 서버를 다시 켜면 비워짐).
 - **닉네임과 프로필 사진** (`user.ts`, `steam.ts`): 새 사용자는 GetPlayerSummaries로 닉네임(`personaname`)과 사진 주소(`avatarfull`)를 먼저 받아 INSERT 한 번에 넣는다. 꼭 있어야 하는 값은 닉네임이다. 사진은 `https://`로 시작하고 500자 이하일 때만 `steam_user.profile_url`에 넣고, 아니면 빈 글자다. 응답의 `avatarUrl`은 이 칸에서 읽고(빈 글자이거나 `https://steamcommunity.com/`으로 시작하는 예전 값이면 `null`), `profileUrl`은 `steamId`로 만든다.
@@ -124,4 +124,4 @@ Node.js + TypeScript API 서버 (담당: 백엔드). 주소마다 무엇을 보�
 - 키 없이 더미 DB로 시험할 때는 DB에 이미 있는 사용자(더미 1~5번, `76561198000000001`~`76561198000000005`)로만 입장할 수 있다.
 - 실제 데이터 파일(`02_real_data.sql`)에는 게임 데이터만 있고 사용자는 없다. 사용자는 입장할 때 Steam에서 받으므로, 실제 데이터로 시험할 때는 `STEAM_API_KEY`가 있어야 입장할 수 있다.
 - 더미 DB로 시험할 때는 `DEAL_REFRESH_MINUTES=0`으로 둔다. 진짜 ITAD 키로 켜면 더미 할인이 진짜 할인으로 바뀌고, 게임 정보 대기열이 받은 지 7일이 넘은 더미 보유·위시리스트 게임도 ITAD에 다시 묻는다.
-- 키 없이 Steam 흐름을 보려면 `node db/mock-api.mjs`(가짜 Steam, 8787번)를 켜고 `.env`에 `STEAM_API_BASE=http://localhost:8787`, `STEAM_API_KEY=mock-steam-key`를 넣는다.
+- 키 없이 Steam 흐름을 볼 가짜 Steam 서버는 지금 저장소에 없다(`db/mock-api.mjs`는 2026-11-26에 지웠다). 키가 없으면 위처럼 DB에 이미 있는 사용자로만 입장한다.

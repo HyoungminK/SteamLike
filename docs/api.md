@@ -92,7 +92,7 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 | --- | --- | --- | --- | --- | --- |
 | `steamId` | 본문 | 글자 | 꼭 | 없음 | 17자리 SteamID, 프로필 주소(`https://steamcommunity.com/profiles/17자리` 또는 `…/id/이름/`), 프로필 이름 중 하나 |
 
-**응답**: 처음 등록이면 201, 이미 있던 계정이면 200. 모양은 같다. 아래는 가짜 Steam(`db/mock-api.mjs`)의 사용자로 처음 입장한 결과다.
+**응답**: 처음 등록이면 201, 이미 있던 계정이면 200. 모양은 같다. 아래는 가짜 Steam(`db/mock-api.mjs`, 2026-11-26에 저장소에서 지움)의 사용자로 처음 입장한 결과다.
 
 ```json
 {"userId": 6, "steamId": "76561198000000101", "nickname": "Mock Commander ☕", "profileUrl": "https://steamcommunity.com/profiles/76561198000000101/", "avatarUrl": null, "isNew": true, "synced": true, "isPrivate": false, "ownedCount": 11, "wishlistCount": 4, "lastSyncedAt": "2026-11-24T12:27:39.000Z"}
@@ -262,7 +262,7 @@ SteamID를 몰라도 Steam 사이트에서 로그인하면 서버가 17자리 St
 | `appId`, `title`, `bannerUrl` | Steam 게임 번호, 이름, 배너 그림 주소(없으면 `null`) |
 | `recPoint` | 추천 점수(0~100) = `matchPoint` + `discountBonus`, 단 최대 100 |
 | `matchPoint` | 매칭 점수(0~100) = `tagPoint` + `companyPoint`, 단 최대 100. 따로 반올림해서 두 칸의 합과 1 다를 수 있다 |
-| `tagPoint` | 내 취향 태그 전체와 이 게임의 태그가 닮은 정도(0~100) |
+| `tagPoint` | 태그 점수(0~100). 내 취향 태그 전체와 이 게임의 태그가 닮은 정도 70%와, 이 게임과 태그가 가장 닮은 내 게임 3개와의 유사도 30%를 섞은 값 |
 | `companyPoint` | 내가 많이 플레이한 회사의 게임이면 붙는 회사 보너스(0~20). 개발작이 배급작보다 크다 |
 | `discountBonus` | 할인 가산점. 할인율 10%마다 1점(0~10). 할인 중이 아니면 0 |
 | `reasons` | 추천 이유 **객체**. `matchedTags`(이 게임에 붙은 내 취향 태그와 순위, 목록), `similarOwned`(취향 태그가 가장 많이 겹치는 내 게임), `recentOwned`(최근 2주에 한 게임 중 겹치는 게임), `favoriteCompany`(내가 플레이한 회사, %는 가장 많이 한 회사를 100으로 본 값). 없는 칸은 `null`, `matchedTags`는 `[]` |
@@ -270,7 +270,7 @@ SteamID를 몰라도 Steam 사이트에서 로그인하면 서버가 17자리 St
 | `deal` | 공통 `deal` |
 | `wishlisted` | 내 위시리스트에 있으면 `true`. 늘 `true`나 `false` |
 
-**점수 계산** (DB의 `db/03_recommend.sql`, V8): 플레이 기록이 있는 내 게임마다 무게를 매기고(오래 한 게임, 최근 2주 플레이는 2배), 흔한 태그는 깎아 내 취향 태그를 구한다. 후보 게임의 태그가 내 취향과 닮은 정도가 `tagPoint`, 내가 플레이한 회사의 게임이면 `companyPoint`다. `matchPoint`가 50점 미만인 게임은 빼고, 할인 가산점을 더해 `recPoint`를 만든다. 예: Frostline Dominion은 77점 + 17점으로 매칭 93점, 50% 할인이라 5점이 붙어 추천 98점이다.
+**점수 계산** (DB의 `db/03_recommend.sql`, V9 A): 플레이 기록이 있는 내 게임마다 무게를 매기고(오래 한 게임, 최근 2주 플레이는 2배), 흔한 태그는 깎아 내 취향 태그를 구한다. `tagPoint`는 두 유사도를 섞은 값이다. 내 취향 태그 전체와 후보 게임의 태그가 닮은 정도가 70%, 후보와 태그가 가장 닮은 내 게임 3개와의 유사도(플레이 무게로 평균)가 30%이고, 군집 점수는 넣지 않는다(0%). 내가 플레이한 회사의 게임이면 `companyPoint`(최대 20)가 붙는다. `matchPoint`가 50점 미만인 게임은 빼고, 할인 가산점을 더해 `recPoint`를 만든다. 예(위 응답 예시, V8로 받은 값): Frostline Dominion은 77점 + 17점으로 매칭 93점, 50% 할인이라 5점이 붙어 추천 98점이다.
 
 **오류**
 

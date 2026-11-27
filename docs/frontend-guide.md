@@ -8,8 +8,8 @@
 
 - 화면마다 같은 순서로 쓴다. **부를 API → 보낼 것 → 화면에 쓸 칸 → 예시 응답 → 화면 팁 → 오류**.
 - 절 제목의 ①~⑨는 docs/api.md의 절 번호다. 더 자세한 규칙은 api.md의 같은 번호 절을 본다.
-- **예시 응답**은 임시 더미 DB(`db/01`, `02`, `04`)로 백엔드를 실제로 켜고 불러 받은 응답에서 항목만 1~2개로 줄인 것이다. 남긴 항목의 칸은 하나도 빼지 않았다. 게임 이름, 숫자, 시각은 더미 데이터다. 점수(`recPoint`, `matchPoint` 등)는 V8 추천 SQL(`db/03_recommend.sql`)로 2026-11-24에 다시 받은 값이다. 한국어 상점 정보(`titleKr`, `supportsKr`, `mature`, 상세의 `description`, 0절)는 예시에서 뺀 곳이 있다. 더미 DB에서는 모두 `null`이다.
-- Steam, ITAD, AI가 있어야 나오는 응답 넷(새로고침 성공, 비공개 프로필 입장, "더 찾기", 질문하기 성공)은 가짜 Steam(`db/mock-api.mjs`), 시험용 가짜 ITAD, 정해 둔 SQL을 내는 시험용 AI로 받았다. 칸 이름과 모양은 진짜와 같고, 게임 이름과 SQL 문장은 지어낸 것이다.
+- **예시 응답**은 임시 더미 DB(`db/01`, `02`, `04`)로 백엔드를 실제로 켜고 불러 받은 응답에서 항목만 1~2개로 줄인 것이다. 남긴 항목의 칸은 하나도 빼지 않았다. 게임 이름, 숫자, 시각은 더미 데이터다. 점수(`recPoint`, `matchPoint` 등)는 2026-11-24에 그때의 추천 SQL(V8)로 다시 받은 값이라, 지금 `db/03_recommend.sql`(V9 A)로 받으면 다를 수 있다. 한국어 상점 정보(`titleKr`, `supportsKr`, `mature`, 상세의 `description`, 0절)는 예시에서 뺀 곳이 있다. 더미 DB에서는 모두 `null`이다.
+- Steam, ITAD, AI가 있어야 나오는 응답 넷(새로고침 성공, 비공개 프로필 입장, "더 찾기", 질문하기 성공)은 가짜 Steam(`db/mock-api.mjs`, 2026-11-26에 저장소에서 지움), 시험용 가짜 ITAD, 정해 둔 SQL을 내는 시험용 AI로 받았다. 칸 이름과 모양은 진짜와 같고, 게임 이름과 SQL 문장은 지어낸 것이다.
 - **AI에게 줄 때**: 이 파일, `frontend/src/api.js`, `frontend/src/App.jsx`를 함께 준다. 칸 이름은 이 문서의 표와 예시에 있는 것만 쓰게 한다. 표에 없는 칸이 필요하면 api.md에서 찾고, 거기에도 없으면 지어내지 말고 백엔드에 묻는다.
 
 ## 0. 공통
@@ -210,7 +210,7 @@ http://localhost:5173/?steamLogin=fail
 | `items[].bannerUrl` | 배너 그림 주소 | 그림이 없음 |
 | `items[].recPoint` | **추천 점수**(0~100) = `matchPoint` + `discountBonus`, 단 최대 100. 카드의 큰 숫자 | 안 됨 |
 | `items[].matchPoint` | **일치 점수**(매칭 점수, 0~100) = `tagPoint` + `companyPoint`, 단 최대 100. 셋을 따로 반올림해서 두 칸의 합과 1 차이가 날 수 있다. ⑥ 상세의 `match.matchPoint`, ⑨ 내 게임의 `matchPoint`와 같은 계산 | 안 됨 |
-| `items[].tagPoint` | 내 취향 태그 전체와 이 게임의 태그가 닮은 정도(0~100) | 안 됨 |
+| `items[].tagPoint` | 태그 점수(0~100). 내 취향 태그 전체와 이 게임의 태그가 닮은 정도 70%와, 이 게임과 태그가 가장 닮은 내 게임 3개와의 유사도 30%를 섞은 값 | 안 됨 |
 | `items[].companyPoint` | 회사 보너스(0~20). 내가 많이 플레이한 회사의 게임일수록 크고, 개발작이 배급작보다 크다. `tagPoint`와 더해 100을 넘는 부분은 빼고 준다 | 안 됨 |
 | `items[].discountBonus` | **할인 가산점**. 할인율 10%마다 1점(0~10). 할인 중이 아니면 0 | 안 됨 |
 | `items[].reasons` | 추천 이유. **배열이 아니라 객체**이고 칸은 아래 넷이다 | 안 됨 |
@@ -280,7 +280,7 @@ http://localhost:5173/?steamLogin=fail
 {"userId": 3, "priority": "MATCH", "page": 1, "total": 0, "count": 0, "items": []}
 ```
 
-**할인 중인 게임만**: 이 필터는 V8 추천 SQL(`db/03_recommend.sql`의 `@only_discount`)이 계산한다. `onSaleOnly=true`면 지금 할인 중인 게임만 추천하고, 결과의 모든 항목에 `deal`이 있다. `minDiscount`, `maxDiscount`(0~100), `minPrice`, `maxPrice`(원)를 함께 보내면 그 범위(양 끝 포함)로 더 좁힌다. 범위는 `onSaleOnly=true` 없이 보내면 무시된다. 최솟값을 최댓값보다 크게 보내도 오류가 아니라 0개가 온다. 숫자가 아니거나 범위를 벗어난 값은 400 `BAD_REQUEST`다. 지금 api.js의 `getRecommendations`에는 이 쿼리를 넣는 자리가 없어서, 쓰려면 함수에 쿼리를 더한다.
+**할인 중인 게임만**: 이 필터는 V9 A 추천 SQL(`db/03_recommend.sql`의 `@only_discount`)이 계산한다. `onSaleOnly=true`면 지금 할인 중인 게임만 추천하고, 결과의 모든 항목에 `deal`이 있다. `minDiscount`, `maxDiscount`(0~100), `minPrice`, `maxPrice`(원)를 함께 보내면 그 범위(양 끝 포함)로 더 좁힌다. 범위는 `onSaleOnly=true` 없이 보내면 무시된다. 최솟값을 최댓값보다 크게 보내도 오류가 아니라 0개가 온다. 숫자가 아니거나 범위를 벗어난 값은 400 `BAD_REQUEST`다. 지금 api.js의 `getRecommendations`에는 이 쿼리를 넣는 자리가 없어서, 쓰려면 함수에 쿼리를 더한다.
 
 예시: `GET /users/1/recommendations?onSaleOnly=true&minDiscount=50&maxPrice=20000`은 더미 DB에서 `total`이 15에서 9로 줄었다.
 
@@ -818,4 +818,4 @@ http://localhost:5173/?steamLogin=fail
 
 | # | 무엇 | 어디 | 고치는 법 |
 | --- | --- | --- | --- |
-| 1 | 추천 카드와 상세의 숫자가 다르다 | 카드 1562줄은 `recPoint`("추천 점수")와 1565줄 "일치 `tagPoint + companyPoint` + 할인 `discountBonus`". 상세 2359줄은 `match.matchPoint`("매칭 포인트")만. 예: Frostline Dominion이 카드에서 98, 상세에서 93. 또 V8 추천 SQL은 세 점수를 따로 반올림해서 `tagPoint + companyPoint`가 `matchPoint`와 1 다를 수 있다(Frostline Dominion은 77 + 17 = 94, `matchPoint`는 93) | 카드의 "일치"는 `matchPoint`를 쓴다. 상세도 큰 숫자 `match.recPoint`와 "일치 `match.matchPoint` + 할인 `match.discountBonus`"를 함께 보인다 |
+| 1 | 추천 카드와 상세의 숫자가 다르다 | 카드 1562줄은 `recPoint`("추천 점수")와 1565줄 "일치 `tagPoint + companyPoint` + 할인 `discountBonus`". 상세 2359줄은 `match.matchPoint`("매칭 포인트")만. 예: Frostline Dominion이 카드에서 98, 상세에서 93. 또 추천 SQL은(V8과 지금 V9 A 모두) 세 점수를 따로 반올림해서 `tagPoint + companyPoint`가 `matchPoint`와 1 다를 수 있다(V8로 받은 예시의 Frostline Dominion은 77 + 17 = 94, `matchPoint`는 93) | 카드의 "일치"는 `matchPoint`를 쓴다. 상세도 큰 숫자 `match.recPoint`와 "일치 `match.matchPoint` + 할인 `match.discountBonus`"를 함께 보인다 |
