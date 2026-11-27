@@ -162,6 +162,7 @@ set MYSQL="C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe"
 %MYSQL% -u root -p steamjoa -e "SELECT user_id, steam_id FROM steam_user"
 ```
 나온 17자리 `steam_id`를 1단계 ⑤처럼 주소 뒤에 붙여 `http://localhost:5173/?steamId=17자리`를 열어요.
+결과가 비어 있으면 받은 파일에 사용자가 없는 거예요. 키 없이는 입장할 수 없으니 [3단계](#3단계-내-steam-계정으로-써-보기)로 가요.
 
 | 이렇게 나오면 정상 | |
 | --- | --- |
@@ -264,11 +265,11 @@ set MYSQL="C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe"
 
 ## 데이터
 
-- 시연은 팀 노트북 DB의 실제 데이터로 한다.
-- 실제 데이터(SteamID, 보유 게임)는 개인정보라 저장소에 올리지 않는다. `02_real_data.sql`과 `raw/`는 `.gitignore`가 막는다.
-- 저장소만으로 돌려 보려면 `db/`의 더미 데이터(`02_dummy_data.sql`)를 쓴다(위 1단계). 자세한 것은 [db/README.md](db/README.md)에 있다.
+- 시연은 팀 노트북 DB의 실제 데이터로 해요.
+- 실제 데이터(SteamID, 보유 게임)는 개인정보라 저장소에 올리지 않아요. `02_real_data.sql`과 `raw/`는 `.gitignore`가 막아요.
+- 저장소만으로 돌려 보려면 `db/`의 더미 데이터(`02_dummy_data.sql`)를 써요(위 1단계). 자세한 것은 [db/README.md](db/README.md)에 있어요.
 
 ## 제출물
 
 - 소스 코드: 이 저장소
-- 결과보고서와 발표 자료: LMS로 따로 제출한다
+- 결과보고서와 발표 자료: LMS로 따로 제출해요
