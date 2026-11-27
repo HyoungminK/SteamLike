@@ -64,25 +64,22 @@ const PAGE_SIZE = 20;
 
 // 정렬 이름마다 DB에 줄 정렬 순서다. 어느 정렬이든 마지막 기준은 앱 번호 순이라, 같은 요청에 늘 같은 순서가 나온다.
 // - PLAYTIME: 지금까지 플레이한 시간이 많은 순
-// - RECENT: 마지막으로 플레이한 시각이 최근인 순. 시각을 모르는 게임(NULL)은 뒤에 두고(IS NULL ASC), 그다음 2주 시간, 총 시간 순이다.
-//   Steam은 이 시각을 API 키 주인 계정에만 줘서, 다른 사용자는 모든 게임의 시각이 NULL이라 플레이 시간 순이 된다
 // - RECENT_PLAYTIME: 최근 2주 플레이 시간이 많은 순. 사이드바의 "요즘 하는 게임"이 쓴다
 // - MATCH: 매칭 점수가 높은 순. 점수는 DB 칸이 아니라서 DB에서는 PLAYTIME 순서로 읽고, 아래 sortByMatch가 다시 줄 세운다
 // 바꾸려면: 이 표에 이름과 순서를 더하거나 고친다. (함께 볼 곳: 아래 sort 검사의 오류 문장, 프론트의 내 게임 정렬 버튼, docs/api.md)
 const LIBRARY_ORDER_BY: Record<string, string> = {
   PLAYTIME: 'o.playtime_minutes DESC, o.steam_app_id ASC',
-  RECENT: 'o.last_played_at IS NULL ASC, o.last_played_at DESC, o.playtime_2weeks_minutes DESC, o.playtime_minutes DESC, o.steam_app_id ASC',
   RECENT_PLAYTIME: 'o.playtime_2weeks_minutes DESC, o.last_played_at IS NULL ASC, o.last_played_at DESC, o.playtime_minutes DESC, o.steam_app_id ASC',
   MATCH: 'o.playtime_minutes DESC, o.steam_app_id ASC',
 };
 
 // 내 게임. 보유 게임을 고른 순서로 한 쪽씩 주고, 게임마다 매칭 점수를, 응답에는 내 취향 태그 1~5위를 붙인다
 myRouter.get('/users/:userId/library', async (req, res) => {
-  // 꺼내기 · 검사: sort는 네 가지 중 하나(대문자까지 같아야 함), page는 1 이상의 정수다. 보내지 않으면 PLAYTIME, 1쪽이다
+  // 꺼내기 · 검사: sort는 세 가지 중 하나(대문자까지 같아야 함), page는 1 이상의 정수다. 보내지 않으면 PLAYTIME, 1쪽이다
   const userId = parseUserId(req.params.userId);
   const sort = req.query.sort === undefined ? 'PLAYTIME' : req.query.sort;
   if (typeof sort !== 'string' || !Object.hasOwn(LIBRARY_ORDER_BY, sort)) {
-    throw new ApiError(400, 'BAD_REQUEST', 'sort는 PLAYTIME, RECENT, RECENT_PLAYTIME, MATCH 중 하나여야 합니다.');
+    throw new ApiError(400, 'BAD_REQUEST', 'sort는 PLAYTIME, RECENT_PLAYTIME, MATCH 중 하나여야 합니다.');
   }
   const page = req.query.page === undefined ? 1 : parsePage(req.query.page);
   await requireUser(userId);

@@ -2,7 +2,7 @@
  * 맞춤 추천, 매칭 점수, 내 취향 태그를 맡는다. 점수 계산은 추천 SQL(db/03_recommend.sql)이 모두 한다.
  *
  * 하는 일
- * 1. 추천 SQL을 요청마다 파일에서 읽어, 사용자와 조건을 @변수 14개로 넣고 실행한다.
+ * 1. 추천 SQL을 요청마다 파일에서 읽어, 사용자와 조건을 @변수 15개로 넣고 실행한다.
  * 2. 게임 하나의 매칭 점수를 같은 SQL로 구한다. 게임 상세, 내 게임, 질문하기의 게임 카드가 이 점수를 쓴다.
  * 3. 플레이 기록으로 내 취향 태그 1~5위를 구한다. 내 게임 응답에 붙는다.
  * 4. GET /users/{userId}/recommendations: 추천 결과에 배너, 정가, 할인 주소, 한국어 상점 정보, 위시리스트 여부를 붙여 준다.
@@ -22,15 +22,8 @@ import { requireUser } from './user';
 // 추천 SQL 파일의 위치다. __dirname은 이 파일이 있는 폴더(backend/src)이고, 두 단계 위의 db 폴더에 있다
 const RECOMMEND_SQL = join(__dirname, '..', '..', 'db', '03_recommend.sql');
 // 추천으로 보여 줄 최소 매칭 점수다. 50점 미만인 게임은 추천 목록에서 뺀다
-// 바꾸려면: 이 값을 고친다. SQL에는 @min_match로 넘어간다. (함께 볼 곳: docs/api.md의 맞춤 추천 total과 emptyReason 설명)
+// 바꾸려면: 이 값을 고친다. SQL에는 @min_match로 넘어간다. (함께 볼 곳: docs/api.md의 맞춤 추천 total 설명)
 const MIN_MATCH = 50;
-// 군집 기준값이다. 내 게임끼리 태그 유사도가 이 값 이상이면 같은 묶음(군집)으로 본다.
-// 태그 유사도는 두 게임의 태그가 닮은 정도로, 0에서 1 사이이고 1에 가까울수록 많이 닮았다.
-// 추천 SQL은 후보 게임이 이 묶음들과 닮은 정도로 태그 취향 점수의 50%를 매긴다.
-// 이 값을 넣지 않으면 묶음이 하나도 생기지 않아 그 50%가 늘 0점이 된다
-// 바꾸려면: 이 값을 고친다. SQL에는 @cluster_threshold로 넘어간다.
-// (함께 볼 곳: db/03_recommend.sql 머리의 SET 기본값, 형민과 같은 값으로 둔다)
-const CLUSTER_THRESHOLD = 0.5;
 
 // 맞춤 추천의 할인 조건이다. onSaleOnly가 켜져 있으면 할인 중인 게임만 추천하고, 그때만 SQL이 네 범위를 본다.
 // 범위에서 보내지 않은 쪽은 null이라 그 조건은 걸지 않는다
@@ -45,7 +38,7 @@ type RecommendFilter = {
 const NO_FILTER: RecommendFilter = { onSaleOnly: false, minDiscount: null, maxDiscount: null, minPrice: null, maxPrice: null };
 
 // 추천 SQL 파일에서 계산 부분, 곧 줄 맨 앞의 WITH부터 끝까지를 읽는다. 요청마다 읽어서, 파일을 고치면 서버를 다시 켜지 않아도 바로 반영된다.
-// 파일 앞부분의 SET 줄(기본값)은 쓰지 않는다. 그 14개 변수는 runRecommendQuery가 모두 넣는다.
+// 파일 앞부분의 SET 줄(기본값)은 쓰지 않는다. 그 15개 변수는 runRecommendQuery가 모두 넣는다.
 // 정규식 /^[ \t]*WITH\b/im은 줄 맨 앞의 WITH라는 낱말을 찾는다(대소문자 무시). 없으면 오류를 던져 500으로 답한다
 async function readRecommendSql(): Promise<string> {
   const text = await readFile(RECOMMEND_SQL, 'utf8');
@@ -56,7 +49,7 @@ async function readRecommendSql(): Promise<string> {
 
 // 추천 SQL을 실행하고 결과 줄을 돌려준다. app이 있으면 그 게임 하나만, 없으면 맞춤 추천 한 쪽(20개)을 계산한다.
 // @변수는 DB 연결마다 따로 남아서, SET과 계산을 반드시 같은 연결에서 이어 실행한다. 그래서 연결 하나를 빌린다.
-// 연결은 여러 요청이 돌려쓰므로, 앞 요청이 넣은 값이 남지 않게 14개를 매번 모두 넣는다. 쓰지 않는 할인 조건은 0이나 NULL이다
+// 연결은 여러 요청이 돌려쓰므로, 앞 요청이 넣은 값이 남지 않게 15개를 매번 모두 넣는다. 쓰지 않는 할인 조건과 성인·한국어 조건은 0이나 NULL이다
 export async function runRecommendQuery(
   userId: number, priority: string, app: number | null, page: number, filter: RecommendFilter,
 ): Promise<RowDataPacket[]> {
@@ -66,11 +59,10 @@ export async function runRecommendQuery(
     // ? 자리: 사용자 번호와 조건 값은 SQL 글에 붙이지 않고 값으로만 넣는다
     await conn.query(
       `SET @uid = ?, @cc = ?, @min_score = ?, @min_reviews = ?, @min_match = ?, @priority = ?, @app = ?, @page = ?,
-           @only_discount = ?, @min_cut = ?, @max_cut = ?, @min_price = ?, @max_price = ?, @cluster_threshold = ?`,
+           @only_discount = ?, @min_cut = ?, @max_cut = ?, @min_price = ?, @max_price = ?, @exclude_mature = 0, @kr_only = 0`,
       [
         userId, COUNTRY, MIN_SCORE, MIN_REVIEWS, MIN_MATCH, priority, app, page,
         filter.onSaleOnly ? 1 : 0, filter.minDiscount, filter.maxDiscount, filter.minPrice, filter.maxPrice,
-        CLUSTER_THRESHOLD,
       ],
     );
     const [rows] = await conn.query<RowDataPacket[]>(query);
@@ -204,7 +196,7 @@ export const recommendRouter = Router();
 // 바꾸려면: 이 목록과 db/03_recommend.sql의 keyed(정렬 기준을 고르는 CASE)를 같이 고친다. (함께 볼 곳: 아래 priority 검사의 오류 문장, 프론트의 정렬 버튼, docs/api.md)
 const PRIORITIES = ['MATCH', 'RATING', 'DISCOUNT', 'PRICE', 'ENDING'];
 
-// 맞춤 추천. 추천 SQL이 정한 순서 그대로 한 쪽(최대 20개)을 주고, 추천이 0개면 왜 0개인지(emptyReason)도 알려 준다
+// 맞춤 추천. 추천 SQL이 정한 순서 그대로 한 쪽(최대 20개)을 준다
 recommendRouter.get('/users/:userId/recommendations', async (req, res) => {
   // 꺼내기 · 검사: priority는 다섯 가지 중 하나(대문자까지 같아야 함)이고 보내지 않으면 MATCH다.
   // onSaleOnly는 'true'일 때만 켜고, 그 밖의 값은 끈 것으로 본다. 범위 네 개는 숫자인지와 범위 안인지만 본다.
@@ -229,7 +221,6 @@ recommendRouter.get('/users/:userId/recommendations', async (req, res) => {
   const rows = await runRecommendQuery(userId, priority, null, page, filter);
   const appIds = rows.map((r) => r.app_id as number);
   const [extras, wished] = await Promise.all([findExtras(appIds), findWishlisted(userId, appIds)]);
-  const emptyReason = await findEmptyReason(userId, rows.length);
 
   // 보내기: page는 실제로 준 쪽, total은 50점 이상이고 할인 조건에 맞는 후보 수다. 추천이 0개면 1쪽, 0개로 답한다
   let shownPage = 1;
@@ -239,7 +230,7 @@ recommendRouter.get('/users/:userId/recommendations', async (req, res) => {
     total = rows[0].rec_total;
   }
   const items = rows.map((r) => toRecommendItem(r, extras.get(r.app_id), wished));
-  res.json({ userId, priority, page: shownPage, total, count: items.length, emptyReason, items });
+  res.json({ userId, priority, page: shownPage, total, count: items.length, items });
 });
 
 // 추천 결과에 없는 배너, 정가, 할인 주소, 한국어 상점 정보를 추천된 게임들에 대해 한 번에 읽는다. 추천 SQL을 고치지 않으려는 것이다.
@@ -256,17 +247,6 @@ async function findExtras(appIds: number[]): Promise<Map<number, RowDataPacket>>
   );
   for (const row of rows) extras.set(row.steam_app_id, row);
   return extras;
-}
-
-// 추천이 0개일 때 그 까닭을 정한다. 추천이 1개 이상이면 null이다.
-// 플레이 기록이 있는 보유 게임이 하나도 없으면 NO_TASTE(취향을 알 수 없음), 있으면 NO_MATCH(조건에 맞는 게임이 없음)다
-async function findEmptyReason(userId: number, count: number): Promise<'NO_TASTE' | 'NO_MATCH' | null> {
-  if (count > 0) return null;
-  const [rows] = await db.query<RowDataPacket[]>(
-    'SELECT EXISTS (SELECT 1 FROM owned_game WHERE user_id = ? AND playtime_minutes > 0) AS played',
-    [userId],
-  );
-  return rows[0].played === 1 ? 'NO_MATCH' : 'NO_TASTE';
 }
 
 // 추천 결과 한 줄을 화면에 보낼 항목으로 바꾼다. e는 따로 읽은 추가 정보다.

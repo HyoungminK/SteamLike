@@ -1,12 +1,11 @@
 /**
- * 입장하기, 새로고침, 내 정보 주소와, Steam에서 보유 게임과 위시리스트를 다시 받는 일(불러오기)을 맡는다.
+ * 입장하기, 새로고침 주소와, Steam에서 보유 게임과 위시리스트를 다시 받는 일(불러오기)을 맡는다.
  *
  * 하는 일
  * 1. 다른 파일이 쓰는 사용자 함수를 둔다. 사용자 요약 읽기, 있는지 보기, 없으면 404 내기다.
  * 2. POST /enter: 입력을 17자리 SteamID로 바꾸고 사용자를 찾거나 만든다. 마지막으로 불러온 지 5분이 지났으면 Steam에서 다시 불러온다.
  * 3. POST /users/{userId}/refresh: 5분 규칙 없이 바로 다시 불러온다. 같은 사용자가 10초 안에 또 부르면 묻지 않는다.
- * 4. GET /users/{userId}: 사용자 요약을 DB에서 읽어 준다.
- * 5. 불러오기: 닉네임과 사진, 보유 게임, 위시리스트를 Steam에서 받아 DB를 바꾼다. 처음 보는 게임은 game 표에 먼저 넣는다.
+ * 4. 불러오기: 닉네임과 사진, 보유 게임, 위시리스트를 Steam에서 받아 DB를 바꾼다. 처음 보는 게임은 game 표에 먼저 넣는다.
  */
 import { Router } from 'express';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
@@ -32,7 +31,7 @@ export async function userExists(userId: number): Promise<boolean> {
   return rows.length > 0;
 }
 
-// 없는 사용자면 404를 던진다. 맞춤 추천, 위시리스트, 내 게임이 DB를 더 읽기 전에 쓴다
+// 없는 사용자면 404를 던진다. 맞춤 추천, 위시리스트, 내 게임, 질문하기가 DB를 더 읽기 전에 쓴다
 export async function requireUser(userId: number): Promise<void> {
   if (!(await userExists(userId))) throw userNotFound();
 }
@@ -48,7 +47,7 @@ function avatarFrom(profileUrlColumn: string): string | null {
 }
 
 // 사용자 한 명의 요약을 DB에서 읽는다. 없는 사용자면 null이다.
-// 입장, 새로고침, 내 정보가 같은 모양으로 답하려고 함께 쓴다. 질문하기도 사용자가 있는지 이 함수로 본다
+// 입장과 새로고침이 같은 모양으로 답하려고 함께 쓴다
 export async function findUserSummary(userId: number) {
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT u.user_id, u.steam_id, u.nickname, u.profile_url, u.last_library_synced_at,
@@ -72,9 +71,9 @@ export async function findUserSummary(userId: number) {
   };
 }
 
-// ---- 주소 세 개: 입장하기, 새로고침, 내 정보
+// ---- 주소 두 개: 입장하기, 새로고침
 
-/** 입장하기, 새로고침, 내 정보 주소를 맡는 묶음이다. index.ts가 서버에 붙인다. */
+/** 입장하기, 새로고침 주소를 맡는 묶음이다. index.ts가 서버에 붙인다. */
 export const userRouter = Router();
 
 // 5분 규칙: 마지막으로 불러온 지 이만큼 지나지 않았으면 입장할 때 Steam에 다시 묻지 않는다.
@@ -228,17 +227,6 @@ userRouter.post('/users/:userId/refresh', async (req, res) => {
   const after = await findUserSummary(userId);
   if (after === null) throw new Error(`새로고침 직후 사용자 ${userId}를 찾지 못함`);
   res.json({ ...after, refreshed: result.synced, isPrivate: result.isPrivate });
-});
-
-// 내 정보. DB에 있는 요약만 읽어 준다. Steam에서 다시 불러오지는 않는다
-userRouter.get('/users/:userId', async (req, res) => {
-  // 꺼내기 · 검사
-  const userId = parseUserId(req.params.userId);
-  // 찾기
-  const user = await findUserSummary(userId);
-  if (user === null) throw userNotFound();
-  // 보내기
-  res.json(user);
 });
 
 // ---- 불러오기: syncLibrary → prepareNewGames → replaceLibrary

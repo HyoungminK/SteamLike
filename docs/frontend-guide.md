@@ -150,7 +150,7 @@ http://localhost:5173/?steamLogin=fail
 
 **보낼 것**: 없다. 주소의 `userId`만 넣는다.
 
-**화면에 쓸 칸**: ② 내 정보와 같은 여덟 칸(`userId`, `steamId`, `nickname`, `profileUrl`, `avatarUrl`, `ownedCount`, `wishlistCount`, `lastSyncedAt`)에 아래가 더 붙는다. 모두 새로고침한 뒤의 값이다.
+**화면에 쓸 칸**: ① 입장과 같은 이름의 여덟 칸(`userId`, `steamId`, `nickname`, `profileUrl`, `avatarUrl`, `ownedCount`, `wishlistCount`, `lastSyncedAt`)에 아래가 더 붙는다. 모두 새로고침한 뒤의 값이다.
 
 | 칸 | 뜻 | null이 될 때 |
 | --- | --- | --- |
@@ -174,7 +174,7 @@ http://localhost:5173/?steamLogin=fail
 
 - `retryAfterSeconds`가 오면 아무것도 바뀌지 않은 것이다. 새로고침 버튼은 그 초만큼 막고, 탭으로 돌아올 때는 그냥 넘어간다.
 - 요청 중에는 버튼을 막는다. 10초 규칙은 서버가 받아들인 새로고침마다 적는다(Steam이 실패해도). 입장(①)의 불러오기는 이 10초에 넣지 않아서, 입장 직후에도 바로 새로고침할 수 있다.
-- `refreshed`가 true면 다시 불러올 것: 위쪽 내 정보(이 응답에 같은 칸이 있어서 ② 내 정보는 부르지 않는다), ④ 위시리스트, ⑨ 내 게임과 추천 화면 사이드바, ③ 맞춤 추천(보유 게임이 바뀌면 후보가 바뀐다), 열려 있는 ⑥ 상세(`owned`, `wishlisted`).
+- `refreshed`가 true면 다시 불러올 것: 위쪽 사용자 정보(이 응답에 같은 칸이 있어서 따로 부르지 않는다), ④ 위시리스트, ⑨ 내 게임과 추천 화면 사이드바, ③ 맞춤 추천(보유 게임이 바뀌면 후보가 바뀐다), 열려 있는 ⑥ 상세(`owned`, `wishlisted`).
 - App.jsx에서는 위 화면을 불러오는 effect가 모두 `userInfo`에 걸려 있다. 그래서 `refreshed`가 true일 때 `setUserInfo((prev) => ({ ...prev, ...res }))`만 해도 지금 탭, 사이드바, 열린 상세가 다시 불린다.
 - `isPrivate`가 true면 1절의 비공개 안내를 보인다.
 
@@ -206,7 +206,6 @@ http://localhost:5173/?steamLogin=fail
 | `page` | 실제로 준 쪽. 마지막 쪽을 넘겨 1쪽으로 돌아왔으면 1 | 안 됨 |
 | `total` | 추천 전체 수(모든 쪽 합). 20 이하면 한 쪽뿐 | 안 됨 |
 | `count` | 이번 쪽 개수. 0이면 `items`는 `[]` | 안 됨 |
-| `emptyReason` | 0개인 까닭. `NO_TASTE` 플레이 기록이 없어 취향을 모름, `NO_MATCH` 맞는 게임이 없음 | 1개 이상이면 null |
 | `items[].appId`, `title` | Steam 앱 번호, 이름 | 안 됨 |
 | `items[].bannerUrl` | 배너 그림 주소 | 그림이 없음 |
 | `items[].recPoint` | **추천 점수**(0~100) = `matchPoint` + `discountBonus`, 단 최대 100. 카드의 큰 숫자 | 안 됨 |
@@ -232,7 +231,6 @@ http://localhost:5173/?steamLogin=fail
   "page": 1,
   "total": 15,
   "count": 15,
-  "emptyReason": null,
   "items": [
     {
       "appId": 9000110,
@@ -279,10 +277,10 @@ http://localhost:5173/?steamLogin=fail
 예시: 플레이 기록이 없는 사용자 `GET /users/3/recommendations`
 
 ```json
-{"userId": 3, "priority": "MATCH", "page": 1, "total": 0, "count": 0, "emptyReason": "NO_TASTE", "items": []}
+{"userId": 3, "priority": "MATCH", "page": 1, "total": 0, "count": 0, "items": []}
 ```
 
-**할인 중인 게임만**: 이 필터는 V8 추천 SQL(`db/03_recommend.sql`의 `@only_discount`)이 계산한다. `onSaleOnly=true`면 지금 할인 중인 게임만 추천하고, 결과의 모든 항목에 `deal`이 있다. `minDiscount`, `maxDiscount`(0~100), `minPrice`, `maxPrice`(원)를 함께 보내면 그 범위(양 끝 포함)로 더 좁힌다. 범위는 `onSaleOnly=true` 없이 보내면 무시된다. 최솟값을 최댓값보다 크게 보내도 오류가 아니라 0개(`NO_MATCH`)가 온다. 숫자가 아니거나 범위를 벗어난 값은 400 `BAD_REQUEST`다. 지금 api.js의 `getRecommendations`에는 이 쿼리를 넣는 자리가 없어서, 쓰려면 함수에 쿼리를 더한다.
+**할인 중인 게임만**: 이 필터는 V8 추천 SQL(`db/03_recommend.sql`의 `@only_discount`)이 계산한다. `onSaleOnly=true`면 지금 할인 중인 게임만 추천하고, 결과의 모든 항목에 `deal`이 있다. `minDiscount`, `maxDiscount`(0~100), `minPrice`, `maxPrice`(원)를 함께 보내면 그 범위(양 끝 포함)로 더 좁힌다. 범위는 `onSaleOnly=true` 없이 보내면 무시된다. 최솟값을 최댓값보다 크게 보내도 오류가 아니라 0개가 온다. 숫자가 아니거나 범위를 벗어난 값은 400 `BAD_REQUEST`다. 지금 api.js의 `getRecommendations`에는 이 쿼리를 넣는 자리가 없어서, 쓰려면 함수에 쿼리를 더한다.
 
 예시: `GET /users/1/recommendations?onSaleOnly=true&minDiscount=50&maxPrice=20000`은 더미 DB에서 `total`이 15에서 9로 줄었다.
 
@@ -316,7 +314,7 @@ http://localhost:5173/?steamLogin=fail
 
 - 정렬을 바꾸면 `page`를 1로 되돌린다.
 - "다른 게임 보기"는 `page`를 1씩 올려 부른다. `total`이 20 이하면 버튼을 숨긴다.
-- `count`가 0이면 `emptyReason`으로 문구를 고른다. `NO_TASTE`: "아직 취향을 알 수 없어요"와 함께 평가 좋은 할인 게임(`getDeals({ sort: 'rating', excludeOwnedBy: userId })`)을 대신 보인다. App.jsx는 이미 대신 보여 주지만 문구는 까닭과 상관없이 하나다. `NO_MATCH`: "취향에 맞는 게임을 찾지 못했어요".
+- `count`가 0이면 평가 좋은 할인 게임(`getDeals({ sort: 'rating', excludeOwnedBy: userId })`)을 대신 보인다. App.jsx가 이미 이렇게 한다. 0개인 까닭은 응답에 따로 오지 않는다.
 - 추천 이유는 `reasons`의 칸마다 한 줄로 보이고, null인 칸은 줄을 뺀다. App.jsx의 추천 카드가 이미 이렇게 한다.
 - 점수는 큰 숫자 `recPoint`와 그 아래 "일치 `matchPoint` + 할인 `discountBonus`"로 보인다. ⑥ 상세도 같은 두 숫자를 보여야 숫자가 달라 보이지 않는다(맨 끝 절 1번). "일치"에는 `tagPoint + companyPoint`가 아니라 `matchPoint`를 쓴다. 따로 반올림해서 1 다를 수 있다.
 - `wishlisted`가 true면 "찜함" 표시를 단다.
@@ -665,7 +663,7 @@ http://localhost:5173/?steamLogin=fail
 
 | 쿼리 | 값 | 기본 |
 | --- | --- | --- |
-| `sort` | 정렬 4가지, 대문자 그대로. `PLAYTIME` 많이 한 순, `RECENT` 최근에 플레이한 순(시각을 모르는 게임은 뒤에 두고 최근 2주 플레이 시간, 총 플레이 시간 순), `RECENT_PLAYTIME` 최근 2주에 많이 한 순(같으면 최근 플레이 순, 총 플레이 시간 순). 시각은 키 주인 계정만 있어서(아래 `lastPlayedAt`) 다른 사용자는 둘 다 최근 2주 플레이 시간, 총 플레이 시간 순이 된다. `MATCH` 매칭 점수 높은 순(점수가 null이면 맨 뒤) | `PLAYTIME` |
+| `sort` | 정렬 3가지, 대문자 그대로. `PLAYTIME` 많이 한 순, `RECENT_PLAYTIME` 최근 2주에 많이 한 순(같으면 최근 플레이 순, 총 플레이 시간 순). 최근 플레이 시각은 키 주인 계정만 있어서(아래 `lastPlayedAt`) 다른 사용자는 최근 2주 플레이 시간, 총 플레이 시간 순이 된다. `MATCH` 매칭 점수 높은 순(점수가 null이면 맨 뒤) | `PLAYTIME` |
 | `page` | 1 이상 정수. 20개씩. 마지막 쪽 다음은 1쪽부터 다시 | `1` |
 
 **화면에 쓸 칸**
@@ -821,4 +819,3 @@ http://localhost:5173/?steamLogin=fail
 | # | 무엇 | 어디 | 고치는 법 |
 | --- | --- | --- | --- |
 | 1 | 추천 카드와 상세의 숫자가 다르다 | 카드 1562줄은 `recPoint`("추천 점수")와 1565줄 "일치 `tagPoint + companyPoint` + 할인 `discountBonus`". 상세 2359줄은 `match.matchPoint`("매칭 포인트")만. 예: Frostline Dominion이 카드에서 98, 상세에서 93. 또 V8 추천 SQL은 세 점수를 따로 반올림해서 `tagPoint + companyPoint`가 `matchPoint`와 1 다를 수 있다(Frostline Dominion은 77 + 17 = 94, `matchPoint`는 93) | 카드의 "일치"는 `matchPoint`를 쓴다. 상세도 큰 숫자 `match.recPoint`와 "일치 `match.matchPoint` + 할인 `match.discountBonus`"를 함께 보인다 |
-| 2 | 안 쓰는 import | 6줄 `getUserInfo`. ② 내 정보를 부르는 곳이 없다 | 쓰지 않으면 지운다 |

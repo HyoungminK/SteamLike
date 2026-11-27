@@ -37,7 +37,7 @@ export function spacer(gapMs: number): () => Promise<void> {
 // ---- Steam Web API (키가 필요하다)
 
 // Steam 주소와 키는 환경 변수에서만 읽는다. 키를 코드에 적어 저장소에 올리지 않기 위해서다.
-// STEAM_API_BASE를 비우면 진짜 Steam에 묻는다. db/mock-api.mjs로 시험할 때만 http://localhost:8787로 바꾼다.
+// STEAM_API_BASE를 비우면 진짜 Steam에 묻고, 시험할 때만 가짜 서버 주소로 바꾼다.
 // 주소 끝의 빗금(/\/$/)은 지워서, 뒤에 경로를 붙일 때 빗금이 두 번 겹치지 않게 한다
 const steamBase = () => (process.env.STEAM_API_BASE || 'https://api.steampowered.com').replace(/\/$/, '');
 const steamKey = () => (process.env.STEAM_API_KEY ?? '').trim();
@@ -207,7 +207,7 @@ type StoreAnswer = { item: any } | { why: string };
 // GetItems로 게임 한 묶음을 묻고, 물은 게임마다 답을 Map에 담아 돌려준다. 물은 게임은 모두 결과에 들어간다.
 // context는 언어와 나라, dataRequest는 받을 칸이다. 요청은 위 Steam Web API와 같은 0.4초 간격 줄에 선다.
 // 실패해도 오류를 던지지 않고 why로 담는다. 서버 창에도 찍지 않는다. 어떻게 알릴지는 부르는 쪽이 정한다
-async function askGetItems(ids: number[], context: object, dataRequest: object): Promise<Map<number, StoreAnswer>> {
+async function callGetItems(ids: number[], context: object, dataRequest: object): Promise<Map<number, StoreAnswer>> {
   await waitTurn();
   const input = { ids: ids.map((appid) => ({ appid })), context, data_request: dataRequest };
   const url = `${steamBase()}/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`;
@@ -230,8 +230,8 @@ async function askGetItems(ids: number[], context: object, dataRequest: object):
   // new Map([...a, ...b])는 두 Map의 내용을 이어 붙여 새 Map 하나로 만든다
   if ((res.status === 400 || res.status === 414) && ids.length > 1) {
     const half = Math.ceil(ids.length / 2);
-    const first = await askGetItems(ids.slice(0, half), context, dataRequest);
-    const second = await askGetItems(ids.slice(half), context, dataRequest);
+    const first = await callGetItems(ids.slice(0, half), context, dataRequest);
+    const second = await callGetItems(ids.slice(half), context, dataRequest);
     return new Map([...first, ...second]);
   }
   if (res.status !== 200) return failAll(`응답 ${res.status}`);
@@ -266,7 +266,7 @@ export async function getStoreItems(appids: number[]): Promise<Map<number, Store
   const found = new Map<number, StoreItem>();
   const context = { language: 'english', country_code: 'KR', steam_realm: 1 };
   for (let i = 0; i < appids.length; i += STORE_BATCH) {
-    const answers = await askGetItems(appids.slice(i, i + STORE_BATCH), context, { include_reviews: true });
+    const answers = await callGetItems(appids.slice(i, i + STORE_BATCH), context, { include_reviews: true });
     for (const [appid, answer] of answers) {
       // 'item' in answer는 답에 item 칸이 있는지, 곧 받았는지 본다.
       // success가 1이 아니면 상점에 없는 게임이다. 실제로는 42나 15가 온다
@@ -319,7 +319,7 @@ export async function getKoreanStoreInfo(appids: number[]): Promise<Map<number, 
   const context = { language: 'koreana', country_code: 'KR', steam_realm: 1 };
   const dataRequest = { include_basic_info: true, include_supported_languages: true };
   for (let i = 0; i < unique.length; i += STORE_BATCH) {
-    const answers = await askGetItems(unique.slice(i, i + STORE_BATCH), context, dataRequest);
+    const answers = await callGetItems(unique.slice(i, i + STORE_BATCH), context, dataRequest);
     for (const [appid, answer] of answers) {
       if (!('item' in answer)) result.set(appid, { kind: 'failed', why: answer.why });
       else if (answer.item?.success === 1) result.set(appid, readKrItem(answer.item));

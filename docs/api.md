@@ -57,7 +57,7 @@
 
 **`null`은 "모름"이다.** `if (!item.supportsKr)`처럼 쓰면 모름까지 "한글 미지원"이 된다. `true`, `false`, `null`을 나눠 보이고, 대신할 값은 `||`가 아니라 `??`로 준다(예: `item.titleKr ?? item.title`).
 
-## 주소 13개 한눈에 보기
+## 주소 12개 한눈에 보기
 
 | 번호 | 메서드 | 주소 | 하는 일 | 주요 입력 | 성공 | 오류 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -66,7 +66,6 @@
 | ①-1 | POST | `/users/{userId}/refresh` | 새로고침: Steam에서 지금 다시 불러오기 | 경로 `userId` | 200 | 400, 404, 502 |
 | ①-2 | GET | `/auth/steam` | Steam 로그인 화면으로 보내기 | 없음 | 302 | 없음 |
 | ①-2 | GET | `/auth/steam/return` | Steam에서 돌아온 값을 확인해 화면으로 보내기 | Steam이 붙인 쿼리 | 302 | 없음(실패도 302) |
-| ② | GET | `/users/{userId}` | 내 정보 | 경로 `userId` | 200 | 400, 404 |
 | ③ | GET | `/users/{userId}/recommendations` | 맞춤 추천 | `priority`, `page`, 할인 조건 | 200 | 400, 404 |
 | ④ | GET | `/users/{userId}/wishlist` | 위시리스트와 지금 할인 | 경로 `userId` | 200 | 400, 404 |
 | ⑤ | GET | `/deals` | 할인 게임 목록 | `sort`, `limit`, `offset`, 필터 | 200 | 400 |
@@ -142,7 +141,7 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 | --- | --- | --- | --- | --- | --- |
 | `userId` | 경로 | 숫자 | 꼭 | 없음 | 입장에서 받은 사용자 번호. 본문은 없다 |
 
-**응답** (200). 앞의 여덟 칸은 ② 내 정보와 같고, 새로고침한 뒤의 값이다.
+**응답** (200). 앞의 여덟 칸은 ① 입장의 같은 이름 칸과 같고, 새로고침한 뒤의 값이다.
 
 ```json
 {"userId": 6, "steamId": "76561198000000101", "nickname": "Mock Commander ☕", "profileUrl": "https://steamcommunity.com/profiles/76561198000000101/", "avatarUrl": null, "ownedCount": 11, "wishlistCount": 4, "lastSyncedAt": "2026-11-24T12:27:45.000Z", "refreshed": true, "isPrivate": false}
@@ -156,7 +155,7 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 
 | 칸 | 뜻 |
 | --- | --- |
-| `userId` ~ `lastSyncedAt` | ② 내 정보와 같다 |
+| `userId` ~ `lastSyncedAt` | ① 입장의 같은 이름 칸과 같다 |
 | `refreshed` | 이번에 Steam에서 새로 불러왔으면 `true`. `false`인 때는 셋이다: 서버에 Steam 키가 없음, 10초 규칙에 걸림, 프로필이 비공개 |
 | `isPrivate` | 이번에 Steam에 물었는데 비공개라 못 불러왔으면 `true` |
 | `retryAfterSeconds` | 10초 규칙에 걸렸을 때만 있는 칸. 몇 초 뒤에 다시 부를 수 있는지(1~10) |
@@ -172,7 +171,7 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 **화면이 알아야 하는 규칙**
 
 - **10초 규칙**: 같은 사용자가 10초 안에 다시 부르면 Steam에 묻지 않고 `retryAfterSeconds`를 준다. 새로고침 버튼은 그 초만큼 막는다. ① 입장의 불러오기는 이 10초에 넣지 않아서 입장 직후에도 바로 새로고침할 수 있다.
-- `refreshed`가 `true`면 위시리스트(④), 내 게임(⑨), 추천(③), 열린 상세(⑥)를 다시 불러온다. 내 정보는 이 응답에 같은 칸이 있다.
+- `refreshed`가 `true`면 위시리스트(④), 내 게임(⑨), 추천(③), 열린 상세(⑥)를 다시 불러온다. 사용자 정보는 이 응답에 같은 칸이 있어서 따로 부르지 않는다.
 - "Steam에서 찜하기"로 Steam 상점을 새 탭으로 열었다가 돌아올 때(`visibilitychange`) 부르면 찜한 것이 바로 반영된다.
 
 ## ①-2 Steam으로 로그인: `GET /auth/steam` → `GET /auth/steam/return`
@@ -195,31 +194,6 @@ SteamID를 몰라도 Steam 사이트에서 로그인하면 서버가 17자리 St
 **오류**: 새 오류 코드는 없다. 실패도 모두 화면 주소로 302다. 서버는 돌아온 값의 모양을 보고 Steam에 서명이 진짜인지 물어서, 맞을 때만 성공으로 본다.
 
 **화면이 알아야 하는 규칙**: 서버 주소(`BACKEND_URL`, 기본 `http://localhost:3000`)와 화면 주소(`FRONTEND_URL`, 기본 `http://localhost:5173`)는 `backend/.env`에서 바꾼다. 프론트를 다른 포트로 켜면 `FRONTEND_URL`을 바꾸고 서버를 다시 켠다.
-
-## ② 내 정보: `GET /users/{userId}`
-
-입장한 사용자의 요약을 DB에서 읽어 준다. Steam에서 다시 불러오지 않는다.
-
-**요청**
-
-| 이름 | 위치 | 타입 | 필수 | 기본값 | 설명 |
-| --- | --- | --- | --- | --- | --- |
-| `userId` | 경로 | 숫자 | 꼭 | 없음 | 사용자 번호 |
-
-**응답** (200). 칸 뜻은 ① 입장의 같은 이름 칸과 같다. 더미 사용자는 사진 칸에 예전 값(프로필 페이지 주소)이 들어 있어서 `avatarUrl`이 `null`이다.
-
-```json
-{"userId": 1, "steamId": "76561198000000001", "nickname": "전략 마니아", "profileUrl": "https://steamcommunity.com/profiles/76561198000000001/", "avatarUrl": null, "ownedCount": 17, "wishlistCount": 7, "lastSyncedAt": "2026-11-24T12:15:36.000Z"}
-```
-
-**오류**
-
-| 상태 | error | 언제 |
-| --- | --- | --- |
-| 400 | `BAD_USER_ID` | `userId`가 숫자가 아님 |
-| 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 |
-
-**화면이 알아야 하는 규칙**: 기억해 둔 `userId`로 불렀는데 404나 `BAD_USER_ID`가 오면 기억한 값을 지우고 첫 화면으로 보낸다. DB를 새로 만들면 번호가 사라질 수 있다.
 
 ## ③ 맞춤 추천: `GET /users/{userId}/recommendations`
 
@@ -253,7 +227,6 @@ SteamID를 몰라도 Steam 사이트에서 로그인하면 서버가 17자리 St
   "page": 1,
   "total": 15,
   "count": 15,
-  "emptyReason": null,
   "items": [
     {
       "appId": 9000110,
@@ -286,7 +259,6 @@ SteamID를 몰라도 Steam 사이트에서 로그인하면 서버가 17자리 St
 | `page` | 실제로 준 쪽. 추천이 0개면 `1` |
 | `total` | 매칭 점수 50점 이상이고 할인 조건에 맞는 후보의 전체 수 |
 | `count` | 이번 쪽 개수. 0이면 `items`는 `[]` |
-| `emptyReason` | 0개일 때 까닭. `NO_TASTE`: 플레이 기록이 없어 취향을 모름. `NO_MATCH`: 맞는 게임이 없음. 1개 이상이면 `null` |
 | `appId`, `title`, `bannerUrl` | Steam 게임 번호, 이름, 배너 그림 주소(없으면 `null`) |
 | `recPoint` | 추천 점수(0~100) = `matchPoint` + `discountBonus`, 단 최대 100 |
 | `matchPoint` | 매칭 점수(0~100) = `tagPoint` + `companyPoint`, 단 최대 100. 따로 반올림해서 두 칸의 합과 1 다를 수 있다 |
@@ -311,13 +283,13 @@ SteamID를 몰라도 Steam 사이트에서 로그인하면 서버가 17자리 St
 **화면이 알아야 하는 규칙**
 
 - "다른 게임 보기"는 `page`를 1씩 올려 부른다. 마지막 쪽 다음에는 1쪽이 다시 온다. `total`이 20 이하면 버튼을 숨긴다.
-- `count`가 0이면 `emptyReason`으로 안내를 고른다. `NO_TASTE`면 평가 좋은 할인 게임(`GET /deals?sort=rating&excludeOwnedBy={userId}`)을 대신 보인다. 아래는 플레이 기록이 없는 3번 사용자다.
+- `count`가 0이면 평가 좋은 할인 게임(`GET /deals?sort=rating&excludeOwnedBy={userId}`)을 대신 보인다. 아래는 플레이 기록이 없는 3번 사용자다.
 
 ```json
-{"userId": 3, "priority": "MATCH", "page": 1, "total": 0, "count": 0, "emptyReason": "NO_TASTE", "items": []}
+{"userId": 3, "priority": "MATCH", "page": 1, "total": 0, "count": 0, "items": []}
 ```
 
-- 할인 조건 예: `?onSaleOnly=true&minDiscount=50&maxPrice=20000`이면 더미 DB에서 `total`이 15에서 9로 준다. 범위를 `onSaleOnly` 없이 보내면 무시되고, 최솟값을 최댓값보다 크게 보내면 0개(`NO_MATCH`)다.
+- 할인 조건 예: `?onSaleOnly=true&minDiscount=50&maxPrice=20000`이면 더미 DB에서 `total`이 15에서 9로 준다. 범위를 `onSaleOnly` 없이 보내면 무시되고, 최솟값을 최댓값보다 크게 보내면 0개다.
 - 추천 항목에는 `storeUrl`이 없다. 할인 중이 아니면 "Steam에서 보기"는 `https://store.steampowered.com/app/{appId}/`로 연다.
 
 ## ④ 위시리스트: `GET /users/{userId}/wishlist`
@@ -668,7 +640,6 @@ ITAD에서 찾았을 때. 진짜 ITAD가 있어야 해서 이 예시만 앞서 �
 | sort | 순서 |
 | --- | --- |
 | `PLAYTIME` | 지금까지 플레이한 시간이 많은 순 |
-| `RECENT` | 마지막으로 플레이한 시각이 최근인 순(시각을 모르면 뒤), 그다음 최근 2주, 총 플레이 시간 순 |
 | `RECENT_PLAYTIME` | 최근 2주 플레이 시간이 많은 순, 그다음 최근 플레이 시각, 총 플레이 시간 순 |
 | `MATCH` | 매칭 점수 높은 순(점수가 없으면 맨 뒤), 같으면 많이 한 순 |
 
@@ -705,7 +676,7 @@ ITAD에서 찾았을 때. 진짜 ITAD가 있어야 해서 이 예시만 앞서 �
 | 상태 | error | 언제 |
 | --- | --- | --- |
 | 400 | `BAD_USER_ID` | `userId`가 숫자가 아님 |
-| 400 | `BAD_REQUEST` | `sort`가 네 가지 중 하나가 아님(소문자, 빈 값 포함), `page`가 1 이상의 정수가 아님 |
+| 400 | `BAD_REQUEST` | `sort`가 세 가지 중 하나가 아님(소문자, 빈 값 포함), `page`가 1 이상의 정수가 아님 |
 | 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 |
 
 **화면이 알아야 하는 규칙**
@@ -721,9 +692,9 @@ ITAD에서 찾았을 때. 진짜 ITAD가 있어야 해서 이 예시만 앞서 �
 | 상태 | error | 뜻 | 나오는 곳 | 화면에서 할 일 |
 | --- | --- | --- | --- | --- |
 | 400 | `BAD_REQUEST` | 요청이 잘못됨(값의 모양, 빠진 값, 올바르지 않은 JSON). 무엇이 틀렸는지는 `message`에 있다 | ①③⑤⑥⑦⑧⑨ | 사용자가 넣은 값(SteamID, 검색어, 질문)이면 `message`를 보이고, 그 밖에는 화면 코드를 고친다 |
-| 400 | `BAD_USER_ID` | 사용자 번호가 숫자가 아님 | ①-1 ②③④⑤⑥⑦⑧⑨ | 기억한 번호를 지우고 첫 화면으로 |
+| 400 | `BAD_USER_ID` | 사용자 번호가 숫자가 아님 | ①-1 ③④⑤⑥⑦⑧⑨ | 기억한 번호를 지우고 첫 화면으로 |
 | 404 | `NOT_FOUND` | 그런 주소가 없음 | 모두 | 주소를 고친다 |
-| 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 | ①-1 ②③④⑦⑨ | 기억한 번호를 지우고 첫 화면으로 |
+| 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 | ①-1 ③④⑦⑨ | 기억한 번호를 지우고 첫 화면으로 |
 | 404 | `STEAM_ID_NOT_FOUND` | Steam 계정을 못 찾음(서버에 Steam 키가 없어 새 사용자를 만들 수 없을 때도) | ① | "Steam 계정을 찾지 못했어요" |
 | 404 | `GAME_NOT_FOUND` | 그런 게임이 없음 | ⑥ | "게임 정보를 찾을 수 없어요" |
 | 422 | `UNANSWERABLE` | 질문에 답할 수 없음 | ⑦ | `message`를 보이고 질문을 바꿔 보라고 한다 |

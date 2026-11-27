@@ -436,7 +436,7 @@ export const INFO_DAYS = 7;
 
 // Steam 한국 상점에서 게임 하나의 정보를 받는다. getKoreanStoreInfo는 실패해도 오류를 던지지 않고 failed로 담아 준다.
 // 그래서 Steam 때문에 태그와 회사 같은 ITAD 정보를 저장하지 못하는 일이 없다
-async function askSteamStore(appId: number): Promise<KrStoreInfo> {
+async function fetchKrStore(appId: number): Promise<KrStoreInfo> {
   const got = (await getKoreanStoreInfo([appId])).get(appId);
   return got ?? { kind: 'failed', why: '답에 그 게임이 없음' };
 }
@@ -446,7 +446,7 @@ async function askSteamStore(appId: number): Promise<KrStoreInfo> {
 // game 표에 없는 게임은 아무것도 적지 않는다
 async function markMissing(appId: number, exists: boolean, steam?: KrStoreInfo): Promise<InfoResult> {
   if (!exists) return 'missing';
-  const s = steam ?? (await askSteamStore(appId));
+  const s = steam ?? (await fetchKrStore(appId));
   const store = s.kind === 'found' ? `, ${KR_STORE_SET}` : '';
   await db.query(`UPDATE game SET itad_checked_at = NOW()${store} WHERE steam_app_id = ?`, [
     ...(s.kind === 'found' ? krStoreParams(s) : []),
@@ -492,7 +492,7 @@ export async function fetchGameInfo(appId: number): Promise<InfoResult> {
 
   // 4. Steam 한국 상점 정보를 받는다. 못 받아도 멈추지 않는다.
   // 트랜잭션을 열기 전에 받아서, Steam을 기다리는 동안 DB 줄을 잠가 두지 않는다
-  const steam = await askSteamStore(appId);
+  const steam = await fetchKrStore(appId);
 
   // 5. 한 트랜잭션 안에서 저장한다. ID를 붙이지 못했으면(저장 직전에 다른 게임이 그 ID를 가져갔다)
   // ITAD에 없는 게임처럼 확인한 시각과 4에서 받은 Steam 상점 정보만 적는다

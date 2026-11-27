@@ -11,7 +11,7 @@
  * 1. index.ts: 지금 이 파일이다
  * 2. common.ts: DB 연결, 오류 처리, 여러 파일이 함께 쓰는 기준·검사·응답 묶음
  * 3. login.ts: Steam으로 로그인
- * 4. user.ts: 입장, 새로고침, 내 정보, Steam에서 보유 게임 불러오기
+ * 4. user.ts: 입장, 새로고침, Steam에서 보유 게임 불러오기
  * 5. games.ts: 할인 목록, 게임 상세, 게임 검색
  * 6. my.ts: 위시리스트, 내 게임
  * 7. recommend.ts: 맞춤 추천, 추천 SQL 실행, 매칭 점수, 내 취향 태그
@@ -53,7 +53,7 @@ app.get('/health', (_req, res) => {
 });
 
 // 주소마다 담당 파일을 붙인다
-app.use(userRouter); // POST /enter, POST /users/{userId}/refresh, GET /users/{userId}
+app.use(userRouter); // POST /enter, POST /users/{userId}/refresh
 app.use(loginRouter); // GET /auth/steam, GET /auth/steam/return
 app.use(recommendRouter); // GET /users/{userId}/recommendations
 app.use(myRouter); // GET /users/{userId}/wishlist, GET /users/{userId}/library

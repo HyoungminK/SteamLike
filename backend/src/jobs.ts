@@ -176,7 +176,7 @@ function toRow(d: any): DealRow | null {
   };
 }
 
-const bit = (b: boolean | null) => (b === null ? null : b ? 1 : 0); // true, false, null을 DB 값 1, 0, NULL로 바꾼다
+const toBit = (b: boolean | null) => (b === null ? null : b ? 1 : 0); // true, false, null을 DB 값 1, 0, NULL로 바꾼다
 
 // 할인 한 쪽(최대 200개)을 INSERT 문 하나로 덮어쓴다. 있으면 고치고 없으면 넣는다(ON DUPLICATE KEY UPDATE).
 // 트랜잭션으로 묶지 않는다. SQL 문 하나는 그 자체로 전부 되거나 전부 안 되므로, 한 쪽의 일부만 저장되는 일은 없다.
@@ -197,7 +197,7 @@ async function writePage(rows: DealRow[], startedAt: string): Promise<void> {
        currency = n.currency, expires_at = n.expires_at, image_url = n.image_url, deal_url = n.deal_url,
        fetched_at = n.fetched_at, mature = COALESCE(n.mature, discounted_game.mature)`,
     [rows.map((r) => [COUNTRY, r.itadId, r.title, r.type, r.regular, r.sale, r.cut, r.storeLow, r.currency,
-      r.expiresAt, r.image, r.url, startedAt, bit(r.mature)])],
+      r.expiresAt, r.image, r.url, startedAt, toBit(r.mature)])],
   );
 }
 

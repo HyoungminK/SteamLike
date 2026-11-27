@@ -268,7 +268,7 @@ async function matchFor(userId: number, appId: number) {
 // ITAD 검색 결과는 이만큼까지만 보여 준다
 const MAX_ITAD_ITEMS = 20;
 // ITAD에는 이만큼 넉넉히 묻는다. 결과에 DLC, 사운드트랙, 묶음 상품이 많이 섞여서, 그것들을 빼고도 20개를 채우려는 것이다
-const ITAD_ASK = 50;
+const ITAD_SEARCH_LIMIT = 50;
 
 // ITAD에서 찾은 게임 하나다. mature는 ITAD가 알려 준 성인 게임 여부이고, true나 false로 주지 않으면 모름(null)이다
 type ItadHit = { appId: number; title: string; bannerUrl: string | null; mature: boolean | null };
@@ -375,7 +375,7 @@ async function makeItadResult(search: string, limit: number, offset: number, use
 // ITAD에 제목으로 묻고, 찾은 게임들의 Steam 앱 번호를 한 번에 찾는다. 실패하면 null이다.
 // 할 때마다 ITAD에 묻는다. 요청 사이 간격(0.32초)은 itad.ts가 지킨다. DB에는 아무것도 쓰지 않는다
 async function searchItad(search: string): Promise<ItadHit[] | null> {
-  const found = await searchTitles(search, ITAD_ASK);
+  const found = await searchTitles(search, ITAD_SEARCH_LIMIT);
   if (found.kind !== 'found') {
     const why = found.kind === 'failed' ? found.why : '알 수 없음';
     console.warn(`ITAD 제목 검색 실패 (${why}): "${search}"는 빈 결과로 답함${withHint(hintForReason(why, 'ITAD_API_KEY'))}`);
