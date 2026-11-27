@@ -1,7 +1,7 @@
 # 스팀조아 API 명세서
 
 > 화면(프론트엔드)과 서버(백엔드)가 주고받는 약속이다. 주소마다 **보낼 것, 받는 것, 오류**만 적는다.
-> 화면별로 추린 요약은 [frontend-guide.md](frontend-guide.md), 서버 안의 구현은 [backend/README.md](../backend/README.md)에 있다.
+> 서버 안의 구현은 [backend/README.md](../backend/README.md)에 있다.
 > 응답 예시는 2026-11-24에 더미 DB(`db/01_schema.sql`, `db/02_dummy_data.sql`)로 서버를 실제로 켜고 받은 값이다. 게임 이름과 숫자는 지어낸 값이다.
 
 ## 공통 약속
