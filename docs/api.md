@@ -76,7 +76,7 @@
 
 어느 주소든 서버 안에서 예상하지 못한 오류가 나면 500 `SERVER_ERROR`, 없는 주소는 404 `NOT_FOUND`다.
 
-화면의 흐름: 첫 화면에서 SteamID를 넣거나 "Steam으로 로그인"(①-2)을 누르면 ① 입장으로 `userId`를 받는다. 그 `userId`로 ③④⑦⑨와 ①-1을 부르고, 게임을 누르면 ⑥ 상세로 간다.
+화면의 흐름: 첫 화면에서 "Steam으로 로그인"(①-2)을 누르면 17자리 SteamID를 받고, 그것으로 ① 입장을 불러 `userId`를 받는다. 그 `userId`로 ③④⑦⑨와 ①-1을 부르고, 게임을 누르면 ⑥ 상세로 간다.
 
 ## ⓪ 서버 확인: `GET /health`
 
@@ -90,7 +90,7 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 
 | 이름 | 위치 | 타입 | 필수 | 기본값 | 설명 |
 | --- | --- | --- | --- | --- | --- |
-| `steamId` | 본문 | 글자 | 꼭 | 없음 | 17자리 SteamID, 프로필 주소(`https://steamcommunity.com/profiles/17자리` 또는 `…/id/이름/`), 프로필 이름 중 하나 |
+| `steamId` | 본문 | 글자 | 꼭 | 없음 | Steam 로그인(①-2)으로 받은 17자리 SteamID. 앞뒤 공백은 떼고 본다. 서버는 이 값을 Steam에 다시 묻지 않고 그대로 쓴다 |
 
 **응답**: 처음 등록이면 201, 이미 있던 계정이면 200. 모양은 같다. 아래는 가짜 Steam(`db/mock-api.mjs`, 2026-11-26에 저장소에서 지움)의 사용자로 처음 입장한 결과다.
 
@@ -101,7 +101,7 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 | 칸 | 뜻 |
 | --- | --- |
 | `userId` | 우리 사용자 번호. 다른 주소에 넣는다 |
-| `steamId` | 찾아낸 17자리 SteamID(글자) |
+| `steamId` | 입장한 17자리 SteamID(글자). 보낸 값에서 앞뒤 공백을 뗀 것 |
 | `nickname` | Steam 닉네임. 아직 받지 못했으면 `null` |
 | `profileUrl` | Steam 프로필 페이지 주소. 늘 있다 |
 | `avatarUrl` | Steam 프로필 사진 주소(https). 사진이 없거나 쓸 수 없는 주소면 `null` |
@@ -115,8 +115,8 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 
 | 상태 | error | 언제 |
 | --- | --- | --- |
-| 400 | `BAD_REQUEST` | `steamId`가 없거나, 글자가 아니거나, 공백뿐임. 본문이 올바른 JSON이 아님(머리말이 없을 때도) |
-| 404 | `STEAM_ID_NOT_FOUND` | 계정을 못 찾음, 알아볼 수 없는 입력, 서버에 Steam API 키가 없어서 새 사용자를 만들 수 없음 |
+| 400 | `BAD_REQUEST` | `steamId`가 없거나, 글자가 아니거나, 앞뒤 공백을 뗀 뒤 17자리 숫자가 아님(빈 글자, 프로필 주소, 프로필 이름도 여기). 본문이 올바른 JSON이 아님(머리말이 없을 때도) |
+| 404 | `STEAM_ID_NOT_FOUND` | 처음 오는 SteamID인데 Steam이 그 계정을 주지 않음, 또는 서버에 Steam API 키가 없어서 새 사용자를 만들 수 없음 |
 | 502 | `STEAM_ERROR` | 처음 등록하는 사용자인데 Steam이 대답하지 않거나 키가 틀림 |
 
 **화면이 알아야 하는 규칙**
@@ -129,7 +129,7 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 {"userId": 8, "steamId": "76561198000000103", "nickname": "O'Hidden \\ Player", "profileUrl": "https://steamcommunity.com/profiles/76561198000000103/", "avatarUrl": null, "isNew": true, "synced": false, "isPrivate": true, "ownedCount": 0, "wishlistCount": 0, "lastSyncedAt": null}
 ```
 
-- 서버에 Steam API 키가 없으면 DB에 이미 있는 사용자만 17자리 번호나 `/profiles/` 주소로 입장한다(불러오기 없이). 더미 DB에서는 `76561198000000001`~`76561198000000005`로 연습한다.
+- 서버에 Steam API 키가 없으면 DB에 이미 있는 사용자만 17자리 SteamID로 입장한다(불러오기 없이). 더미 DB에서는 `76561198000000001`~`76561198000000005`로 연습한다.
 
 ## ①-1 새로고침: `POST /users/{userId}/refresh`
 
@@ -176,7 +176,7 @@ Steam 계정을 받아 우리 사용자로 등록하고, 그 사람의 보유 �
 
 ## ①-2 Steam으로 로그인: `GET /auth/steam` → `GET /auth/steam/return`
 
-SteamID를 몰라도 Steam 사이트에서 로그인하면 서버가 17자리 SteamID를 확인해 화면으로 돌려보내고, 화면은 그 SteamID로 ① 입장을 부른다. **본인 인증이 아니다.** 토큰이나 세션을 만들지 않고 DB도 쓰지 않는다. 화면은 `fetch`가 아니라 브라우저 자체를 이 주소로 보낸다(`window.location.assign`).
+Steam 사이트에서 로그인하면 서버가 17자리 SteamID를 확인해 화면으로 돌려보내고, 화면은 그 SteamID로 ① 입장을 부른다. 화면의 입장 방법은 이것 하나다. **본인 인증이 아니다.** 토큰이나 세션을 만들지 않고 DB도 쓰지 않는다. 화면은 `fetch`가 아니라 브라우저 자체를 이 주소로 보낸다(`window.location.assign`).
 
 **요청**: 없다. 브라우저를 `GET /auth/steam`으로 보내기만 한다. `/auth/steam/return`은 Steam이 브라우저를 보내는 주소다.
 
@@ -189,7 +189,7 @@ SteamID를 몰라도 Steam 사이트에서 로그인하면 서버가 17자리 St
 | --- | --- | --- |
 | 성공 | `http://localhost:5173/?steamId=17자리` | 쿼리를 지우고 그 SteamID로 ① 입장 |
 | 취소 | `http://localhost:5173/?steamLogin=cancel` | "Steam 로그인을 취소했어요." |
-| 그 밖의 실패 | `http://localhost:5173/?steamLogin=fail` | "Steam 로그인을 확인하지 못했어요. 다시 시도하거나 SteamID를 직접 넣어 주세요." |
+| 그 밖의 실패 | `http://localhost:5173/?steamLogin=fail` | "Steam 로그인을 확인하지 못했어요. 다시 시도해 주세요." |
 
 **오류**: 새 오류 코드는 없다. 실패도 모두 화면 주소로 302다. 서버는 돌아온 값의 모양을 보고 Steam에 서명이 진짜인지 물어서, 맞을 때만 성공으로 본다.
 
@@ -691,7 +691,7 @@ ITAD에서 찾았을 때. 진짜 ITAD가 있어야 해서 이 예시만 앞서 �
 
 | 상태 | error | 뜻 | 나오는 곳 | 화면에서 할 일 |
 | --- | --- | --- | --- | --- |
-| 400 | `BAD_REQUEST` | 요청이 잘못됨(값의 모양, 빠진 값, 올바르지 않은 JSON). 무엇이 틀렸는지는 `message`에 있다 | ①③⑤⑥⑦⑧⑨ | 사용자가 넣은 값(SteamID, 검색어, 질문)이면 `message`를 보이고, 그 밖에는 화면 코드를 고친다 |
+| 400 | `BAD_REQUEST` | 요청이 잘못됨(값의 모양, 빠진 값, 올바르지 않은 JSON). 무엇이 틀렸는지는 `message`에 있다 | ①③⑤⑥⑦⑧⑨ | 사용자가 넣은 값(검색어, 질문)이면 `message`를 보이고, 그 밖에는 화면 코드를 고친다 |
 | 400 | `BAD_USER_ID` | 사용자 번호가 숫자가 아님 | ①-1 ③④⑤⑥⑦⑧⑨ | 기억한 번호를 지우고 첫 화면으로 |
 | 404 | `NOT_FOUND` | 그런 주소가 없음 | 모두 | 주소를 고친다 |
 | 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 | ①-1 ③④⑦⑨ | 기억한 번호를 지우고 첫 화면으로 |

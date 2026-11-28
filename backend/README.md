@@ -31,7 +31,7 @@ Node.js + TypeScript API 서버 (담당: 백엔드). 주소마다 무엇을 보�
 ## 요청 하나가 흐르는 길: 입장하기(`POST /enter`)
 
 1. **`index.ts`**: `express.json()`이 본문 JSON을 읽어 `req.body`에 넣고, `userRouter`가 `POST /enter`를 받는다.
-2. **`user.ts` 꺼내기 · 검사**: `steamId`가 글자인지 본다(아니면 400 `BAD_REQUEST`). `steam.ts`의 `parseSteamInput`이 17자리·`/profiles/`·`/id/`·프로필 이름을 가리고, 프로필 이름이면 `resolveVanity`가 Steam에 물어 17자리로 바꾼다.
+2. **`user.ts` 꺼내기 · 검사**: `steamId`가 앞뒤 공백을 뗀 뒤 17자리 숫자인지 본다(아니면 400 `BAD_REQUEST`). 화면은 Steam 로그인(`login.ts`)으로 받은 17자리를 보내므로, 이 값을 Steam에 묻지 않고 그대로 쓴다.
 3. **`user.ts` 찾기**: `findUser`가 `steam_user`에서 찾으면서 5분 규칙(`needs_sync`)도 SQL로 계산한다. 없으면 `steam.ts`의 `getPlayerSummary`로 닉네임과 사진을 받아 INSERT 한다(키가 없거나 Steam에 없는 계정이면 404).
 4. **`user.ts` 불러오기**(키가 있고 5분 규칙에 걸릴 때): `syncLibrary`가 닉네임·사진을 고치고, `getOwnedGames`·`getWishlist`(`steam.ts`)로 받는다. 처음 보는 게임은 `prepareNewGames`가 이름과 평가(`steam.ts`의 `getStoreItems`)와 ITAD 번호(`itad.ts`의 `lookupItadIds`)를 트랜잭션 밖에서 미리 받는다. 그다음 `replaceLibrary`가 **한 트랜잭션**으로 새 게임 넣기 → 보유 게임 지우고 넣기 → 위시리스트 지우고 넣기 → `last_library_synced_at` 적기를 하고, `jobs.ts`의 `wakeInfoQueue`가 새 게임의 태그를 채우러 간다. 이미 있는 사용자가 Steam 실패(502)를 만나면 서버 창에 경고 한 줄을 남기고 DB 값으로 계속 간다.
 5. **`user.ts` 보내기**: `findUserSummary`로 다시 읽어 새 사용자면 201, 아니면 200으로 답한다.

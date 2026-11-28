@@ -2,13 +2,12 @@
  * Steam에 묻는 일을 모은 파일이다. 입장과 새로고침(user.ts), 게임 정보 받기(itad.ts), 할인 갱신의 빈 줄 채우기(jobs.ts)가 쓴다.
  *
  * 하는 일
- * 1. 입력한 글자가 17자리 SteamID인지, 프로필 주소인지, 프로필 이름인지 알아본다. 프로필 이름이면 Steam에 물어 SteamID로 바꾼다.
- * 2. 그 사용자의 닉네임과 프로필 사진 주소, 보유 게임 목록과 위시리스트를 받는다.
+ * 1. SteamID로 그 사용자의 닉네임과 프로필 사진 주소, 보유 게임 목록과 위시리스트를 받는다.
  *    프로필 사진은 없어도 되는 값이라, 쓸 수 없는 값이 오면 오류를 내지 않고 빈 글자('')로 둔다.
- * 3. 이름 찾기, 닉네임, 보유 게임, 위시리스트 요청이 실패하면 502 STEAM_ERROR로 알린다.
- * 4. Steam 상점에서 처음 보는 위시리스트 게임의 영어 이름과 평가를 받는다.
- * 5. 한국 Steam 상점에서 게임의 한국어 이름, 짧은 소개, 한글 지원 여부를 받는다.
- * 6. 요청 사이 간격을 지키는 도구(spacer)를 둔다. Steam은 0.4초, ITAD(itad.ts)는 0.32초 간격으로 쓴다.
+ * 2. 닉네임, 보유 게임, 위시리스트 요청이 실패하면 502 STEAM_ERROR로 알린다.
+ * 3. Steam 상점에서 처음 보는 위시리스트 게임의 영어 이름과 평가를 받는다.
+ * 4. 한국 Steam 상점에서 게임의 한국어 이름, 짧은 소개, 한글 지원 여부를 받는다.
+ * 5. 요청 사이 간격을 지키는 도구(spacer)를 둔다. Steam은 0.4초, ITAD(itad.ts)는 0.32초 간격으로 쓴다.
  */
 import 'dotenv/config';
 import { ApiError, cutText, MAX_UINT } from './common';
@@ -87,45 +86,6 @@ async function steamGet(path: string, params: Record<string, string>): Promise<a
   } catch {
     throw steamError('알 수 없는 응답');
   }
-}
-
-// ---- 입력 알아보기 (POST /enter의 steamId)
-/**
- * 입력을 알아본 결과 세 가지다.
- * - id: 17자리 SteamID를 알아냈다
- * - vanity: 프로필 이름이라 Steam에 물어야 한다
- * - unknown: 알아볼 수 없는 입력이다
- */
-export type SteamInput = { kind: 'id'; steamId: string } | { kind: 'vanity'; name: string } | { kind: 'unknown' };
-
-// VANITY는 Steam 프로필 이름에 쓸 수 있는 글자(영문, 숫자, _, -)로만 된 1자에서 32자를 찾는다
-const VANITY = /^[A-Za-z0-9_-]{1,32}$/;
-// PROFILE_URL은 steamcommunity.com/profiles/ 뒤에 17자리 숫자가 오는 주소를 찾는다.
-// VANITY_URL은 steamcommunity.com/id/ 뒤에 프로필 이름이 오는 주소를 찾는다.
-// 둘 다 앞의 http, https, www는 있어도 없어도 되고, 주소 뒤에 붙은 빗금, 물음표, # 이하는 무시한다
-const PROFILE_URL = /^(?:https?:\/\/)?(?:www\.)?steamcommunity\.com\/profiles\/(\d{17})(?:[/?#].*)?$/i;
-const VANITY_URL = /^(?:https?:\/\/)?(?:www\.)?steamcommunity\.com\/id\/([A-Za-z0-9_-]{1,32})(?:[/?#].*)?$/i;
-
-// 화면에 입력한 글자를 알아본다. 17자리 숫자, profiles/ 주소(그 17자리), id/ 주소(그 이름), 프로필 이름 순서로 맞춰 보고,
-// 어느 것도 아니면 알아볼 수 없는 입력이다
-export function parseSteamInput(input: string): SteamInput {
-  const s = input.trim();
-  if (/^\d{17}$/.test(s)) return { kind: 'id', steamId: s };
-  let m = s.match(PROFILE_URL);
-  if (m) return { kind: 'id', steamId: m[1] };
-  m = s.match(VANITY_URL);
-  if (m) return { kind: 'vanity', name: m[1] };
-  if (VANITY.test(s)) return { kind: 'vanity', name: s };
-  return { kind: 'unknown' };
-}
-
-// 프로필 이름을 17자리 SteamID로 바꾼다. Steam이 그런 이름이 없다고 하면 null이다.
-// Steam은 찾으면 success 1, 못 찾으면 success 42를 준다. 그 밖의 답은 이상한 응답으로 보고 502를 낸다
-export async function resolveVanity(name: string): Promise<string | null> {
-  const r = (await steamGet('ISteamUser/ResolveVanityURL/v1/', { vanityurl: name }))?.response;
-  if (r?.success === 1 && /^\d{17}$/.test(r.steamid)) return r.steamid;
-  if (r?.success === 42) return null;
-  throw steamError('알 수 없는 응답');
 }
 
 /**

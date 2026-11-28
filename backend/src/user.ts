@@ -3,7 +3,8 @@
  *
  * 하는 일
  * 1. 다른 파일이 쓰는 사용자 함수를 둔다. 사용자 요약 읽기, 있는지 보기, 없으면 404 내기다.
- * 2. POST /enter: 입력을 17자리 SteamID로 바꾸고 사용자를 찾거나 만든다. 마지막으로 불러온 지 5분이 지났으면 Steam에서 다시 불러온다.
+ * 2. POST /enter: Steam 로그인으로 받은 17자리 SteamID로 사용자를 찾거나 만든다.
+ *    마지막으로 불러온 지 5분이 지났으면 Steam에서 다시 불러온다.
  * 3. POST /users/{userId}/refresh: 5분 규칙 없이 바로 다시 불러온다. 같은 사용자가 10초 안에 또 부르면 묻지 않는다.
  * 4. 불러오기: 닉네임과 사진, 보유 게임, 위시리스트를 Steam에서 받아 DB를 바꾼다. 처음 보는 게임은 game 표에 먼저 넣는다.
  */
@@ -13,7 +14,7 @@ import { ApiError, cutText, db, findGamesInDb, hintForReason, parseUserId, withH
 import { lookupItadIds } from './itad';
 import { wakeInfoQueue } from './jobs';
 import {
-  getOwnedGames, getPlayerSummary, getStoreItems, getWishlist, hasSteamKey, isSteamError, parseSteamInput, resolveVanity,
+  getOwnedGames, getPlayerSummary, getStoreItems, getWishlist, hasSteamKey, isSteamError,
   type OwnedGame,
 } from './steam';
 
@@ -81,19 +82,24 @@ export const userRouter = Router();
 // 바꾸려면: 이 값을 고친다. (함께 볼 곳: docs/api.md의 POST /enter "5분 규칙")
 const SYNC_AFTER_MINUTES = 5;
 
-// Steam 계정을 찾지 못했을 때 낼 404 오류를 만든다
+// Steam 계정을 찾지 못했을 때 낼 404 오류를 만든다. 아래 findOrCreateUser가 새 사용자를 만들려는데
+// 서버에 Steam API 키가 없거나, Steam이 그 SteamID의 계정을 주지 않을 때 쓴다
 function steamIdNotFound(): ApiError {
-  return new ApiError(404, 'STEAM_ID_NOT_FOUND', 'Steam 계정을 찾지 못했습니다. SteamID나 프로필 주소를 확인하세요.');
+  return new ApiError(404, 'STEAM_ID_NOT_FOUND', 'Steam 계정을 찾지 못했습니다. SteamID를 확인하세요.');
 }
 
-// 입장하기. 입력을 SteamID로 바꾸고, 사용자를 찾거나 만들고, 5분 규칙에 따라 Steam에서 다시 불러온 뒤 요약을 준다
+// 입장하기. Steam 로그인으로 받은 17자리 SteamID로 사용자를 찾거나 만들고, 5분 규칙에 따라 Steam에서 다시 불러온 뒤
+// 요약을 준다
 userRouter.post('/enter', async (req, res) => {
-  // 꺼내기 · 검사: 화면은 {"steamId": "..."}를 보낸다. 없거나 글자가 아니거나 공백뿐이면 400이다
+  // 꺼내기 · 검사: 화면은 Steam 로그인(login.ts)으로 받은 17자리 SteamID를 {"steamId": "..."}로 보낸다.
+  // 앞뒤 공백을 뗀 뒤 숫자 17개가 아니면 400이다. 없거나, 글자가 아니거나, 빈 글자여도 400이다.
+  // /^\d{17}$/는 정규식이다. 정규식은 글자의 모양을 맞춰 보는 식이고, 이 식은 처음부터 끝까지 숫자 17개라는 뜻이다
   const input = req.body?.steamId;
-  if (typeof input !== 'string' || input.trim() === '') {
-    throw new ApiError(400, 'BAD_REQUEST', 'steamId에 SteamID나 Steam 프로필 주소를 글자로 넣어 주세요.');
+  if (typeof input !== 'string' || !/^\d{17}$/.test(input.trim())) {
+    throw new ApiError(400, 'BAD_REQUEST', 'steamId는 Steam 로그인으로 받은 17자리 SteamID여야 합니다.');
   }
-  const steamId = await toSteamId(input);
+  // 검사를 통과한 17자리를 그대로 쓴다. Steam에 다시 묻지 않는다
+  const steamId = input.trim();
 
   // 찾기: DB에서 찾고, 없으면 Steam에서 닉네임과 사진을 받아 만든다
   const found = await findOrCreateUser(steamId);
@@ -131,18 +137,6 @@ userRouter.post('/enter', async (req, res) => {
     lastSyncedAt: user.lastSyncedAt,
   });
 });
-
-// 입력을 17자리 SteamID로 바꾼다. 17자리 숫자나 /profiles/ 주소는 바로 쓰고, 프로필 이름이나 /id/ 주소는 Steam에 물어 찾는다.
-// 키가 없어 물을 수 없거나, 찾지 못하거나, 알아볼 수 없는 입력이면 404다
-async function toSteamId(input: string): Promise<string> {
-  const parsed = parseSteamInput(input);
-  if (parsed.kind === 'id') return parsed.steamId;
-  if (parsed.kind === 'vanity' && hasSteamKey()) {
-    const steamId = await resolveVanity(parsed.name);
-    if (steamId !== null) return steamId;
-  }
-  throw steamIdNotFound();
-}
 
 // SteamID로 사용자를 찾는다. 없으면 null이다. needsSync는 입장할 때 Steam에서 다시 불러와야 하는지다.
 // 5분 규칙: 닉네임이 빈 글자이거나, 한 번도 불러오지 못했거나(NULL), 마지막으로 불러온 지 5분이 지났으면 다시 불러온다.

@@ -7,8 +7,8 @@
  * 3. 결과가 무엇이든 브라우저를 화면으로 돌려보낸다. 성공은 ?steamId=, 취소는 ?steamLogin=cancel, 실패는 ?steamLogin=fail을 붙인다.
  * 4. 실패하면 서버 창에 까닭을 한 줄 남긴다. SteamID와 Steam이 보낸 값은 적지 않는다.
  *
- * 본인 인증이 아니라 SteamID를 몰라도 입장할 수 있게 찾아 주는 편의 기능이다. DB를 읽거나 쓰지 않는다.
- * 화면은 받은 SteamID로 입장하기(POST /enter)를 부른다.
+ * 본인 인증은 아니고, 입장에 쓸 17자리 SteamID를 Steam에서 받아 오는 기능이다. 화면의 입장 방법은 이것 하나다.
+ * DB를 읽거나 쓰지 않는다. 화면은 받은 SteamID로 입장하기(POST /enter)를 부른다.
  * Steam 로그인은 OpenID 2.0이라는 약속을 따른다. Steam이 브라우저를 돌려보내며 주소 뒤에 openid.로 시작하는 값들을 붙여 준다.
  */
 import { Router } from 'express';
