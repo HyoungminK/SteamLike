@@ -118,11 +118,10 @@ cand AS (
   WHERE (@app IS NULL
          AND (g.type IS NULL OR g.type = 'game')
          AND g.steam_review_score >= @min_score AND g.steam_review_count >= @min_reviews
-         -- 성인 여부: 할인 데이터 우선, 없으면 game 값 사용.
-         -- 한국어 지원: game 값 우선, 없으면 할인 데이터 사용.
-         -- 필터 ON 시 두 테이블 모두 NULL인 미확인 항목은 제외.
-         AND (COALESCE(@exclude_mature, 0) = 0 OR COALESCE(d.mature, g.mature) = 0)
-         AND (COALESCE(@kr_only, 0) = 0 OR COALESCE(g.supports_kr, d.supports_kr) = 1)
+         -- 언어/성인 정보는 discounted_game에서 조회. 필터 ON 시 NULL은 제외.
+         -- 할인 데이터가 없는 게임도 해당 메타데이터가 없으므로 필터 ON이면 제외됨.
+         AND (COALESCE(@exclude_mature, 0) = 0 OR d.mature = 0)
+         AND (COALESCE(@kr_only, 0) = 0 OR d.supports_kr = 1)
          AND NOT EXISTS (SELECT 1 FROM owned_game o
                          WHERE o.user_id = @uid AND o.steam_app_id = g.steam_app_id)
          AND (COALESCE(@only_discount, 0) = 0 OR (
@@ -237,6 +236,7 @@ scored AS (
 keyed AS (
   SELECT s.*,
          CASE @priority
+		   WHEN 'MATCH'    THEN s.rec_point
            WHEN 'RATING'   THEN s.adj_rating
            WHEN 'DISCOUNT' THEN s.discount_rate
            WHEN 'PRICE'    THEN -s.sale_price
