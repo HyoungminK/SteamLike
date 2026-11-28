@@ -236,6 +236,7 @@ scored AS (
 keyed AS (
   SELECT s.*,
          CASE @priority
+		   WHEN 'MATCH'    THEN s.rec_point
            WHEN 'RATING'   THEN s.adj_rating
            WHEN 'DISCOUNT' THEN s.discount_rate
            WHEN 'PRICE'    THEN -s.sale_price

@@ -233,6 +233,58 @@ header.top {
   font-weight: 700;
 }
 .pill.low { background-color: #d1fae5; color: #065f46; }
+
+.pill.kr { background-color: #dbeafe; color: #1d4ed8; }
+
+/* 공통 할인 정보: 배지 → 가격 → 할인 종료일 순서 */
+.deal-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+.deal-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.deal-prices {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+}
+.deal-prices .deal-cut {
+  color: #dc2626;
+  font-size: 15px;
+  font-weight: 800;
+}
+.deal-prices s { color: #9ca3af; font-size: 12px; }
+.deal-prices b { color: #111827; font-size: 15px; }
+.deal-prices .deal-no-deal { font-size: 12px; }
+.deal-expiry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  color: #6b7280;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.deal-info--detail {
+  align-items: center;
+  text-align: center;
+  width: 100%;
+  margin: 16px 0;
+}
+.deal-info--detail .deal-badges,
+.deal-info--detail .deal-prices,
+.deal-info--detail .deal-expiry {
+  justify-content: center;
+}
 .pill.wish { background-color: #fef3c7; color: #92400e; }
 .pill.own { background-color: #e0e7ff; color: #3730a3; }
 
@@ -834,6 +886,11 @@ body:has(.dark-mode) {
 .dark-mode .price s {
   color: #94a3b8 !important;
 }
+
+.dark-mode .deal-prices b { color: #f8fafc !important; }
+.dark-mode .deal-prices s { color: #94a3b8 !important; }
+.dark-mode .deal-expiry { color: #94a3b8; }
+.dark-mode .pill.kr { background-color: #1e3a8a; color: #bfdbfe; }
 
 .dark-mode .lede,
 .dark-mode .who-text small,
