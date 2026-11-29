@@ -41,7 +41,7 @@ export function describeError(e: unknown): string {
 // ---- 서버 창 오류 줄에 붙이는 해결 한 마디
 // 자주 나는 오류에만 줄 끝에 해결 한 마디를 붙여, 서버 창만 보고도 무엇을 할지 알게 한다
 
-// 바꾸려면: 이 글들을 고친다. (함께 볼 곳: backend/README.md의 "서버 창에 찍히는 줄", "자주 나는 문제")
+// 바꾸려면: 이 글들을 고친다. (함께 볼 곳: backend/README.md의 "자주 나는 문제")
 const NL2SQL_HINT = '.env의 NL2SQL_DB_PASSWORD를 확인하세요. 04를 다시 실행하면 비밀번호가 바뀝니다';
 const TEMPORARY_HINT = '그 서비스 쪽 일시 문제입니다. 잠시 후 다시 합니다';
 

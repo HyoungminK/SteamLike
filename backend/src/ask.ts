@@ -154,7 +154,7 @@ function checkAskResult(result: AskResult, log: AskLog): void {
   throw new ApiError(422, 'UNANSWERABLE', 'AI가 만든 SQL로 답을 찾지 못했어요. 질문을 조금 바꾸거나 조건을 좁혀 다시 해 보세요.');
 }
 
-// 바꾸려면: 이 글들을 고친다. (함께 볼 곳: backend/README.md의 "자주 나는 문제")
+// 바꾸려면: 이 글들을 고친다.
 const AI_HINTS: Record<string, string> = {
   '503': 'Google 쪽 과부하예요. 잠시 후 다시 하세요',
   '429': 'AI 호출 한도 초과예요. 잠시 기다리거나 다른 키를 쓰세요',
