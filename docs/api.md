@@ -57,6 +57,8 @@
 
 **`null`은 "모름"이다.** `if (!item.supportsKr)`처럼 쓰면 모름까지 "한글 미지원"이 된다. `true`, `false`, `null`을 나눠 보이고, 대신할 값은 `||`가 아니라 `??`로 준다(예: `item.titleKr ?? item.title`).
 
+**한국어 지원만 보기, 성인 게임 숨기기**는 서버가 거르지 않는다. 화면이 받은 목록을 `supportsKr`, `mature`로 거른다. ③ 맞춤 추천의 "할인 중만 보기"도 화면이 받은 쪽을 `deal`로 거른다. 그래서 거른 뒤의 개수는 `total`, `count`보다 적을 수 있다.
+
 ## 주소 12개 한눈에 보기
 
 | 번호 | 메서드 | 주소 | 하는 일 | 주요 입력 | 성공 | 오류 |
@@ -66,7 +68,7 @@
 | ①-1 | POST | `/users/{userId}/refresh` | 새로고침: Steam에서 지금 다시 불러오기 | 경로 `userId` | 200 | 400, 404, 502 |
 | ①-2 | GET | `/auth/steam` | Steam 로그인 화면으로 보내기 | 없음 | 302 | 없음 |
 | ①-2 | GET | `/auth/steam/return` | Steam에서 돌아온 값을 확인해 화면으로 보내기 | Steam이 붙인 쿼리 | 302 | 없음(실패도 302) |
-| ③ | GET | `/users/{userId}/recommendations` | 맞춤 추천 | `priority`, `page`, 할인 조건 | 200 | 400, 404 |
+| ③ | GET | `/users/{userId}/recommendations` | 맞춤 추천 | `priority`, `page` | 200 | 400, 404 |
 | ④ | GET | `/users/{userId}/wishlist` | 위시리스트와 지금 할인 | 경로 `userId` | 200 | 400, 404 |
 | ⑤ | GET | `/deals` | 할인 게임 목록 | `sort`, `limit`, `offset`, 필터 | 200 | 400 |
 | ⑥ | GET | `/games/{appId}` | 게임 상세(내 매칭 점수 포함) | 경로 `appId`, 쿼리 `userId` | 200 | 400, 404, 502 |
@@ -206,9 +208,8 @@ Steam 사이트에서 로그인하면 서버가 17자리 SteamID를 확인해 �
 | `userId` | 경로 | 숫자 | 꼭 | 없음 | 사용자 번호 |
 | `priority` | 쿼리 | 글자 | 아니요 | `MATCH` | 정렬 기준(대문자). 아래 표 |
 | `page` | 쿼리 | 정수 | 아니요 | `1` | 몇째 쪽(1 이상). 마지막 쪽을 넘으면 1쪽부터 다시 센다 |
-| `onSaleOnly` | 쿼리 | `true` | 아니요 | `false` | `true`면 지금 할인 중인 게임만. 그 밖의 값(빈 값 포함)은 끈 것으로 본다 |
-| `minDiscount`, `maxDiscount` | 쿼리 | 0~100 숫자 | 아니요 | 없음 | 할인율(%) 범위. `onSaleOnly=true`일 때만 쓰인다 |
-| `minPrice`, `maxPrice` | 쿼리 | 0 이상 숫자 | 아니요 | 없음 | 할인가(원) 범위. `onSaleOnly=true`일 때만 쓰인다 |
+
+할인 조건 쿼리(`onSaleOnly`, `minDiscount`, `maxDiscount`, `minPrice`, `maxPrice`)는 없다. 보내도 무시된다. "할인 중만 보기"는 화면이 거른다.
 
 | priority | 순서 |
 | --- | --- |
@@ -257,7 +258,7 @@ Steam 사이트에서 로그인하면 서버가 17자리 SteamID를 확인해 �
 | 칸 | 뜻 |
 | --- | --- |
 | `page` | 실제로 준 쪽. 추천이 0개면 `1` |
-| `total` | 매칭 점수 50점 이상이고 할인 조건에 맞는 후보의 전체 수 |
+| `total` | 매칭 점수 50점 이상인 후보의 전체 수 |
 | `count` | 이번 쪽 개수. 0이면 `items`는 `[]` |
 | `appId`, `title`, `bannerUrl` | Steam 게임 번호, 이름, 배너 그림 주소(없으면 `null`) |
 | `recPoint` | 추천 점수(0~100) = `matchPoint` + `discountBonus`, 단 최대 100 |
@@ -277,7 +278,7 @@ Steam 사이트에서 로그인하면 서버가 17자리 SteamID를 확인해 �
 | 상태 | error | 언제 |
 | --- | --- | --- |
 | 400 | `BAD_USER_ID` | `userId`가 숫자가 아님 |
-| 400 | `BAD_REQUEST` | `priority`가 다섯 가지 중 하나가 아님, `page`가 1 이상의 정수가 아님, 할인율이 0~100 숫자가 아님, 가격이 0 이상의 숫자가 아님 |
+| 400 | `BAD_REQUEST` | `priority`가 다섯 가지 중 하나가 아님, `page`가 1 이상의 정수가 아님 |
 | 404 | `USER_NOT_FOUND` | 그런 사용자가 없음 |
 
 **화면이 알아야 하는 규칙**
@@ -289,7 +290,7 @@ Steam 사이트에서 로그인하면 서버가 17자리 SteamID를 확인해 �
 {"userId": 3, "priority": "MATCH", "page": 1, "total": 0, "count": 0, "items": []}
 ```
 
-- 할인 조건 예: `?onSaleOnly=true&minDiscount=50&maxPrice=20000`이면 더미 DB에서 `total`이 15에서 9로 준다. 범위를 `onSaleOnly` 없이 보내면 무시되고, 최솟값을 최댓값보다 크게 보내면 0개다.
+- "할인 중만 보기", "한글 지원만 보기"는 받은 쪽의 `deal`, `supportsKr`로 화면이 거른다. 거른 뒤 한 쪽이 20개보다 적거나 0개일 수 있다.
 - 추천 항목에는 `storeUrl`이 없다. 할인 중이 아니면 "Steam에서 보기"는 `https://store.steampowered.com/app/{appId}/`로 연다.
 
 ## ④ 위시리스트: `GET /users/{userId}/wishlist`
@@ -328,7 +329,7 @@ Steam 위시리스트에 담은 게임과 지금 할인을 준다. 할인 중인
 
 ## ⑤ 할인 게임 목록: `GET /deals`
 
-지금 한국 Steam에서 할인 중인 게임을 준다. 기본은 검증된 게임만, 할인율 높은 순으로 20개씩이다. 로그인 없이도 부를 수 있다. 성인 게임의 할인도 들어 있고, `hideMature=true`로 뺄 수 있다.
+지금 한국 Steam에서 할인 중인 게임을 준다. 늘 DB에 있는 검증된 게임만이고, 기본은 할인율 높은 순으로 20개씩이다. 로그인 없이도 부를 수 있다. 성인 게임의 할인도 들어 있다. 한국어 지원만 보기와 성인 게임 숨기기는 화면이 `supportsKr`, `mature`로 거른다.
 
 **요청** (모두 쿼리, 모두 안 보내도 됨)
 
@@ -342,10 +343,8 @@ Steam 위시리스트에 담은 게임과 지금 할인을 준다. 할인 중인
 | `maxPrice` | 0 이상 숫자 | 없음 | 할인가가 이 값(원) 이하 |
 | `minDiscount` | 0~100 숫자 | 없음 | 할인율이 이 값(%) 이상 |
 | `excludeOwnedBy` | 숫자 | 없음 | 이 사용자가 가진 게임은 뺀다 |
-| `userId` | 숫자 | 없음 | 항목마다 이 사용자가 가졌는지(`owned`), 찜했는지(`wishlisted`)를 붙인다 |
-| `all` | `true` | `false` | `true`면 검증 기준 없이, DB에 없는 할인 상품(DLC·묶음 등)까지 전부. 그 밖의 값은 끈 것 |
-| `koreanOnly` | `true` | `false` | `true`면 한글 지원 게임만(모름도 빠짐). 그 밖의 값은 끈 것 |
-| `hideMature` | `true` | `false` | `true`면 성인 게임을 뺀다(모름은 남음). 그 밖의 값은 끈 것 |
+
+`userId`, `all`, `koreanOnly`, `hideMature` 쿼리는 없다. 보내도 무시된다.
 
 **응답** (200). `/deals?limit=2`의 첫 번째 항목이다.
 
@@ -367,9 +366,7 @@ Steam 위시리스트에 담은 게임과 지금 할인을 준다. 할인 중인
       "bannerUrl": null,
       "review": {"score": 88, "count": 653},
       "tags": ["Action", "Card Game", "Casual", "Deckbuilding", "Difficult", "Indie", "Pixel Graphics", "Replay Value", "Roguelike", "Singleplayer"],
-      "deal": {"regularPrice": 16500, "salePrice": 1650, "discountRate": 90, "isLowest": false, "expiresAt": "2026-11-27T23:27:36.000Z", "dealUrl": "https://example.com/deals/kr/0190f59e-cda8-7bc0-a056-0000b8ab03a8"},
-      "owned": null,
-      "wishlisted": null
+      "deal": {"regularPrice": 16500, "salePrice": 1650, "discountRate": 90, "isLowest": false, "expiresAt": "2026-11-27T23:27:36.000Z", "dealUrl": "https://example.com/deals/kr/0190f59e-cda8-7bc0-a056-0000b8ab03a8"}
     }
   ]
 }
@@ -379,25 +376,27 @@ Steam 위시리스트에 담은 게임과 지금 할인을 준다. 할인 중인
 | --- | --- |
 | `total` | 조건에 맞는 전체 수 |
 | `limit`, `offset`, `sort` | 서버가 실제로 쓴 값 |
-| `appId` | Steam 게임 번호. `all=true`에서 DB에 없는 상품이면 `null` |
+| `appId` | Steam 게임 번호. 늘 있다 |
 | `itadId` | 할인 정보를 준 사이트(ITAD)의 게임 번호. 화면에서는 안 써도 된다 |
-| `title`, `bannerUrl`, 한국어 상점 정보 | DB 게임의 값, 없으면 할인 정보의 값 |
+| `title` | DB 게임의 이름 |
+| `bannerUrl`, 한국어 상점 정보 | DB 게임의 값, 없으면 할인 정보의 값 |
 | `type` | 상품 종류(`game`, `dlc` 등). 모르면 `null` |
 | `tags` | 태그 이름 목록(가나다 순). 없으면 `[]` |
 | `deal` | 이 목록에서는 늘 있다 |
-| `owned`, `wishlisted` | `userId`를 보냈으면 `true`나 `false`(없는 사용자면 모두 `false`), 안 보냈으면 `null` |
+
+항목에 `owned`, `wishlisted`는 없다. 찜했는지는 ④ 위시리스트의 `appId`로 화면이 판단한다.
 
 **오류**
 
 | 상태 | error | 언제 |
 | --- | --- | --- |
 | 400 | `BAD_REQUEST` | `sort`가 네 가지 중 하나가 아님, `q`가 비었거나 100자를 넘음, `maxPrice`·`minDiscount`가 범위 밖 |
-| 400 | `BAD_USER_ID` | `excludeOwnedBy`나 `userId`가 숫자가 아님 |
+| 400 | `BAD_USER_ID` | `excludeOwnedBy`가 숫자가 아님 |
 
 **화면이 알아야 하는 규칙**
 
 - 쪽은 `limit`과 `offset`으로 나눈다. 한 쪽 20개면 1쪽 `offset=0`, 2쪽 `offset=20`이다. `offset + limit`이 `total` 이상이면 마지막 쪽이다. 순서가 같은 게임끼리는 정해진 다음 기준으로 늘 같은 순서라 쪽을 넘겨도 겹치지 않는다.
-- 입장한 사용자라면 `userId`를 같이 보내 "보유", "찜함"을 단다. 가진 게임을 아예 빼려면 `excludeOwnedBy`를 쓴다. 더미 DB에서 `?q=dominion&userId=1`은 2개가 나오고 가진 Iron Crown: Dominion만 `owned: true`다.
+- 가진 게임을 빼려면 `excludeOwnedBy`에 입장한 사용자 번호를 넣는다. "찜함"은 ④ 위시리스트로 받은 `appId` 목록으로 단다.
 - 예: `?tag=Strategy&maxPrice=20000&minDiscount=50&excludeOwnedBy=1&sort=price`는 더미 DB에서 `total`이 6이다.
 
 ## ⑥ 게임 상세: `GET /games/{appId}`
@@ -560,7 +559,7 @@ Steam 위시리스트에 담은 게임과 지금 할인을 준다. 할인 중인
 
 ## ⑧ 게임 검색: `GET /games?q=검색어`
 
-게임 이름으로 찾는다. ⑤의 `q`는 할인 중인 게임 안에서만 찾지만, 이 주소는 할인 여부와 상관없이 찾는다. 먼저 우리 DB에서 찾고(`source: "db"`), 하나도 없거나 `source=itad`("더 찾기")면 ITAD에서 찾는다(`source: "itad"`). 검색은 DB에 아무것도 저장하지 않는다.
+게임 이름으로 찾는다. ⑤의 `q`는 할인 중인 게임 안에서만 찾지만, 이 주소는 할인 여부와 상관없이 찾는다. 먼저 우리 DB에서 찾고(`source: "db"`), 하나도 없거나 `source=itad`("더 찾기")면 ITAD에서 찾는다(`source: "itad"`). DB에서는 늘 종류가 `game`이거나 모르는 게임만 찾는다(DLC 등은 빠짐, 리뷰 기준은 보지 않음). 검색은 DB에 아무것도 저장하지 않는다.
 
 **요청** (모두 쿼리)
 
@@ -568,11 +567,10 @@ Steam 위시리스트에 담은 게임과 지금 할인을 준다. 할인 중인
 | --- | --- | --- | --- | --- |
 | `q` | 글자 | 꼭 | 없음 | 찾을 이름. `title`과 `titleKr` 둘 다에서 찾는다. ⑤의 `q`와 같은 규칙(1~100자) |
 | `limit`, `offset` | 정수 | 아니요 | `20`, `0` | ⑤와 같은 규칙 |
-| `all` | `true` | 아니요 | `false` | `true`면 DLC 등까지 DB 게임 전체. 기본은 종류가 `game`이거나 모르는 게임 전체(리뷰 기준은 보지 않음) |
 | `source` | `itad` | 아니요 | 없음 | `itad`면 DB를 건너뛰고 바로 ITAD에서 찾는다. `itad`(소문자)만 받는다 |
 | `userId` | 숫자 | 아니요 | 없음 | 항목마다 `owned`, `wishlisted`를 붙인다 |
-| `koreanOnly` | `true` | 아니요 | `false` | DB 결과에만 쓴다. ITAD 결과에는 한글 지원 정보가 없어서 거르지 않는다 |
-| `hideMature` | `true` | 아니요 | `false` | DB 결과와 ITAD 결과 둘 다에 쓴다 |
+
+`all`, `koreanOnly`, `hideMature` 쿼리는 없다. 보내도 무시된다. 한국어 지원만 보기와 성인 게임 숨기기는 화면이 거른다.
 
 **응답** (200). 모양은 `{total, source, items}`이고 `source`에 따라 항목이 다르다.
 
@@ -608,7 +606,7 @@ ITAD에서 찾았을 때. 진짜 ITAD가 있어야 해서 이 예시만 앞서 �
 | `source` | `"db"`: 우리 DB에서 찾음. `"itad"`: DB에 없었거나 `source=itad`라서 ITAD에서 찾음 |
 | `items` (db) | ⑤ 할인 목록 항목과 같은 칸에 `verified`, `storeUrl`, `owned`, `wishlisted`. 할인 중이 아니면 `deal`이 `null` |
 | `items` (itad) | `appId`, `title`, `titleKr`·`supportsKr`(늘 `null`), `mature`(ITAD가 준 값, 모르면 `null`), `bannerUrl`, `inDb`(DB에 이미 있으면 `true`), `storeUrl`, `owned`, `wishlisted`. 가격·태그·평가는 없다(상세를 열면 나온다) |
-| `owned`, `wishlisted` | ⑤와 같은 규칙. `userId`를 안 보냈으면 `null` |
+| `owned`, `wishlisted` | `userId`를 보냈으면 `true`나 `false`(없는 사용자면 모두 `false`), 안 보냈으면 `null` |
 
 **오류**
 
@@ -621,7 +619,7 @@ ITAD에서 찾았을 때. 진짜 ITAD가 있어야 해서 이 예시만 앞서 �
 
 - 서버에 ITAD 키가 없거나 ITAD가 실패하면 오류 대신 빈 결과(`{"total": 0, "source": "db", "items": []}`)가 온다. "찾는 게임이 없어요"를 보인다.
 - "더 찾기": `source`가 `"db"`인 결과 아래에 버튼을 두고, 누르면 같은 `q`에 `source=itad`를 붙여 부른다. 이미 화면에 있는 `appId`는 빼고 이어 붙인다.
-- `koreanOnly=true`인데 `source`가 `"itad"`이면 한글 지원으로 거르지 않은 결과다.
+- `source`가 `"itad"`인 결과는 `supportsKr`가 늘 `null`(모름)이라, "한국어 지원만 보기"를 켜면 화면에서 모두 빠질 수 있다.
 - `verified`가 `false`면 "평가 적음"을 보인다. 이런 게임은 맞춤 추천에 나오지 않는다.
 - ITAD 결과를 눌러 ⑥ 상세를 열면 그 게임이 DB에 들어가서, 다음 검색부터는 `source: "db"`로 나온다.
 
@@ -635,7 +633,7 @@ ITAD에서 찾았을 때. 진짜 ITAD가 있어야 해서 이 예시만 앞서 �
 | --- | --- | --- | --- | --- | --- |
 | `userId` | 경로 | 숫자 | 꼭 | 없음 | 사용자 번호 |
 | `sort` | 쿼리 | 글자 | 아니요 | `PLAYTIME` | 정렬(대문자). 아래 표 |
-| `page` | 쿼리 | 정수 | 아니요 | `1` | 몇째 쪽(1 이상). 마지막 쪽을 넘으면 1쪽부터 다시 센다 |
+| `page` | 쿼리 | 정수 | 아니요 | `1` | 몇째 쪽(1 이상). 마지막 쪽을 넘으면 `items`가 `[]`다 |
 
 | sort | 순서 |
 | --- | --- |
@@ -663,7 +661,7 @@ ITAD에서 찾았을 때. 진짜 ITAD가 있어야 해서 이 예시만 앞서 �
 
 | 칸 | 뜻 |
 | --- | --- |
-| `sort`, `page` | 실제로 쓴 정렬과 쪽. 게임이 없으면 `page`는 `1` |
+| `sort`, `page` | 실제로 쓴 정렬과, 보낸 쪽 그대로(보내지 않았으면 `1`) |
 | `total`, `count` | 보유 게임 전체 수, 이번 쪽 수 |
 | `tasteTags` | 내 취향 태그 1~5위(1위부터). ③ `reasons.matchedTags`의 "N위"와 같은 순위다. 플레이 기록이 없거나 태그 정보가 아직 없으면 `[]` |
 | `playtimeForever` | 지금까지 플레이한 시간(**분**) |
@@ -681,6 +679,7 @@ ITAD에서 찾았을 때. 진짜 ITAD가 있어야 해서 이 예시만 앞서 �
 
 **화면이 알아야 하는 규칙**
 
+- "다른 게임 보기"는 `page`를 1씩 올려 부르고, `page × 20`이 `total` 이상이면 1쪽으로 돌아간다. 서버는 쪽을 되돌려 주지 않는다. `total`이 20 이하면 버튼을 숨긴다.
 - `MATCH`는 부를 때마다 보유 게임 전체의 점수를 구해서 느릴 수 있다(보유 게임 119개에 약 0.5초). "불러오는 중"을 보인다.
 - 맞춤 추천 화면의 "요즘 하는 게임"은 `sort=RECENT_PLAYTIME`의 1쪽에서 `playtime2Weeks > 0`인 게임만 보인다. 더미 DB에서는 콜드 하버 생존기(360분), Driftwood Isles(180분)가 앞에 온다.
 - `matchPoint`가 `null`이면 "-", `tasteTags`가 `[]`이면 "아직 취향을 알 수 없어요", `lastPlayedAt`이 `null`이면 그 자리를 숨긴다. 시간은 분을 60으로 나눠 보이되 60분 미만은 분으로 보인다.

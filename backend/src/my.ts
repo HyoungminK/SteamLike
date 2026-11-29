@@ -1,11 +1,10 @@
 /**
- * 내 위시리스트와 내 게임 주소를 맡는다.
+ * 화면에서 위시리스트나 내 게임을 열면 이 파일이 받는다.
  *
  * 하는 일
- * 1. GET /users/{userId}/wishlist: 위시리스트 게임을 할인 중인 것부터 보여 주고, 몇 개가 할인 중인지(onSaleCount) 센다.
- * 2. GET /users/{userId}/library: 보유 게임을 고른 순서로 한 쪽(20개)씩 주고, 게임마다 매칭 점수(matchPoint)를 붙인다.
- *    마지막 쪽을 넘으면 1쪽부터 다시 준다.
- * 3. 내 취향 태그 1~5위(계산은 recommend.ts)를 내 게임 응답에 붙인다. 맞춤 추천 화면의 "내 취향" 사이드바가 쓴다.
+ * 1. GET /users/{userId}/wishlist: 위시리스트 게임을 할인 중인 것부터 주고, 할인 중인 수(onSaleCount)를 센다.
+ * 2. GET /users/{userId}/library: 보유 게임을 고른 순서로 한 쪽(20개)씩 주고, 게임마다 매칭 점수를 붙인다.
+ * 3. 내 게임 응답에 내 취향 태그 1~5위(계산은 recommend.ts)를 붙인다. 맞춤 추천 화면의 "내 취향" 사이드바가 쓴다.
  */
 import { Router } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
@@ -20,14 +19,13 @@ export const myRouter = Router();
 
 // ---- 위시리스트 GET /users/{userId}/wishlist
 
-// 위시리스트. 할인 중인 게임이 먼저이고 그 안에서는 할인율이 높은 순, 그다음 할인하지 않는 게임을 이름 순, 마지막은 앱 번호 순이다
+// 위시리스트. 할인 중인 게임이 할인율 높은 순으로 먼저, 그다음 할인하지 않는 게임이 이름 순으로 나온다
 myRouter.get('/users/:userId/wishlist', async (req, res) => {
   // 꺼내기 · 검사: 숫자가 아니면 400 BAD_USER_ID, 없는 사용자면 404다
   const userId = parseUserId(req.params.userId);
   await requireUser(userId);
 
-  // 찾기: 위시리스트 게임은 모두 game 표에 있다(외래키). 할인 표는 ITAD 게임 ID로 LEFT JOIN해서 할인 중이 아닌 게임도 남긴다.
-  // 할인 중 기준은 다른 주소와 같다(common.ts의 ON_SALE). 할인 중이 아니면 d 칸이 비어서 IS NULL이 참이 되어 뒤로 간다
+  // 찾기: 할인 표는 LEFT JOIN으로 붙여 할인 중이 아닌 게임도 남긴다. 그런 게임은 d 칸이 비어 뒤로 간다
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT g.steam_app_id, g.title, g.banner_url, ${KR_COLUMNS}, g.steam_review_score, g.steam_review_count,
             ${DEAL_COLUMNS}
@@ -62,10 +60,8 @@ myRouter.get('/users/:userId/wishlist', async (req, res) => {
 // 바꾸려면: 이 값을 고친다. (함께 볼 곳: 맞춤 추천의 한 쪽 20개는 db/03_recommend.sql의 rec에 있음, 프론트의 "다른 게임 보기", docs/api.md)
 const PAGE_SIZE = 20;
 
-// 정렬 이름마다 DB에 줄 정렬 순서다. 어느 정렬이든 마지막 기준은 앱 번호 순이라, 같은 요청에 늘 같은 순서가 나온다.
-// - PLAYTIME: 지금까지 플레이한 시간이 많은 순
-// - RECENT_PLAYTIME: 최근 2주 플레이 시간이 많은 순. 사이드바의 "요즘 하는 게임"이 쓴다
-// - MATCH: 매칭 점수가 높은 순. 점수는 DB 칸이 아니라서 DB에서는 PLAYTIME 순서로 읽고, 아래 sortByMatch가 다시 줄 세운다
+// 정렬 이름마다 DB에 줄 정렬 순서다. PLAYTIME은 많이 한 순, RECENT_PLAYTIME은 최근 2주에 많이 한 순이다.
+// MATCH는 점수가 DB 칸이 아니라서 DB에서는 PLAYTIME 순서로 읽고 점수를 구한 뒤 다시 줄 세운다
 // 바꾸려면: 이 표에 이름과 순서를 더하거나 고친다. (함께 볼 곳: 아래 sort 검사의 오류 문장, 프론트의 내 게임 정렬 버튼, docs/api.md)
 const LIBRARY_ORDER_BY: Record<string, string> = {
   PLAYTIME: 'o.playtime_minutes DESC, o.steam_app_id ASC',
@@ -73,7 +69,8 @@ const LIBRARY_ORDER_BY: Record<string, string> = {
   MATCH: 'o.playtime_minutes DESC, o.steam_app_id ASC',
 };
 
-// 내 게임. 보유 게임을 고른 순서로 한 쪽씩 주고, 게임마다 매칭 점수를, 응답에는 내 취향 태그 1~5위를 붙인다
+// 내 게임. 보유 게임을 고른 순서로 한 쪽씩 주고, 게임마다 매칭 점수를, 응답에는 내 취향 태그 1~5위를 붙인다.
+// 마지막 쪽을 넘은 page면 빈 목록이다. 화면은 total을 보고 1쪽으로 돌아간다
 myRouter.get('/users/:userId/library', async (req, res) => {
   // 꺼내기 · 검사: sort는 세 가지 중 하나(대문자까지 같아야 함), page는 1 이상의 정수다. 보내지 않으면 PLAYTIME, 1쪽이다
   const userId = parseUserId(req.params.userId);
@@ -84,20 +81,40 @@ myRouter.get('/users/:userId/library', async (req, res) => {
   const page = req.query.page === undefined ? 1 : parsePage(req.query.page);
   await requireUser(userId);
 
-  // 찾기: 마지막 쪽을 넘으면 1쪽부터 다시 센다(3쪽까지 있으면 4쪽은 1쪽). %는 나눈 나머지다. 게임이 없으면 1쪽이다
+  // 전체 개수 세기
   const [[countRow]] = await db.query<RowDataPacket[]>('SELECT COUNT(*) AS total FROM owned_game WHERE user_id = ?', [userId]);
-  const total = countRow.total as number;
-  const pages = Math.ceil(total / PAGE_SIZE);
-  const shownPage = pages === 0 ? 1 : ((page - 1) % pages) + 1;
-  const { rows, points } = await readLibraryPage(userId, sort, shownPage);
+
+  // 게임 읽기: MATCH는 점수로 줄 세워야 해서 보유 게임을 모두 읽고, 그 밖에는 이번 쪽만 읽는다.
+  // 정렬 글은 사용자가 보낸 글자가 아니라 위 표에서 고른 것이라 쿼리에 바로 넣는다. 사용자 번호는 ? 자리로 넣는다
+  const select = `SELECT o.steam_app_id, g.title, g.banner_url, ${KR_COLUMNS},
+            o.playtime_minutes, o.playtime_2weeks_minutes, o.last_played_at
+       FROM owned_game o
+       JOIN game g ON g.steam_app_id = o.steam_app_id
+      WHERE o.user_id = ?
+      ORDER BY ${LIBRARY_ORDER_BY[sort]}`;
+  const offset = (page - 1) * PAGE_SIZE;
+  const [readRows] = sort === 'MATCH'
+    ? await db.query<RowDataPacket[]>(select, [userId])
+    : await db.query<RowDataPacket[]>(`${select}\n      LIMIT ? OFFSET ?`, [userId, PAGE_SIZE, offset]);
+
+  // 점수 구하기: 읽은 게임들의 매칭 점수를 recommend.ts가 구한다
+  const points = await matchPointsOf(userId, readRows.map((r) => r.steam_app_id as number));
+
+  // MATCH 줄 세우기: 점수가 높은 순으로 다시 줄 세운 뒤 이번 쪽만 자른다. 점수가 없으면 -1로 보아 맨 뒤로 보낸다.
+  // sort는 값이 같은 것끼리 원래 순서를 지키므로, 점수가 같으면 DB에서 읽은 순서(많이 한 순)가 남는다
+  let rows = readRows;
+  if (sort === 'MATCH') {
+    const score = (r: RowDataPacket) => points.get(r.steam_app_id) ?? -1;
+    rows = [...readRows].sort((a, b) => score(b) - score(a)).slice(offset, offset + PAGE_SIZE);
+  }
   const tasteTags = await tasteTagsOf(userId);
 
   // 보내기: matchPoint는 취향을 아직 모르거나 그 게임에서 추천 SQL이 DB 오류를 냈으면 null이다
   res.json({
     userId,
     sort,
-    page: shownPage,
-    total,
+    page,
+    total: countRow.total as number,
     count: rows.length,
     tasteTags,
     items: rows.map((r) => ({
@@ -112,32 +129,3 @@ myRouter.get('/users/:userId/library', async (req, res) => {
     })),
   });
 });
-
-// 이번 쪽의 보유 게임과 그 매칭 점수를 읽는다. 점수는 recommend.ts가 구한다.
-// MATCH는 점수가 있어야 줄 세울 수 있어서 모든 보유 게임을 읽고 점수를 구한 뒤 줄 세워 이번 쪽만 자른다.
-// 다른 정렬은 이번 쪽만 읽고 그 게임들의 점수만 구한다
-async function readLibraryPage(userId: number, sort: string, shownPage: number) {
-  // 정렬 글자는 사용자가 보낸 글자가 아니라 위 표에서 고른 것이라 쿼리에 바로 넣는다. 사용자 번호는 ? 자리로 넣는다
-  const select = `SELECT o.steam_app_id, g.title, g.banner_url, ${KR_COLUMNS},
-            o.playtime_minutes, o.playtime_2weeks_minutes, o.last_played_at
-       FROM owned_game o
-       JOIN game g ON g.steam_app_id = o.steam_app_id
-      WHERE o.user_id = ?
-      ORDER BY ${LIBRARY_ORDER_BY[sort]}`;
-  const offset = (shownPage - 1) * PAGE_SIZE;
-  if (sort === 'MATCH') {
-    const [all] = await db.query<RowDataPacket[]>(select, [userId]);
-    const points = await matchPointsOf(userId, all.map((r) => r.steam_app_id as number));
-    return { rows: sortByMatch(all, points).slice(offset, offset + PAGE_SIZE), points };
-  }
-  const [rows] = await db.query<RowDataPacket[]>(`${select}\n      LIMIT ? OFFSET ?`, [userId, PAGE_SIZE, offset]);
-  const points = await matchPointsOf(userId, rows.map((r) => r.steam_app_id as number));
-  return { rows, points };
-}
-
-// 매칭 점수가 높은 순으로 다시 줄 세운다. 점수가 없는(null) 게임은 -1로 보아 맨 뒤로 보낸다.
-// sort는 값이 같은 것끼리 원래 순서를 지키므로, 점수가 같으면 DB에서 읽은 순서(많이 한 순)가 남는다
-function sortByMatch(rows: RowDataPacket[], points: Map<number, number | null>): RowDataPacket[] {
-  const score = (r: RowDataPacket) => points.get(r.steam_app_id) ?? -1;
-  return [...rows].sort((a, b) => score(b) - score(a));
-}
