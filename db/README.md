@@ -11,7 +11,7 @@ mysql -u root -p -t --default-character-set=utf8mb4 steamjoa < 05_tests.sql     
 mysql -u nl2sql -p --force -t --default-character-set=utf8mb4 steamjoa < 06_nl2sql_account_check.sql
 ```
 
-Windows PowerShell에서는 `<`가 안 되므로 명령 전체를 `cmd /c "…"`로 감싼다.
+Windows PowerShell에서는 안되므로, cmd에서...
 
 | 파일 | 하는 일 |
 | --- | --- |
