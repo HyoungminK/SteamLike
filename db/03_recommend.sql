@@ -175,7 +175,7 @@ owned_cand_dot AS (
   SELECT ct.steam_app_id AS candidate_id,ot.steam_app_id AS owned_id,SUM(ct.wt*ot.wt) AS dot
   FROM cand_tags ct JOIN owned_tags ot ON ot.tag_id=ct.tag_id
   GROUP BY ct.steam_app_id,ot.steam_app_id
-),
+), -- 개별 게임 코사인 유사도(후보 vs 특정 보유게임)
 owned_cand_sim AS (
   SELECT d.candidate_id,d.owned_id,m.w,m.playtime_minutes AS supporting_minutes,
     d.dot/NULLIF(cn.norm*onm.norm,0) AS sim
@@ -183,11 +183,11 @@ owned_cand_sim AS (
   JOIN candidate_tag_stats cn ON cn.steam_app_id=d.candidate_id
   JOIN owned_norm onm ON onm.steam_app_id=d.owned_id
   JOIN mine m ON m.steam_app_id=d.owned_id
-),
+), -- 후보와 가장 유사한 보유 게임 순위
 similar_ranked AS (
   SELECT s.*,ROW_NUMBER() OVER (PARTITION BY candidate_id ORDER BY sim DESC,w DESC,owned_id) AS rn
   FROM owned_cand_sim s
-),
+), -- 후보중 상위 3개 게임의 유사도 결합, 10시간 이하 게임에 디메리트
 individual_sim AS (
   SELECT candidate_id,SUM(sim*w*LEAST(1.0,supporting_minutes/600.0))/NULLIF(SUM(w),0) AS sim
   FROM similar_ranked WHERE rn<=3 GROUP BY candidate_id
@@ -207,7 +207,7 @@ company_pt AS (
 --    match_point = MIN(100, 태그점수 + 회사보너스)
 --    company_pt는 실제로 최종점수에 들어간 회사 기여분만 표시한다.
 --    rec_point는 match_point에 할인 보너스(최대 +10)를 더한 뒤 100점으로 제한한다.
-blend AS (
+blend AS ( -- 7:3 
   SELECT c.steam_app_id,
     100.0 * (0.70 * (COALESCE(tp.pt,0)/100.0) + 0.30 * COALESCE(ins.sim,0)) AS tagpt,
     COALESCE(tp.hits,0) AS hits
@@ -215,7 +215,7 @@ blend AS (
   LEFT JOIN tag_pt tp ON tp.steam_app_id=c.steam_app_id
   LEFT JOIN individual_sim ins ON ins.candidate_id=c.steam_app_id
 ),
-scored AS (
+scored AS ( -- match, rec 계산
   SELECT c.*,
          ROUND(LEAST(100, COALESCE(bl.tagpt, 0) + COALESCE(cp.pt, 0))) AS match_point,
          LEAST(100, ROUND(LEAST(100, COALESCE(bl.tagpt, 0) + COALESCE(cp.pt, 0)))
@@ -226,14 +226,14 @@ scored AS (
          -- 보정 평점: 리뷰가 적을수록 50% 쪽으로 당김 (SteamDB 방식)
          c.steam_review_score - (CAST(c.steam_review_score AS SIGNED) - 50) * 
           POW(2, -LOG10(c.steam_review_count + 1)) AS adj_rating,
-         -- 순위가 같은 게임끼리 섞는 값: 같은 날에는 같고, 날이 바뀌면 달라짐
+         -- 순위가 같은 게임끼리 섞는 값: 같은 날에는 같고, 날이 바뀌면 달라짐, 해시값
          CRC32(CONCAT(@uid, '-', c.steam_app_id, '-', CURDATE())) AS rot
   FROM cand c
   LEFT JOIN blend bl     ON bl.steam_app_id = c.steam_app_id
   LEFT JOIN company_pt cp ON cp.steam_app_id = c.steam_app_id
 ),
 -- ⑨ 최소 매칭 이상만 남기고(게임 하나만 볼 때는 거르지 않음), 고른 우선순위 순으로 줄 세움 (같으면 추천 점수, 그다음 섞기)
-keyed AS (
+keyed AS ( -- 정렬기준
   SELECT s.*,
          CASE @priority
 		   WHEN 'MATCH'    THEN s.rec_point
@@ -246,14 +246,14 @@ keyed AS (
   FROM scored s
   WHERE @app IS NOT NULL OR s.match_point >= @min_match
 ),
-ranked AS (
+ranked AS ( -- 후보 게임들의 실제 표시 순서
   SELECT k.*,
          ROW_NUMBER() OVER (ORDER BY k.sort_key DESC, k.rec_point DESC, k.rot) AS pos,  -- 줄 선 순서 (1부터)
          COUNT(*) OVER () AS rec_total                                                  -- 최소 매칭을 넘은 후보 수
   FROM keyed k
 ),
 -- 한 쪽에 20개. @page쪽을 주고, 마지막 쪽을 넘으면 처음 쪽부터 다시 (새로고침 = 다른 게임 보기)
-rec AS (
+rec AS ( -- 페이지당 갯수
   SELECT r.*, MOD(GREATEST(COALESCE(@page, 1), 1) - 1, CEIL(r.rec_total / 20)) + 1 AS rec_page
   FROM ranked r
   WHERE CEIL(r.pos / 20) = MOD(GREATEST(COALESCE(@page, 1), 1) - 1, CEIL(r.rec_total / 20)) + 1
