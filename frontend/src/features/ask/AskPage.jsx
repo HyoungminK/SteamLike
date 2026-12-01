@@ -2,6 +2,31 @@ import React from 'react';
 import GameBanner from '../../components/common/GameBanner';
 import DealInfo from '../../components/common/DealInfo';
 
+// AI가 질문을 어떻게 풀었는지(message)와 서버가 실제로 실행한 SQL(sql)을 결과 위에 보여 준다.
+// 둘 다 글자로만 넣는다. SQL은 줄바꿈과 공백을 그대로 살리고, 긴 줄은 칸 안에서 접는다.
+function AskQueryInfo({ message, sql }) {
+  const hasMessage = typeof message === 'string' && message.trim() !== '';
+  const hasSql = typeof sql === 'string' && sql.trim() !== '';
+  if (!hasMessage && !hasSql) return null;
+
+  return (
+    <div className="ask-query">
+      {hasMessage && (
+        <p className="ask-query-msg">
+          <span className="r-label">AI 해석</span>
+          <span>{message}</span>
+        </p>
+      )}
+      {hasSql && (
+        <div className="ask-query-sql">
+          <span className="r-label">실행한 SQL</span>
+          <pre>{sql}</pre>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function AskPage({ app }) {
   const {
     isLoggedIn,
@@ -66,6 +91,7 @@ export default function AskPage({ app }) {
 
             {!askLoading && askRes && (
               <div className="ans" style={{ marginTop: '20px' }}>
+                <AskQueryInfo message={askRes.message} sql={askRes.sql} />
                 {displayedAskItems ? (
                   displayedAskItems.length > 0 ? (
                     <div className="rec-list">

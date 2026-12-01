@@ -657,6 +657,41 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid #f3f4f6; }
 th { background: #f9fafb; font-weight: 700; }
 
+/* 자연어 질문: AI 해석 한 줄과 실행한 SQL */
+.ask-query {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  background-color: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  text-align: left;
+}
+.ask-query-msg {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  font-size: 14px;
+  color: #111827;
+}
+.ask-query-sql { display: flex; flex-direction: column; gap: 4px; }
+.ask-query-sql pre {
+  margin: 0;
+  padding: 10px 12px;
+  background-color: #111827;
+  color: #e5e7eb;
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow: auto;
+}
+
 /* 모달 Drawer & 토스트 */
 .drawer-wrap { position: fixed; inset: 0; z-index: 200; display: flex; justify-content: flex-end; }
 .drawer-back { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.4); }
@@ -967,4 +1002,16 @@ body:has(.dark-mode) {
 .dark-mode td {
   border-bottom-color: #334155 !important;
   color: #f8fafc !important;
+}
+
+.dark-mode .ask-query {
+  background-color: #1e293b !important;
+  border-color: #334155 !important;
+}
+.dark-mode .ask-query-msg {
+  color: #f8fafc !important;
+}
+.dark-mode .ask-query-sql pre {
+  background-color: #0f172a !important;
+  color: #e2e8f0 !important;
 }
