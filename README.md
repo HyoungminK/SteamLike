@@ -2,6 +2,7 @@
 
 Steam에서 오래 한 게임으로 취향을 계산해, 아직 안 가진 게임을 이유와 함께 추천하는 웹 서비스다.
 DB 설계 텀프로젝트이고, 과제 유형은 통합형(확장형 A 웹 서비스 + 확장형 B NL2SQL)이다.
+설계 이유와 평가 결과는 [최종 보고서](docs/스팀조아_보고서.pdf)에 정리했다.
 
 ```mermaid
 flowchart LR
@@ -38,11 +39,13 @@ flowchart LR
 
 | 문서 | 내용 |
 | --- | --- |
+| [docs/스팀조아_보고서.pdf](docs/스팀조아_보고서.pdf) | 최종 보고서: DB 설계와 정규형, 추천 SQL, NL2SQL 보안과 평가, 한계와 향후 과제 |
 | [docs/api.md](docs/api.md) | API 명세서: 주소 12개의 보낼 것, 받는 것, 오류 |
 | [backend/README.md](backend/README.md) | 서버 파일 11개, 설계 규칙, 자주 나는 문제 |
 | [db/README.md](db/README.md) | SQL 파일 실행 순서, 테스트, 실제 데이터 수집 |
 | [llm/README.md](llm/README.md) | NL2SQL 흐름, SQL 검사와 세 겹 방어, 모델 바꾸기, Level 1 · 2 · 3 평가 |
 | [frontend/README.md](frontend/README.md) | 화면 실행, 서버 주소, 화면 파일 |
+| [docs/스팀조아_발표.pptx](docs/스팀조아_발표.pptx) | 최종 발표 자료 |
 
 ## 처음 실행하는 순서
 
